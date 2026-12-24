@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="tr" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SkyLine — Airline Operations Simulator</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%231d4f91'%3E%3Cpath d='M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app-shell">
+    <header id="top-hud" class="top-hud"></header>
+
+    <main id="workspace">
+      <div id="map-container">
+        <canvas id="world-map"></canvas>
+      </div>
+
+      <nav id="nav-rail" class="nav-rail"></nav>
+
+      <aside id="side-drawer" class="side-drawer">
+        <div class="drawer-head">
+          <h2 id="drawer-title">Rotalar</h2>
+          <button id="drawer-close" class="icon-btn" title="Close"></button>
+        </div>
+        <div id="drawer-body" class="drawer-body"></div>
+      </aside>
+
+      <div id="map-controls" class="map-controls"></div>
+      <div id="map-legend" class="map-legend"></div>
+
+      <div id="alerts-popover" class="alerts-popover hidden"></div>
+      <div id="quickstart-banner" class="quickstart-banner hidden"></div>
+      <div id="airport-card" class="airport-card hidden"></div>
+      <div id="flight-card" class="flight-card hidden"></div>
+    </main>
+
+    <footer id="news-ticker" class="news-ticker"></footer>
+  </div>
+
+  <div id="toast-box" class="toast"></div>
+  <div id="wizard-modal" class="modal-backdrop hidden"></div>
+  <div id="generic-modal" class="modal-backdrop hidden"></div>
+
+  <!-- Zero-build deferred scripts: Natural Earth + 5,233 OurAirports (HTTP & file://) -->
+  <script defer src="js/i18n.js"></script>
+  <script defer src="js/geo.js"></script>
+  <script defer src="js/worldGeo.js"></script>
+  <script defer src="js/airportsData.js"></script>
+  <script defer src="js/data.js"></script>
+  <script defer src="js/aircraftArt.js"></script>
+  <script defer src="js/audio.js"></script>
+  <script defer src="js/sim.js"></script>
+  <script defer src="js/mapRenderer.js"></script>
+  <script defer src="js/ui.js"></script>
+  <script defer src="js/main.js"></script>
+</body>
+</html>
