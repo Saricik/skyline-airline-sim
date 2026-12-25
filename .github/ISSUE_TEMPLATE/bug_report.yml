@@ -1,0 +1,61 @@
+name: Bug Report
+description: Report a simulation bug, UI glitch, or unexpected behavior
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary & What Happened
+      description: Describe the bug clearly and concisely.
+      placeholder: What went wrong?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: List the steps needed to reproduce the behavior.
+      placeholder: |
+        1. Start a new airline with hub ...
+        2. Open the ... tab
+        3. Click ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What did you expect to happen instead?
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area
+      options:
+        - World Map & Routes
+        - Fleet & Cabins
+        - Operations & Scheduling
+        - Finance & Market
+        - AI Rivals & Events
+        - UI / Themes / Localization
+        - Save Data / localStorage
+        - Other
+  - type: input
+    id: browser
+    attributes:
+      label: Browser & OS
+      placeholder: e.g., Chrome 131 on Windows 11, Firefox on Linux
+  - type: dropdown
+    id: theme_lang
+    attributes:
+      label: Theme & Language
+      options:
+        - Light Atlas / EN
+        - Light Atlas / TR
+        - Dark Slate / EN
+        - Dark Slate / TR
+  - type: textarea
+    id: logs
+    attributes:
+      label: Screenshots or Console Errors
+      description: Paste any DevTools console errors or drag-and-drop screenshots here.
