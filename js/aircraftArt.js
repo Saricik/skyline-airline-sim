@@ -46,7 +46,10 @@ window.FL = window.FL || {};
     b78x:     { kind: 'wide',    x0: 10,  x1: 294, yC: 49, h: 26, tailTop: 10, wingX: 118, wingW: 72, winCount: 40, doors: [40, 104, 204, 250], engR: 9.4, chevron: true, raked: true, label: '787-10' },
     a359:     { kind: 'wide',    x0: 12,  x1: 290, yC: 49, h: 27, tailTop: 9,  wingX: 116, wingW: 72, winCount: 38, doors: [42, 104, 202, 246], engR: 9.8, mask: true, sharklet: true, label: 'A350-900' },
     b77w:     { kind: 'wide',    x0: 8,   x1: 296, yC: 49, h: 28, tailTop: 8,  wingX: 118, wingW: 76, winCount: 42, doors: [38, 98, 162, 212, 252], engR: 11.2, raked: true, label: '777-300ER' },
-    a380:     { kind: 'a380',    x0: 10,  x1: 294, yC: 50, h: 36, tailTop: 5,  wingX: 112, wingW: 84, winCount: 38, doors: [46, 104, 166, 218, 252], engR: 8.6, label: 'A380-800' }
+    a380:     { kind: 'a380',    x0: 10,  x1: 294, yC: 50, h: 36, tailTop: 5,  wingX: 112, wingW: 84, winCount: 38, doors: [46, 104, 166, 218, 252], engR: 8.6, label: 'A380-800' },
+    b738f:    { kind: 'b737',    freighter: true, x0: 22, x1: 280, yC: 49, h: 22, tailTop: 14, wingX: 116, wingW: 58, winCount: 0, doors: [50, 234], cargoDoor: { x: 64, w: 28 }, engR: 6.8, label: '737-800BCF' },
+    a330f:    { kind: 'wide',    freighter: true, x0: 14, x1: 288, yC: 49, h: 26, tailTop: 9,  wingX: 114, wingW: 68, winCount: 0, doors: [44, 240], cargoDoor: { x: 58, w: 34 }, engR: 9.0, sharklet: true, label: 'A330-200F' },
+    b777f:    { kind: 'wide',    freighter: true, x0: 10, x1: 294, yC: 49, h: 28, tailTop: 8,  wingX: 116, wingW: 74, winCount: 0, doors: [40, 248], cargoDoor: { x: 56, w: 38 }, engR: 11.2, raked: true, label: '777F' }
   };
 
   function buildFuselagePath(sp) {
@@ -127,9 +130,22 @@ window.FL = window.FL || {};
     var strokeCol = isLight ? '#475569' : '#334155';
     var wingCol = isLight ? '#94a3b8' : '#7b8a9e';
 
-    // Windows
+    // Windows (passenger) or Main-Deck Cargo Door + CARGO stencil (freighter)
     var wins = '';
-    if (sp.kind === 'a380') {
+    if (sp.freighter) {
+      var cd = sp.cargoDoor || { x: 60, w: 32 };
+      var cdY = sp.yC - sp.h / 2 + 2.6;
+      var cdH = sp.h * 0.52;
+      var stencilX = Math.round((cd.x + cd.w + sp.x1 - 56) / 2);
+      var stencilY = sp.yC - 1.2;
+      var stencilCol = isLight ? '#334155' : '#1e293b';
+      wins =
+        '<rect x="' + cd.x + '" y="' + cdY.toFixed(1) + '" width="' + cd.w + '" height="' + cdH.toFixed(1) + '" rx="1.2" fill="' + (isLight ? 'rgba(20,32,48,0.06)' : 'rgba(15,23,42,0.16)') + '" stroke="' + strokeCol + '" stroke-width="0.95"/>' +
+        '<line x1="' + (cd.x + 4) + '" y1="' + (cdY + 2.2).toFixed(1) + '" x2="' + (cd.x + cd.w - 4) + '" y2="' + (cdY + 2.2).toFixed(1) + '" stroke="' + strokeCol + '" stroke-width="0.6" opacity="0.7"/>' +
+        '<line x1="' + (cd.x + 2) + '" y1="' + (cdY + cdH - 2.2).toFixed(1) + '" x2="' + (cd.x + cd.w - 2) + '" y2="' + (cdY + cdH - 2.2).toFixed(1) + '" stroke="' + strokeCol + '" stroke-width="0.55" stroke-dasharray="2.5 2" opacity="0.65"/>' +
+        '<rect x="' + (sp.x1 - 92) + '" y="' + (sp.yC + sp.h / 2 - 7.5).toFixed(1) + '" width="14" height="5.5" rx="0.8" fill="none" stroke="' + strokeCol + '" stroke-width="0.6" opacity="0.55"/>' +
+        '<text x="' + stencilX + '" y="' + stencilY.toFixed(1) + '" fill="' + stencilCol + '" font-size="' + (sp.kind === 'wide' ? '7.2' : '6.4') + '" font-weight="800" letter-spacing="1.6" text-anchor="middle" font-family="Consolas, monospace" opacity="0.72">CARGO</text>';
+    } else if (sp.kind === 'a380') {
       // Upper deck + main deck window rows
       for (var uw = 0; uw < 26; uw++) {
         wins += '<rect x="' + (sp.x0 + 50 + uw * 6.5) + '" y="' + (sp.yC - 11.5) + '" width="2.4" height="3.1" rx="1" fill="#1e293b" opacity="0.82"/>';
@@ -252,7 +268,7 @@ window.FL = window.FL || {};
     return { html: rowHtml, total: total };
   }
 
-  function renderDeck(title, layoutLabel, fCount, bCount, eCount, lay, isUpper) {
+  function renderDeck(title, layoutLabel, fCount, bCount, eCount, lay, isUpper, lavCount) {
     var fGroups = lay.firstCols || [1, 1];
     var bGroups = lay.bizCols || [2, 2];
     var eGroups = lay.ecoCols || [3, 3];
@@ -287,11 +303,15 @@ window.FL = window.FL || {};
       rowsHtml = '<div class="sm-empty muted small">—</div>';
     }
 
+    var lavPill = (typeof lavCount === 'number' && lavCount > 0)
+      ? ' · LAV ×' + lavCount
+      : '';
+
     return '<div class="sm-deck' + (isUpper ? ' upper' : '') + '">' +
       '<div class="sm-deck-head"><span class="mono">' + esc(title) + '</span><span class="tag blue mono">' + esc(layoutLabel) + '</span></div>' +
       '<div class="sm-fuselage">' +
         '<div class="sm-nose"><div class="sm-cockpit"></div></div>' +
-        '<div class="sm-galley mono">GALLEY · LAV</div>' +
+        '<div class="sm-galley mono">GALLEY' + lavPill + '</div>' +
         '<div class="sm-body">' + rowsHtml + '</div>' +
         '<div class="sm-galley mono">GALLEY · EXIT</div>' +
         '<div class="sm-tail"></div>' +
@@ -299,17 +319,75 @@ window.FL = window.FL || {};
     '</div>';
   }
 
+  function renderFreighterMap(tp, typeId) {
+    var capTon = tp && tp.cargoTon ? tp.cargoTon : 50;
+    var cols = typeId === 'b738f' ? 1 : 2;
+    var rows = typeId === 'b738f' ? 11 : (typeId === 'a330f' ? 11 : (typeId === 'b777f' ? 13 : Math.max(8, Math.round(capTon / 6))));
+    var hasNosePos = typeId === 'b777f';
+    var totalPos = rows * cols + (hasNosePos ? 1 : 0);
+    var wingStart = Math.floor(rows * 0.32);
+    var wingEnd = Math.floor(rows * 0.64);
+
+    var palletStyle = 'display:inline-flex;align-items:center;justify-content:center;height:14px;border-radius:2px;font-size:8px;font-weight:700;letter-spacing:0.3px;border:1px solid var(--amber);background:var(--amber-soft);color:var(--amber);';
+    var rowsHtml = '';
+    if (hasNosePos) {
+      rowsHtml += '<div class="sm-row"><span class="sm-rn mono">N1</span><div class="sm-seats"><span style="' + palletStyle + 'width:46px;">PMC</span></div><span class="sm-rn mono"></span></div>';
+    }
+    for (var r = 1; r <= rows; r++) {
+      var isWing = r >= wingStart && r <= wingEnd;
+      var cells = '';
+      if (cols === 1) {
+        cells = '<span style="' + palletStyle + 'width:56px;">P' + r + ' · ULD</span>';
+      } else {
+        cells = '<span style="' + palletStyle + 'width:32px;">L' + r + '</span><span class="sm-aisle"></span><span style="' + palletStyle + 'width:32px;">R' + r + '</span>';
+      }
+      rowsHtml += '<div class="sm-row' + (isWing ? ' wing' : '') + '">' +
+        '<span class="sm-rn mono">' + r + '</span>' +
+        '<div class="sm-seats">' + cells + '</div>' +
+        '<span class="sm-rn mono"></span>' +
+      '</div>';
+    }
+
+    var legend =
+      '<div class="sm-legend">' +
+        '<span><i class="sm-sw" style="background:var(--amber);border-radius:2px;"></i>Main Deck ULD (' + totalPos + ' pos)</span>' +
+        '<span class="ml-auto mono"><b>' + capTon.toFixed(1) + ' t</b> max</span>' +
+      '</div>';
+
+    return '<div class="cabin-blueprint">' + legend +
+      '<div class="sm-deck">' +
+        '<div class="sm-deck-head"><span class="mono">' + esc(tp ? tp.name : typeId) + '</span><span class="tag amber mono">MAIN DECK CARGO</span></div>' +
+        '<div class="sm-fuselage">' +
+          '<div class="sm-nose"><div class="sm-cockpit"></div></div>' +
+          '<div class="sm-galley mono">CREW REST · CARGO DOOR ▸</div>' +
+          '<div class="sm-body">' + rowsHtml + '</div>' +
+          '<div class="sm-galley mono">BULK HOLD · ' + capTon.toFixed(1) + ' t CAP</div>' +
+          '<div class="sm-tail"></div>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  }
+
   function renderSeatMap(typeId, cabin) {
+    cabin = cabin || {};
     var tp = (window.FL.AIRCRAFT_MAP && window.FL.AIRCRAFT_MAP[typeId]) || null;
+    if (tp && tp.isFreighter === true) {
+      return renderFreighterMap(tp, typeId);
+    }
+
     var lay = (tp && tp.cabinLayout) || { ecoCols: [3, 3], bizCols: [2, 2], firstCols: [1, 1], layoutLabel: '3-3', doubleDeck: false };
     var f = cabin.first || 0, b = cabin.biz || 0, e = cabin.eco || 0;
     var total = f + b + e;
+    var lavs = typeof cabin.lavatories === 'number'
+      ? cabin.lavatories
+      : (tp && typeof tp.defaultLavs === 'number' ? tp.defaultLavs : 2);
 
     var legend =
       '<div class="sm-legend">' +
         (f > 0 ? '<span><i class="sm-sw first"></i>First ' + f + '</span>' : '') +
         '<span><i class="sm-sw biz"></i>Biz ' + b + '</span>' +
         '<span><i class="sm-sw eco"></i>Eco ' + e + '</span>' +
+        '<span class="tag mono" title="Lavatories & Galleys">LAV ' + lavs + '</span>' +
         '<span class="ml-auto mono muted">Σ ' + total + '</span>' +
       '</div>';
 
@@ -318,16 +396,18 @@ window.FL = window.FL || {};
       var upperBiz = Math.min(b, b);
       var upperEco = Math.min(e, Math.round(e * 0.22));
       var mainEco = Math.max(0, e - upperEco);
+      var upperLavs = Math.max(1, Math.round(lavs * 0.35));
+      var mainLavs = Math.max(1, lavs - upperLavs);
       return '<div class="cabin-blueprint">' + legend +
         '<div class="sm-decks">' +
-          renderDeck('MAIN DECK', '3-4-3', f, 0, mainEco, { ecoCols: [3, 4, 3], bizCols: [2, 2, 2], firstCols: [1, 2, 1] }, false) +
-          renderDeck('UPPER DECK', '1-2-1 / 2-4-2', 0, upperBiz, upperEco, { ecoCols: [2, 4, 2], bizCols: [1, 2, 1], firstCols: [1, 1] }, true) +
+          renderDeck('MAIN DECK', '3-4-3', f, 0, mainEco, { ecoCols: [3, 4, 3], bizCols: [2, 2, 2], firstCols: [1, 2, 1] }, false, mainLavs) +
+          renderDeck('UPPER DECK', '1-2-1 / 2-4-2', 0, upperBiz, upperEco, { ecoCols: [2, 4, 2], bizCols: [1, 2, 1], firstCols: [1, 1] }, true, upperLavs) +
         '</div>' +
       '</div>';
     }
 
     return '<div class="cabin-blueprint">' + legend +
-      renderDeck((tp ? tp.name : typeId), lay.layoutLabel, f, b, e, lay, false) +
+      renderDeck((tp ? tp.name : typeId), lay.layoutLabel, f, b, e, lay, false, lavs) +
     '</div>';
   }
 

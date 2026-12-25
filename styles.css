@@ -732,9 +732,119 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
 .lb-row.you { background: var(--accent-soft); border-radius: 3px; font-weight: 700; }
 .lb-row .dot { display: inline-block; width: 7px; height: 7px; border-radius: 2px; margin-right: 4px; }
 
+/* BULK ACTIONS, OEM ORDERBOOK & ENGINE OPTIONS */
+.bulk-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+  background: var(--bg-subtle); border: 1px solid var(--border); border-radius: 5px;
+  padding: 6px 9px; flex-shrink: 0;
+}
+.orderbook-card {
+  background: var(--bg-card); border: 1px solid var(--border-strong); border-radius: 5px;
+  padding: 9px 11px; display: flex; flex-direction: column; gap: 6px; flex-shrink: 0;
+}
+.order-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  background: var(--bg-subtle); border: 1px solid var(--border); border-radius: 3px;
+  padding: 5px 8px; font-size: 11.2px;
+}
+.engine-select-row {
+  display: flex; align-items: center; gap: 6px;
+  background: var(--bg-subtle); border: 1px solid var(--border); border-radius: 4px;
+  padding: 4px 7px; font-size: 11px;
+}
+.engine-select-row select { padding: 3px 6px; font-size: 11px; }
+.engine-meta {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  font-size: 10.4px; color: var(--text-muted);
+}
+.engine-meta b { color: var(--text); }
+
+/* HUB WAVE BANKING */
+.wave-bar {
+  display: inline-flex; align-items: center; gap: 2px;
+  background: var(--bg-card); border: 1px solid var(--border); border-radius: 3px; padding: 1px;
+}
+.wave-pill {
+  border: none; background: transparent; color: var(--text-muted);
+  border-radius: 2px; padding: 2px 6px; font-size: 9.8px; font-weight: 700;
+  cursor: pointer; white-space: nowrap;
+}
+.wave-pill:hover { background: var(--bg-hover); color: var(--text); }
+.wave-pill.active { background: var(--accent); color: var(--accent-fg); }
+.wave-pill.warn, .wave-pill.active.warn { background: var(--amber-soft); color: var(--amber); border: 1px solid var(--amber); }
+
+/* FREQUENT FLYER PROGRAM (FFP) */
+.ffp-card {
+  background: var(--bg-card); border: 1px solid var(--border); border-radius: 5px;
+  padding: 9px 11px; display: flex; flex-direction: column; gap: 7px; flex-shrink: 0;
+}
+.ffp-stats {
+  display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px;
+  background: var(--bg-subtle); border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px;
+}
+.ffp-stats > div { display: flex; flex-direction: column; gap: 1px; }
+.ffp-stats span { font-size: 9.5px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.35px; }
+.ffp-stats b { font-size: 12.2px; color: var(--text); }
+
+/* C-SUITE EXECUTIVE DIRECTORS */
+.dir-grid {
+  display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px;
+}
+.dir-card {
+  background: var(--bg-subtle); border: 1px solid var(--border); border-radius: 4px;
+  padding: 7px 8px; display: flex; flex-direction: column; justify-content: space-between; gap: 5px;
+  font-size: 11px;
+}
+.dir-card.hired {
+  background: var(--green-soft); border-color: var(--green);
+  box-shadow: inset 3px 0 0 var(--green);
+}
+
+/* ROUTE OPPORTUNITY SCANNER MODAL */
+.opp-modal { max-width: 780px; width: 96vw; }
+.opp-table { width: 100%; border-collapse: collapse; font-size: 11.2px; }
+.opp-table th, .opp-table td {
+  padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap;
+}
+.opp-table th {
+  background: var(--bg-subtle); color: var(--text-muted);
+  position: sticky; top: 0; font-size: 9.8px; text-transform: uppercase; letter-spacing: 0.35px; z-index: 2;
+}
+.opp-row:hover { background: var(--accent-soft); }
+
+/* CARGO FREIGHTER DECK MAP & TAG */
+.cargo-deck-map {
+  background: var(--bg-subtle); border: 1.5px solid var(--border-strong);
+  border-radius: 26px 26px 14px 14px; padding: 10px 12px;
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+}
+.cargo-uld-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(36px, 1fr)); gap: 4px;
+  width: 100%; padding: 4px 0;
+}
+.cargo-uld {
+  background: var(--amber-soft); border: 1px solid var(--amber); border-radius: 3px;
+  color: var(--amber); font-size: 9px; font-weight: 700; text-align: center;
+  padding: 5px 3px; letter-spacing: 0.2px;
+}
+.tag.cargo {
+  background: var(--amber-soft); border-color: rgba(180, 105, 14, 0.45); color: var(--amber);
+}
+[data-theme="dark"] .tag.cargo {
+  background: rgba(201, 138, 50, 0.18); border-color: rgba(201, 138, 50, 0.48); color: #e5ad55;
+}
+
+/* CABIN LAVATORIES ROW */
+.lav-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  background: var(--bg-subtle); border: 1px solid var(--border); border-radius: 4px;
+  padding: 6px 8px; font-size: 11px;
+}
+
 /* RESPONSIVE */
 @media (max-width: 1420px) { .hide-md { display: none; } }
 @media (max-width: 1160px) { .hide-sm { display: none; } :root { --drawer-w: 344px; } }
+@media (max-width: 640px) { .dir-grid { grid-template-columns: 1fr; } }
 @media (max-width: 980px) {
   :root { --hud-h: auto; }
   .top-hud { flex-wrap: wrap; padding: 5px 8px; gap: 5px; }

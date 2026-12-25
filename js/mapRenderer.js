@@ -24,6 +24,7 @@ window.FL = window.FL || {};
       apStroke: 'rgba(20, 32, 48, 0.28)', hubRing: 'rgba(29, 79, 145, 0.72)', hubRingFill: 'rgba(29, 79, 145, 0.12)',
       labelText: '#1e293b', labelHome: '#0f172a', labelSel: '#1d4f91', labelHalo: 'rgba(255,255,255,0.92)',
       planeFill: '#0f172a', planeStroke: '#ffffff', contrail: 'rgba(30, 50, 74, 0.35)',
+      cargoPlaneFill: '#b4690e', cargoContrail: 'rgba(180, 105, 14, 0.35)',
       tooltipBg: 'rgba(255, 255, 255, 0.97)', tooltipBorder: '#a9b8c7',
       tooltipTitle: '#142030', tooltipText: '#475569', tooltipBadge: '#1d4f91',
       storm: 'rgba(184, 50, 50, 0.16)', snow: 'rgba(100, 116, 139, 0.15)', rain: 'rgba(29, 79, 145, 0.12)',
@@ -45,6 +46,7 @@ window.FL = window.FL || {};
       apStroke: 'rgba(10, 14, 20, 0.72)', hubRing: 'rgba(91, 155, 213, 0.72)', hubRingFill: 'rgba(91, 155, 213, 0.14)',
       labelText: '#d0dae5', labelHome: '#f8fafc', labelSel: '#8bbce6', labelHalo: 'rgba(18, 24, 33, 0.90)',
       planeFill: '#f1f5f9', planeStroke: '#141d28', contrail: 'rgba(200, 216, 232, 0.30)',
+      cargoPlaneFill: '#d99b38', cargoContrail: 'rgba(217, 155, 56, 0.32)',
       tooltipBg: 'rgba(22, 27, 34, 0.97)', tooltipBorder: '#3b4757',
       tooltipTitle: '#e6edf3', tooltipText: '#9aa7b4', tooltipBadge: '#5b9bd5',
       storm: 'rgba(201, 84, 84, 0.20)', snow: 'rgba(180, 196, 214, 0.16)', rain: 'rgba(91, 155, 213, 0.14)',
@@ -713,7 +715,7 @@ window.FL = window.FL || {};
     var routes = this.sim.state.routes, isHeat = this.layers.heatmap;
     for (var i = 0; i < routes.length; i++) {
       var r = routes[i], isHover = this.hoveredRoute && this.hoveredRoute.id === r.id, isSel = this.selectedRouteId === r.id;
-      var st = r.lastDayStats || {}, cap = st.capacity || 0, profit = st.profit || 0, lf = st.loadFactor || 0;
+      var st = r.lastDayStats || {}, cap = (st.capacity || 0) + (st.cargoTonCap || 0), profit = st.profit || 0, lf = st.loadFactor || 0;
       var color, lw = 2.0;
       if (cap === 0) color = th.routeIdle;
       else if (isHeat) {
@@ -780,9 +782,9 @@ window.FL = window.FL || {};
       var fl = flights[i], p = Geo.project(fl.lat, fl.lon), sp = this.pickWrappedScreen(p.x, p.y);
       if (sp.x < -20 || sp.x > this.width + 20 || sp.y < -20 || sp.y > this.height + 20) continue;
       ctx.save(); ctx.translate(sp.x, sp.y); ctx.rotate(fl.bearingRad);
-      ctx.strokeStyle = th.contrail; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(-14, 0); ctx.lineTo(-4, 0); ctx.stroke();
+      ctx.strokeStyle = fl.isFreighter ? th.cargoContrail : th.contrail; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(-14, 0); ctx.lineTo(-4, 0); ctx.stroke();
       ctx.scale(this.hoveredFlight && this.hoveredFlight.id === fl.id ? 1.25 : 0.96, this.hoveredFlight && this.hoveredFlight.id === fl.id ? 1.25 : 0.96);
-      ctx.fillStyle = th.planeFill; ctx.strokeStyle = th.planeStroke; ctx.lineWidth = 1.0;
+      ctx.fillStyle = fl.isFreighter ? th.cargoPlaneFill : th.planeFill; ctx.strokeStyle = th.planeStroke; ctx.lineWidth = 1.0;
       ctx.beginPath(); ctx.moveTo(7.5, 0); ctx.lineTo(1.5, -1.6); ctx.lineTo(-2.5, -7.2); ctx.lineTo(-4.0, -6.5); ctx.lineTo(-1.2, -1.4); ctx.lineTo(-5.8, -1.2); ctx.lineTo(-7.2, -3.5); ctx.lineTo(-8.2, -3.1); ctx.lineTo(-6.8, 0); ctx.lineTo(-8.2, 3.1); ctx.lineTo(-7.2, 3.5); ctx.lineTo(-5.8, 1.2); ctx.lineTo(-1.2, 1.4); ctx.lineTo(-4.0, 6.5); ctx.lineTo(-2.5, 7.2); ctx.lineTo(1.5, 1.6); ctx.closePath();
       ctx.fill(); ctx.stroke(); ctx.restore();
     }
@@ -792,7 +794,14 @@ window.FL = window.FL || {};
     var lines = null, title = '', badge = null;
     if (this.hoveredFlight) {
       var fl = this.hoveredFlight; title = fl.callsign + '  ' + fl.from + ' → ' + fl.to;
-      lines = [fl.typeName + ' (' + fl.reg + ')', t('flightTooltipEta') + ': ' + fl.progress + '% | ' + t('loadFactor') + ': ' + fl.lf + '%'];
+      if (fl.isFreighter) {
+        badge = 'CARGO';
+        var onbT = fl.cargoOnboardTon != null ? fl.cargoOnboardTon : (fl.cargoTon || 0);
+        var capT = fl.cargoTon || 0;
+        lines = [fl.typeName + ' (' + fl.reg + ')', t('flightTooltipEta') + ': ' + fl.progress + '% | ' + t('cargoPayloadLbl') + ': ' + onbT + '/' + capT + ' ton'];
+      } else {
+        lines = [fl.typeName + ' (' + fl.reg + ')', t('flightTooltipEta') + ': ' + fl.progress + '% | ' + t('loadFactor') + ': ' + fl.lf + '%'];
+      }
     } else if (this.hoveredAirport) {
       var ap = this.hoveredAirport; title = ap.code + ' — ' + ap.city + ' (' + ap.country + ')';
       var tr = this.sim.state ? this.sim.getAirportTraffic(ap.code) : { carriersServing: 1, contactGatesUsed: 0, contactGatesTotal: ap.contactGates || 0, slotCongestionPct: 25 };

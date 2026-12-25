@@ -281,25 +281,78 @@ window.FL = window.FL || {};
     return b.pop * b.gdp - a.pop * a.gdp;
   }).slice(0, 220);
 
-  // 14 Realistic Aircraft Types with authentic climbFuelL, cruiseAltFt, cabinLayout, cargoTon, and EASA crew sets
+  // 17 Realistic Aircraft Types (14 passenger + 3 dedicated cargo freighters) with climbFuelL, cruiseAltFt, cabinLayout, defaultLavs, cargoTon, and EASA crew sets
   var AIRCRAFT_TYPES = [
-    { id: 'atr72', name: 'ATR 72-600', manufacturer: 'ATR', category: 'regional', maxSeats: 72, cabinUnits: 72, rangeKm: 1528, speedKmh: 510, cruiseAltFt: 25000, fuelBurnPerKm: 1.85, climbFuelL: 310, cargoTon: 1.2, pilotsPerSet: 2, cabinPerSet: 2, minRunwayM: 1200, turnaroundMin: 28, listPrice: 26000000, monthlyLease: 165000, wetLeaseWeekly: 72000, maintPerFh: 520, crewPerFh: 480, crewCount: 4, cabinLayout: { ecoCols: [2, 2], bizCols: [1, 1], firstCols: [1, 1], aisles: 1, doubleDeck: false, layoutLabel: '2-2' } },
-    { id: 'crj900', name: 'Bombardier CRJ-900', manufacturer: 'Bombardier', category: 'regional', maxSeats: 90, cabinUnits: 90, rangeKm: 2876, speedKmh: 829, cruiseAltFt: 35000, fuelBurnPerKm: 2.3, climbFuelL: 480, cargoTon: 1.8, pilotsPerSet: 2, cabinPerSet: 2, minRunwayM: 1750, turnaroundMin: 30, listPrice: 48000000, monthlyLease: 230000, wetLeaseWeekly: 98000, maintPerFh: 640, crewPerFh: 580, crewCount: 4, cabinLayout: { ecoCols: [2, 2], bizCols: [1, 2], firstCols: [1, 1], aisles: 1, doubleDeck: false, layoutLabel: '2-2' } },
-    { id: 'e195e2', name: 'Embraer E195-E2', manufacturer: 'Embraer', category: 'regional', maxSeats: 132, cabinUnits: 132, rangeKm: 4815, speedKmh: 820, cruiseAltFt: 37000, fuelBurnPerKm: 2.7, climbFuelL: 560, cargoTon: 2.5, pilotsPerSet: 2, cabinPerSet: 3, minRunwayM: 1850, turnaroundMin: 35, listPrice: 68000000, monthlyLease: 295000, wetLeaseWeekly: 128000, maintPerFh: 780, crewPerFh: 720, crewCount: 5, cabinLayout: { ecoCols: [2, 2], bizCols: [1, 2], firstCols: [1, 1], aisles: 1, doubleDeck: false, layoutLabel: '2-2' } },
-    { id: 'a220', name: 'Airbus A220-300', manufacturer: 'Airbus', category: 'regional', maxSeats: 145, cabinUnits: 145, rangeKm: 6297, speedKmh: 830, cruiseAltFt: 37000, fuelBurnPerKm: 2.8, climbFuelL: 590, cargoTon: 3.0, pilotsPerSet: 2, cabinPerSet: 3, minRunwayM: 1900, turnaroundMin: 38, listPrice: 91000000, monthlyLease: 360000, wetLeaseWeekly: 155000, maintPerFh: 820, crewPerFh: 760, crewCount: 5, cabinLayout: { ecoCols: [2, 3], bizCols: [2, 2], firstCols: [1, 1], aisles: 1, doubleDeck: false, layoutLabel: '2-3' } },
-    { id: 'b738', name: 'Boeing 737-800', manufacturer: 'Boeing', category: 'narrow', maxSeats: 189, cabinUnits: 189, rangeKm: 5436, speedKmh: 842, cruiseAltFt: 36000, fuelBurnPerKm: 3.45, climbFuelL: 920, cargoTon: 3.4, pilotsPerSet: 2, cabinPerSet: 4, minRunwayM: 2100, turnaroundMin: 40, listPrice: 98000000, monthlyLease: 390000, wetLeaseWeekly: 175000, maintPerFh: 960, crewPerFh: 880, crewCount: 6, cabinLayout: { ecoCols: [3, 3], bizCols: [2, 2], firstCols: [1, 1], aisles: 1, doubleDeck: false, layoutLabel: '3-3' } },
-    { id: 'a320neo', name: 'Airbus A320neo', manufacturer: 'Airbus', category: 'narrow', maxSeats: 186, cabinUnits: 186, rangeKm: 6300, speedKmh: 833, cruiseAltFt: 37000, fuelBurnPerKm: 3.0, climbFuelL: 840, cargoTon: 3.7, pilotsPerSet: 2, cabinPerSet: 4, minRunwayM: 2050, turnaroundMin: 40, listPrice: 111000000, monthlyLease: 435000, wetLeaseWeekly: 190000, maintPerFh: 920, crewPerFh: 880, crewCount: 6, cabinLayout: { ecoCols: [3, 3], bizCols: [2, 2], firstCols: [1, 1], aisles: 1, doubleDeck: false, layoutLabel: '3-3' } },
-    { id: 'b39m', name: 'Boeing 737 MAX 9', manufacturer: 'Boeing', category: 'narrow', maxSeats: 210, cabinUnits: 210, rangeKm: 6570, speedKmh: 839, cruiseAltFt: 37000, fuelBurnPerKm: 3.25, climbFuelL: 910, cargoTon: 3.9, pilotsPerSet: 2, cabinPerSet: 4, minRunwayM: 2300, turnaroundMin: 42, listPrice: 128000000, monthlyLease: 490000, wetLeaseWeekly: 215000, maintPerFh: 980, crewPerFh: 920, crewCount: 6, cabinLayout: { ecoCols: [3, 3], bizCols: [2, 2], firstCols: [1, 1], aisles: 1, doubleDeck: false, layoutLabel: '3-3' } },
-    { id: 'a321xlr', name: 'Airbus A321XLR', manufacturer: 'Airbus', category: 'narrow', maxSeats: 220, cabinUnits: 220, rangeKm: 8700, speedKmh: 840, cruiseAltFt: 38000, fuelBurnPerKm: 3.45, climbFuelL: 1020, cargoTon: 4.4, pilotsPerSet: 2, cabinPerSet: 5, minRunwayM: 2350, turnaroundMin: 45, listPrice: 142000000, monthlyLease: 545000, wetLeaseWeekly: 235000, maintPerFh: 1080, crewPerFh: 990, crewCount: 7, cabinLayout: { ecoCols: [3, 3], bizCols: [2, 2], firstCols: [1, 1], aisles: 1, doubleDeck: false, layoutLabel: '3-3' } },
-    { id: 'a339', name: 'Airbus A330-900neo', manufacturer: 'Airbus', category: 'wide', maxSeats: 300, cabinUnits: 300, rangeKm: 13334, speedKmh: 870, cruiseAltFt: 39000, fuelBurnPerKm: 6.1, climbFuelL: 2350, cargoTon: 15.0, pilotsPerSet: 2, cabinPerSet: 8, minRunwayM: 2770, turnaroundMin: 60, listPrice: 296000000, monthlyLease: 980000, wetLeaseWeekly: 410000, maintPerFh: 1850, crewPerFh: 1620, crewCount: 10, cabinLayout: { ecoCols: [2, 4, 2], bizCols: [1, 2, 1], firstCols: [1, 2, 1], aisles: 2, doubleDeck: false, layoutLabel: '2-4-2' } },
-    { id: 'b789', name: 'Boeing 787-9 Dreamliner', manufacturer: 'Boeing', category: 'wide', maxSeats: 296, cabinUnits: 296, rangeKm: 14140, speedKmh: 903, cruiseAltFt: 40000, fuelBurnPerKm: 5.7, climbFuelL: 2200, cargoTon: 16.0, pilotsPerSet: 2, cabinPerSet: 8, minRunwayM: 2800, turnaroundMin: 60, listPrice: 292000000, monthlyLease: 1020000, wetLeaseWeekly: 425000, maintPerFh: 1780, crewPerFh: 1650, crewCount: 10, cabinLayout: { ecoCols: [3, 3, 3], bizCols: [1, 2, 1], firstCols: [1, 2, 1], aisles: 2, doubleDeck: false, layoutLabel: '3-3-3' } },
-    { id: 'b78x', name: 'Boeing 787-10', manufacturer: 'Boeing', category: 'wide', maxSeats: 336, cabinUnits: 336, rangeKm: 11730, speedKmh: 903, cruiseAltFt: 40000, fuelBurnPerKm: 6.1, climbFuelL: 2400, cargoTon: 17.5, pilotsPerSet: 2, cabinPerSet: 9, minRunwayM: 2900, turnaroundMin: 65, listPrice: 338000000, monthlyLease: 1140000, wetLeaseWeekly: 470000, maintPerFh: 1900, crewPerFh: 1720, crewCount: 11, cabinLayout: { ecoCols: [3, 3, 3], bizCols: [1, 2, 1], firstCols: [1, 2, 1], aisles: 2, doubleDeck: false, layoutLabel: '3-3-3' } },
-    { id: 'a359', name: 'Airbus A350-900', manufacturer: 'Airbus', category: 'wide', maxSeats: 325, cabinUnits: 325, rangeKm: 15000, speedKmh: 903, cruiseAltFt: 41000, fuelBurnPerKm: 6.15, climbFuelL: 2450, cargoTon: 18.0, pilotsPerSet: 2, cabinPerSet: 9, minRunwayM: 2750, turnaroundMin: 65, listPrice: 317000000, monthlyLease: 1120000, wetLeaseWeekly: 460000, maintPerFh: 1920, crewPerFh: 1720, crewCount: 11, cabinLayout: { ecoCols: [3, 3, 3], bizCols: [1, 2, 1], firstCols: [1, 2, 1], aisles: 2, doubleDeck: false, layoutLabel: '3-3-3' } },
-    { id: 'b77w', name: 'Boeing 777-300ER', manufacturer: 'Boeing', category: 'wide', maxSeats: 386, cabinUnits: 386, rangeKm: 13649, speedKmh: 905, cruiseAltFt: 39000, fuelBurnPerKm: 8.2, climbFuelL: 3100, cargoTon: 22.0, pilotsPerSet: 3, cabinPerSet: 10, minRunwayM: 3120, turnaroundMin: 75, listPrice: 375000000, monthlyLease: 1250000, wetLeaseWeekly: 525000, maintPerFh: 2350, crewPerFh: 2050, crewCount: 12, cabinLayout: { ecoCols: [3, 4, 3], bizCols: [1, 2, 1], firstCols: [1, 2, 1], aisles: 2, doubleDeck: false, layoutLabel: '3-4-3' } },
-    { id: 'a380', name: 'Airbus A380-800', manufacturer: 'Airbus', category: 'wide', maxSeats: 525, cabinUnits: 525, rangeKm: 14800, speedKmh: 903, cruiseAltFt: 41000, fuelBurnPerKm: 13.0, climbFuelL: 4400, cargoTon: 15.0, pilotsPerSet: 3, cabinPerSet: 14, minRunwayM: 3000, turnaroundMin: 95, listPrice: 445000000, monthlyLease: 1650000, wetLeaseWeekly: 690000, maintPerFh: 3250, crewPerFh: 2900, crewCount: 18, cabinLayout: { ecoCols: [3, 4, 3], bizCols: [1, 2, 1], firstCols: [1, 2, 1], aisles: 2, doubleDeck: true, layoutLabel: '3-4-3 / 2-4-2' } }
+    { id: 'atr72', name: 'ATR 72-600', manufacturer: 'ATR', category: 'regional', maxSeats: 72, cabinUnits: 72, defaultLavs: 1, rangeKm: 1528, speedKmh: 510, cruiseAltFt: 25000, fuelBurnPerKm: 1.85, climbFuelL: 310, cargoTon: 1.2, pilotsPerSet: 2, cabinPerSet: 2, minRunwayM: 1200, turnaroundMin: 28, listPrice: 26000000, monthlyLease: 165000, wetLeaseWeekly: 72000, maintPerFh: 520, crewPerFh: 480, crewCount: 4, cabinLayout: { ecoCols: [2, 2], bizCols: [1, 1], firstCols: [1, 1], aisles: 1, doubleDeck: false, layoutLabel: '2-2' } },
+    { id: 'crj900', name: 'Bombardier CRJ-900', manufacturer: 'Bombardier', category: 'regional', maxSeats: 90, cabinUnits: 90, defaultLavs: 1, rangeKm: 2876, speedKmh: 829, cruiseAltFt: 35000, fuelBurnPerKm: 2.3, climbFuelL: 480, cargoTon: 1.8, pilotsPerSet: 2, cabinPerSet: 2, minRunwayM: 1750, turnaroundMin: 30, listPrice: 48000000, monthlyLease: 230000, wetLeaseWeekly: 98000, maintPerFh: 640, crewPerFh: 580, crewCount: 4, cabinLayout: { ecoCols: [2, 2], bizCols: [1, 2], firstCols: [1, 1], aisles: 1, doubleDeck: false, layoutLabel: '2-2' } },
+    { id: 'e195e2', name: 'Embraer E195-E2', manufacturer: 'Embraer', category: 'regional', maxSeats: 132, cabinUnits: 132, defaultLavs: 1, rangeKm: 4815, speedKmh: 820, cruiseAltFt: 37000, fuelBurnPerKm: 2.7, climbFuelL: 560, cargoTon: 2.5, pilotsPerSet: 2, cabinPerSet: 3, minRunwayM: 1850, turnaroundMin: 35, listPrice: 68000000, monthlyLease: 295000, wetLeaseWeekly: 128000, maintPerFh: 780, crewPerFh: 720, crewCount: 5, cabinLayout: { ecoCols: [2, 2], bizCols: [1, 2], firstCols: [1, 1], aisles: 1, doubleDeck: false, layoutLabel: '2-2' } },
+    { id: 'a220', name: 'Airbus A220-300', manufacturer: 'Airbus', category: 'regional', maxSeats: 145, cabinUnits: 145, defaultLavs: 1, rangeKm: 6297, speedKmh: 830, cruiseAltFt: 37000, fuelBurnPerKm: 2.8, climbFuelL: 590, cargoTon: 3.0, pilotsPerSet: 2, cabinPerSet: 3, minRunwayM: 1900, turnaroundMin: 38, listPrice: 91000000, monthlyLease: 360000, wetLeaseWeekly: 155000, maintPerFh: 820, crewPerFh: 760, crewCount: 5, cabinLayout: { ecoCols: [2, 3], bizCols: [2, 2], firstCols: [1, 1], aisles: 1, doubleDeck: false, layoutLabel: '2-3' } },
+    { id: 'b738', name: 'Boeing 737-800', manufacturer: 'Boeing', category: 'narrow', maxSeats: 189, cabinUnits: 189, defaultLavs: 2, rangeKm: 5436, speedKmh: 842, cruiseAltFt: 36000, fuelBurnPerKm: 3.45, climbFuelL: 920, cargoTon: 3.4, pilotsPerSet: 2, cabinPerSet: 4, minRunwayM: 2100, turnaroundMin: 40, listPrice: 98000000, monthlyLease: 390000, wetLeaseWeekly: 175000, maintPerFh: 960, crewPerFh: 880, crewCount: 6, cabinLayout: { ecoCols: [3, 3], bizCols: [2, 2], firstCols: [1, 1], aisles: 1, doubleDeck: false, layoutLabel: '3-3' } },
+    { id: 'a320neo', name: 'Airbus A320neo', manufacturer: 'Airbus', category: 'narrow', maxSeats: 186, cabinUnits: 186, defaultLavs: 2, rangeKm: 6300, speedKmh: 833, cruiseAltFt: 37000, fuelBurnPerKm: 3.0, climbFuelL: 840, cargoTon: 3.7, pilotsPerSet: 2, cabinPerSet: 4, minRunwayM: 2050, turnaroundMin: 40, listPrice: 111000000, monthlyLease: 435000, wetLeaseWeekly: 190000, maintPerFh: 920, crewPerFh: 880, crewCount: 6, cabinLayout: { ecoCols: [3, 3], bizCols: [2, 2], firstCols: [1, 1], aisles: 1, doubleDeck: false, layoutLabel: '3-3' } },
+    { id: 'b39m', name: 'Boeing 737 MAX 9', manufacturer: 'Boeing', category: 'narrow', maxSeats: 210, cabinUnits: 210, defaultLavs: 3, rangeKm: 6570, speedKmh: 839, cruiseAltFt: 37000, fuelBurnPerKm: 3.25, climbFuelL: 910, cargoTon: 3.9, pilotsPerSet: 2, cabinPerSet: 4, minRunwayM: 2300, turnaroundMin: 42, listPrice: 128000000, monthlyLease: 490000, wetLeaseWeekly: 215000, maintPerFh: 980, crewPerFh: 920, crewCount: 6, cabinLayout: { ecoCols: [3, 3], bizCols: [2, 2], firstCols: [1, 1], aisles: 1, doubleDeck: false, layoutLabel: '3-3' } },
+    { id: 'a321xlr', name: 'Airbus A321XLR', manufacturer: 'Airbus', category: 'narrow', maxSeats: 220, cabinUnits: 220, defaultLavs: 3, rangeKm: 8700, speedKmh: 840, cruiseAltFt: 38000, fuelBurnPerKm: 3.45, climbFuelL: 1020, cargoTon: 4.4, pilotsPerSet: 2, cabinPerSet: 5, minRunwayM: 2350, turnaroundMin: 45, listPrice: 142000000, monthlyLease: 545000, wetLeaseWeekly: 235000, maintPerFh: 1080, crewPerFh: 990, crewCount: 7, cabinLayout: { ecoCols: [3, 3], bizCols: [2, 2], firstCols: [1, 1], aisles: 1, doubleDeck: false, layoutLabel: '3-3' } },
+    { id: 'a339', name: 'Airbus A330-900neo', manufacturer: 'Airbus', category: 'wide', maxSeats: 300, cabinUnits: 300, defaultLavs: 6, rangeKm: 13334, speedKmh: 870, cruiseAltFt: 39000, fuelBurnPerKm: 6.1, climbFuelL: 2350, cargoTon: 15.0, pilotsPerSet: 2, cabinPerSet: 8, minRunwayM: 2770, turnaroundMin: 60, listPrice: 296000000, monthlyLease: 980000, wetLeaseWeekly: 410000, maintPerFh: 1850, crewPerFh: 1620, crewCount: 10, cabinLayout: { ecoCols: [2, 4, 2], bizCols: [1, 2, 1], firstCols: [1, 2, 1], aisles: 2, doubleDeck: false, layoutLabel: '2-4-2' } },
+    { id: 'b789', name: 'Boeing 787-9 Dreamliner', manufacturer: 'Boeing', category: 'wide', maxSeats: 296, cabinUnits: 296, defaultLavs: 7, rangeKm: 14140, speedKmh: 903, cruiseAltFt: 40000, fuelBurnPerKm: 5.7, climbFuelL: 2200, cargoTon: 16.0, pilotsPerSet: 2, cabinPerSet: 8, minRunwayM: 2800, turnaroundMin: 60, listPrice: 292000000, monthlyLease: 1020000, wetLeaseWeekly: 425000, maintPerFh: 1780, crewPerFh: 1650, crewCount: 10, cabinLayout: { ecoCols: [3, 3, 3], bizCols: [1, 2, 1], firstCols: [1, 2, 1], aisles: 2, doubleDeck: false, layoutLabel: '3-3-3' } },
+    { id: 'b78x', name: 'Boeing 787-10', manufacturer: 'Boeing', category: 'wide', maxSeats: 336, cabinUnits: 336, defaultLavs: 8, rangeKm: 11730, speedKmh: 903, cruiseAltFt: 40000, fuelBurnPerKm: 6.1, climbFuelL: 2400, cargoTon: 17.5, pilotsPerSet: 2, cabinPerSet: 9, minRunwayM: 2900, turnaroundMin: 65, listPrice: 338000000, monthlyLease: 1140000, wetLeaseWeekly: 470000, maintPerFh: 1900, crewPerFh: 1720, crewCount: 11, cabinLayout: { ecoCols: [3, 3, 3], bizCols: [1, 2, 1], firstCols: [1, 2, 1], aisles: 2, doubleDeck: false, layoutLabel: '3-3-3' } },
+    { id: 'a359', name: 'Airbus A350-900', manufacturer: 'Airbus', category: 'wide', maxSeats: 325, cabinUnits: 325, defaultLavs: 8, rangeKm: 15000, speedKmh: 903, cruiseAltFt: 41000, fuelBurnPerKm: 6.15, climbFuelL: 2450, cargoTon: 18.0, pilotsPerSet: 2, cabinPerSet: 9, minRunwayM: 2750, turnaroundMin: 65, listPrice: 317000000, monthlyLease: 1120000, wetLeaseWeekly: 460000, maintPerFh: 1920, crewPerFh: 1720, crewCount: 11, cabinLayout: { ecoCols: [3, 3, 3], bizCols: [1, 2, 1], firstCols: [1, 2, 1], aisles: 2, doubleDeck: false, layoutLabel: '3-3-3' } },
+    { id: 'b77w', name: 'Boeing 777-300ER', manufacturer: 'Boeing', category: 'wide', maxSeats: 386, cabinUnits: 386, defaultLavs: 9, rangeKm: 13649, speedKmh: 905, cruiseAltFt: 39000, fuelBurnPerKm: 8.2, climbFuelL: 3100, cargoTon: 22.0, pilotsPerSet: 3, cabinPerSet: 10, minRunwayM: 3120, turnaroundMin: 75, listPrice: 375000000, monthlyLease: 1250000, wetLeaseWeekly: 525000, maintPerFh: 2350, crewPerFh: 2050, crewCount: 12, cabinLayout: { ecoCols: [3, 4, 3], bizCols: [1, 2, 1], firstCols: [1, 2, 1], aisles: 2, doubleDeck: false, layoutLabel: '3-4-3' } },
+    { id: 'a380', name: 'Airbus A380-800', manufacturer: 'Airbus', category: 'wide', maxSeats: 525, cabinUnits: 525, defaultLavs: 12, rangeKm: 14800, speedKmh: 903, cruiseAltFt: 41000, fuelBurnPerKm: 13.0, climbFuelL: 4400, cargoTon: 15.0, pilotsPerSet: 3, cabinPerSet: 14, minRunwayM: 3000, turnaroundMin: 95, listPrice: 445000000, monthlyLease: 1650000, wetLeaseWeekly: 690000, maintPerFh: 3250, crewPerFh: 2900, crewCount: 18, cabinLayout: { ecoCols: [3, 4, 3], bizCols: [1, 2, 1], firstCols: [1, 2, 1], aisles: 2, doubleDeck: true, layoutLabel: '3-4-3 / 2-4-2' } },
+    { id: 'b738f', name: 'Boeing 737-800BCF', manufacturer: 'Boeing', category: 'cargo', isFreighter: true, maxSeats: 0, cabinUnits: 0, defaultLavs: 0, cargoTon: 23.9, rangeKm: 3750, speedKmh: 840, cruiseAltFt: 36000, fuelBurnPerKm: 3.5, climbFuelL: 940, pilotsPerSet: 2, cabinPerSet: 0, minRunwayM: 2100, turnaroundMin: 48, listPrice: 42000000, monthlyLease: 245000, wetLeaseWeekly: 112000, maintPerFh: 910, crewPerFh: 520, crewCount: 2, cabinLayout: { ecoCols: [0], bizCols: [0], firstCols: [0], aisles: 0, doubleDeck: false, layoutLabel: 'CARGO' } },
+    { id: 'a330f', name: 'Airbus A330-200F', manufacturer: 'Airbus', category: 'cargo', isFreighter: true, maxSeats: 0, cabinUnits: 0, defaultLavs: 0, cargoTon: 65.0, rangeKm: 7400, speedKmh: 870, cruiseAltFt: 39000, fuelBurnPerKm: 6.3, climbFuelL: 2400, pilotsPerSet: 2, cabinPerSet: 0, minRunwayM: 2600, turnaroundMin: 68, listPrice: 241000000, monthlyLease: 840000, wetLeaseWeekly: 365000, maintPerFh: 1680, crewPerFh: 820, crewCount: 2, cabinLayout: { ecoCols: [0], bizCols: [0], firstCols: [0], aisles: 0, doubleDeck: false, layoutLabel: 'CARGO' } },
+    { id: 'b777f', name: 'Boeing 777F', manufacturer: 'Boeing', category: 'cargo', isFreighter: true, maxSeats: 0, cabinUnits: 0, defaultLavs: 0, cargoTon: 102.0, rangeKm: 9200, speedKmh: 905, cruiseAltFt: 39000, fuelBurnPerKm: 8.1, climbFuelL: 3150, pilotsPerSet: 3, cabinPerSet: 0, minRunwayM: 3000, turnaroundMin: 82, listPrice: 352000000, monthlyLease: 1180000, wetLeaseWeekly: 495000, maintPerFh: 2150, crewPerFh: 1050, crewCount: 3, cabinLayout: { ecoCols: [0], bizCols: [0], firstCols: [0], aisles: 0, doubleDeck: false, layoutLabel: 'CARGO' } }
   ];
   var AIRCRAFT_MAP = {};
   AIRCRAFT_TYPES.forEach(function (t) { AIRCRAFT_MAP[t.id] = t; });
+
+  var ENGINE_OPTIONS = {
+    regional: [
+      { id: 'reg_std',  name: 'Standard Regional Spec', fuelMult: 1.0,  maintMult: 0.94, noisePenalty: 0.08,  priceDelta: 0 },
+      { id: 'cf34_eco', name: 'CF34-10E Eco-Kit',       fuelMult: 0.97, maintMult: 0.98, noisePenalty: -0.02, priceDelta: 950000 },
+      { id: 'pw1500g',  name: 'PW1500G / PW1900G GTF',  fuelMult: 0.93, maintMult: 1.10, noisePenalty: -0.10, priceDelta: 1650000 }
+    ],
+    narrow: [
+      { id: 'std_eng',  name: 'Standard Baseline',      fuelMult: 1.0,  maintMult: 0.94, noisePenalty: 0.1,   priceDelta: 0 },
+      { id: 'cfm_leap', name: 'CFM LEAP-1A/1B',         fuelMult: 0.96, maintMult: 1.0,  noisePenalty: 0,     priceDelta: 2200000 },
+      { id: 'pw_gtf',   name: 'PW1100G GTF',            fuelMult: 0.92, maintMult: 1.14, noisePenalty: -0.1,  priceDelta: 2800000 }
+    ],
+    wide: [
+      { id: 'wide_std', name: 'Standard High-Bypass',       fuelMult: 1.0,  maintMult: 0.95, noisePenalty: 0.08,  priceDelta: 0 },
+      { id: 'genx_pip', name: 'GE GEnx-1B / GE90 PIP',      fuelMult: 0.95, maintMult: 1.02, noisePenalty: -0.04, priceDelta: 4800000 },
+      { id: 'rr_trent', name: 'Rolls-Royce Trent XWB/7000', fuelMult: 0.92, maintMult: 1.12, noisePenalty: -0.12, priceDelta: 6200000 }
+    ],
+    cargo: [
+      { id: 'cargo_std',  name: 'Freighter Workhorse Spec', fuelMult: 1.0,  maintMult: 0.92, noisePenalty: 0.12,  priceDelta: 0 },
+      { id: 'ge90_cargo', name: 'GE90 / CF6 High-Thrust',   fuelMult: 0.96, maintMult: 1.02, noisePenalty: 0,     priceDelta: 3200000 },
+      { id: 'quiet_hush', name: 'Stage-4 Quiet-Climb Kit',  fuelMult: 0.94, maintMult: 1.08, noisePenalty: -0.14, priceDelta: 4100000 }
+    ]
+  };
+  var ENGINE_MAP = {};
+  Object.keys(ENGINE_OPTIONS).forEach(function (cat) {
+    ENGINE_OPTIONS[cat].forEach(function (eng) {
+      ENGINE_MAP[eng.id] = eng;
+    });
+  });
+
+  var WAVES = [
+    { id: 'morning', depHour: 7,  key: 'waveMorning', curfewSafe: true },
+    { id: 'midday',  depHour: 13, key: 'waveMidday',  curfewSafe: true },
+    { id: 'evening', depHour: 18, key: 'waveEvening', curfewSafe: true },
+    { id: 'night',   depHour: 23, key: 'waveNight',   curfewSafe: false }
+  ];
+
+  var DIRECTORS = [
+    { id: 'vp_pricing', key: 'dirPricing', monthlySalary: 48000, autoFlag: 'autoPricing' },
+    { id: 'vp_maint',   key: 'dirMaint',   monthlySalary: 42000, autoFlag: 'autoMaint' },
+    { id: 'vp_ops',     key: 'dirOps',     monthlySalary: 44000, autoFlag: 'autoCrew' },
+    { id: 'vp_fuel',    key: 'dirFuel',    monthlySalary: 52000, autoFlag: 'autoHedge' }
+  ];
+
+  var FFP_TIERS = [
+    { id: 'none',   setupCost: 0,       dailyOpCost: 0,    bizBoost: 0,    milesRevPerMember: 0 },
+    { id: 'basic',  setupCost: 450000,  dailyOpCost: 1200, bizBoost: 0.12, milesRevPerMember: 0.08 },
+    { id: 'silver', setupCost: 1400000, dailyOpCost: 3400, bizBoost: 0.24, milesRevPerMember: 0.16 },
+    { id: 'elite',  setupCost: 3200000, dailyOpCost: 7500, bizBoost: 0.38, milesRevPerMember: 0.28 }
+  ];
 
   var CURRENCIES = [
     { code: 'EUR', base: 0.92, vol: 0.012 },
@@ -730,6 +783,11 @@ window.FL = window.FL || {};
   window.FL.TOP_HUBS = TOP_HUBS;
   window.FL.AIRCRAFT_TYPES = AIRCRAFT_TYPES;
   window.FL.AIRCRAFT_MAP = AIRCRAFT_MAP;
+  window.FL.ENGINE_OPTIONS = ENGINE_OPTIONS;
+  window.FL.ENGINE_MAP = ENGINE_MAP;
+  window.FL.WAVES = WAVES;
+  window.FL.DIRECTORS = DIRECTORS;
+  window.FL.FFP_TIERS = FFP_TIERS;
   window.FL.CURRENCIES = CURRENCIES;
   window.FL.RIVALS = RIVALS;
   window.FL.CRISES = CRISES;
