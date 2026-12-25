@@ -265,7 +265,18 @@ window.FL = window.FL || {};
       oppScannerDesc: 'Açılmamış en kârlı hatları talep, rekabet ve filo uyumuna göre sıralar.',
       oppBestPlane: 'Önerilen Uçak', oppOpenBtn: 'Rotayı Aç',
       oppNoMatches: 'Bu filtre için uygun fırsat rotası bulunamadı.',
-      oppFilterAll: 'Tüm İstasyonlar', oppFilterHub: 'Hub\'ımdan', oppFilterCargo: 'Kargo'
+      oppFilterAll: 'Tüm İstasyonlar', oppFilterHub: 'Hub\'ımdan', oppFilterCargo: 'Kargo',
+      wfCurfew: 'Gece Yasağı Cezası',
+      crewRelief: 'Ekip Devri',
+      creditRatingLbl: 'Kredi Notu',
+      loanRemaining: 'Kalan',
+      loanDailyPay: 'Günlük',
+      loanDaysLeft: '{d}g kaldı',
+      hubRunwayWarn: 'Kısa pist ({rw}m): başlangıç uçağı uyumlu modele ({ac}) uyarlanacak.',
+      hubRunwayTooShort: 'Bu meydanın pisti ({rw}m) tüm uçaklar için çok kısa (min 1.200m).',
+      minOneSeatWarn: 'Yolcu uçağında en az 1 koltuk olmalıdır.',
+      crewFilledToast: 'Eksik ekip tamamlandı (-{cost}).',
+      halfDailyOpt: '0.5x/gün (2 günde 1)'
     },
     en: {
       appTitle: 'SkyLine: Airline Simulator',
@@ -527,7 +538,18 @@ window.FL = window.FL || {};
       oppScannerDesc: 'Ranks top unserved routes by demand, competition, and fleet fit.',
       oppBestPlane: 'Best Aircraft', oppOpenBtn: 'Open Route',
       oppNoMatches: 'No matching opportunity routes found.',
-      oppFilterAll: 'All Stations', oppFilterHub: 'From My Hub', oppFilterCargo: 'Cargo'
+      oppFilterAll: 'All Stations', oppFilterHub: 'From My Hub', oppFilterCargo: 'Cargo',
+      wfCurfew: 'Curfew Penalty',
+      crewRelief: 'Relief Crew',
+      creditRatingLbl: 'Credit Rating',
+      loanRemaining: 'Remaining',
+      loanDailyPay: 'Daily',
+      loanDaysLeft: '{d}d left',
+      hubRunwayWarn: 'Short runway ({rw}m): starter aircraft will adapt to {ac}.',
+      hubRunwayTooShort: 'Runway ({rw}m) is too short for any aircraft (min 1,200m).',
+      minOneSeatWarn: 'Passenger aircraft must have at least 1 seat.',
+      crewFilledToast: 'Crew shortage filled (-{cost}).',
+      halfDailyOpt: '0.5x/day (every 2d)'
     }
   };
 

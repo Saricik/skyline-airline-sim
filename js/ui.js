@@ -54,23 +54,30 @@ window.FL = window.FL || {};
   function esc(str) { return String(str == null ? '' : str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 
   function searchAirports(query, limit) {
-    var q = (query || '').trim().toLowerCase(), out = [];
+    var q = (query || '').trim().toLowerCase(), maxN = limit || 14;
     if (!q) return window.FL.TOP_HUBS.slice(0, limit || 12);
-    for (var i = 0; i < AIRPORTS.length && out.length < (limit || 14); i++) {
-      if (AIRPORTS[i].code.toLowerCase().indexOf(q) === 0) out.push(AIRPORTS[i]);
+    var scored = [];
+    for (var i = 0; i < AIRPORTS.length; i++) {
+      var a = AIRPORTS[i];
+      var code = a.code.toLowerCase();
+      var country = (a.country || '').toLowerCase();
+      var city = (a.city || '').toLowerCase();
+      var name = (a.name || '').toLowerCase();
+      var rank = -1;
+      if (code === q) rank = 0;
+      else if (q.length === 2 && country === q) rank = 1;
+      else if (city.indexOf(q) === 0) rank = 2;
+      else if (code.indexOf(q) === 0) rank = 3;
+      else if (city.indexOf(q) !== -1 || name.indexOf(q) !== -1) rank = 4;
+      if (rank !== -1) scored.push({ ap: a, rank: rank });
     }
-    if (out.length < (limit || 14)) {
-      var seen = {}; out.forEach(function (a) { seen[a.code] = true; });
-      for (var j = 0; j < AIRPORTS.length && out.length < (limit || 14); j++) {
-        var a = AIRPORTS[j]; if (seen[a.code]) continue;
-        if (a.city.toLowerCase().indexOf(q) !== -1 || a.name.toLowerCase().indexOf(q) !== -1 || a.country.toLowerCase() === q) out.push(a);
-      }
-    }
-    out.sort(function (a, b) {
-      if (a.code.toLowerCase() === q) return -1; if (b.code.toLowerCase() === q) return 1;
-      return a.tier !== b.tier ? a.tier - b.tier : b.pop - a.pop;
+    scored.sort(function (x, y) {
+      if (x.rank !== y.rank) return x.rank - y.rank;
+      var ax = x.ap.annualPaxM || 0, ay = y.ap.annualPaxM || 0;
+      if (ax !== ay) return ay - ax;
+      return (y.ap.pop || 0) - (x.ap.pop || 0);
     });
-    return out.slice(0, limit || 14);
+    return scored.slice(0, maxN).map(function (item) { return item.ap; });
   }
 
   function attachAirportPicker(inputEl, listEl, onPick) {
@@ -143,6 +150,7 @@ window.FL = window.FL || {};
     rows.push({ lbl: t('wfAmenity'), val: -(data.amenityCost || 0), type: 'cost' });
     rows.push({ lbl: t('wfLease'), val: -(data.leaseAlloc || 0), type: 'cost' });
     if ((data.delayCompCost || 0) > 0) rows.push({ lbl: t('wfDelay'), val: -(data.delayCompCost || 0), type: 'cost' });
+    if ((data.curfewCost || 0) > 0) rows.push({ lbl: t('wfCurfew'), val: -(data.curfewCost || 0), type: 'cost' });
     rows.push({ lbl: t('wfNet'), val: data.profit || 0, type: 'net' });
 
     var rowH = 22, padT = 10, padB = 10, lblW = 138, valW = 64;
@@ -170,7 +178,7 @@ window.FL = window.FL || {};
       if (r.type === 'net') {
         ctx.strokeStyle = isLight ? '#94a3b8' : '#4b5a6e';
         ctx.beginPath(); ctx.moveTo(6, y - 2); ctx.lineTo(w - 6, y - 2); ctx.stroke();
-      } else if (idx === 3) {
+      } else if (idx === 4) {
         ctx.strokeStyle = divCol;
         ctx.beginPath(); ctx.moveTo(6, y - 1); ctx.lineTo(w - 6, y - 1); ctx.stroke();
       }
@@ -296,7 +304,7 @@ window.FL = window.FL || {};
         '<div class="wizard-head"><div class="wizard-logo">' + ICONS.planeLogo + '</div><div><h1>' + esc(t('wizardTitle')) + '</h1><p>' + esc(t('wizardDesc')) + '</p></div></div>' +
         '<div class="wizard-grid"><label class="field"><span>' + esc(t('airlineName')) + '</span><input id="wiz-name" type="text" maxlength="28" value="Anadolu Air" /></label><label class="field"><span>' + esc(t('airlineIata')) + '</span><input id="wiz-iata" type="text" maxlength="2" value="AA" style="text-transform:uppercase" /></label></div>' +
         '<div class="field"><span>' + esc(t('brandColor')) + '</span><div class="color-row">' + colorDots + '</div></div>' +
-        '<div class="field"><span>' + esc(t('startingHub')) + '</span><div class="chip-row">' + featBtns + '</div><div class="ap-picker mt-6"><input id="wiz-hub-search" type="text" value="IST — Istanbul" placeholder="' + esc(t('searchAirportPlaceholder')) + '" autocomplete="off"/><div id="wiz-hub-list" class="ap-dropdown hidden"></div></div></div>' +
+        '<div class="field"><span>' + esc(t('startingHub')) + '</span><div class="chip-row">' + featBtns + '</div><div class="ap-picker mt-6"><input id="wiz-hub-search" type="text" value="IST — Istanbul" placeholder="' + esc(t('searchAirportPlaceholder')) + '" autocomplete="off"/><div id="wiz-hub-list" class="ap-dropdown hidden"></div></div><div id="wiz-rw-note"></div></div>' +
         '<div class="field"><span>' + esc(t('aiCountLabel')) + ': <b id="wiz-ai-val" class="mono">' + selAi + '</b> / 100</span>' +
           '<input id="wiz-ai-sl" type="range" min="0" max="100" value="' + selAi + '"/>' +
           '<div class="chip-row"><button type="button" class="chip-btn" data-ai="0">' + esc(t('aiOff')) + '</button><button type="button" class="chip-btn" data-ai="15">' + esc(t('aiLow')) + '</button><button type="button" class="chip-btn" data-ai="40">' + esc(t('aiNormal')) + '</button><button type="button" class="chip-btn" data-ai="70">' + esc(t('aiHigh')) + '</button><button type="button" class="chip-btn" data-ai="100">' + esc(t('aiMax')) + '</button></div>' +
@@ -306,21 +314,44 @@ window.FL = window.FL || {};
       '</div>';
     this.elWizard.classList.remove('hidden');
 
+    var rwNoteEl = document.getElementById('wiz-rw-note');
+    var startBtn = document.getElementById('wiz-start');
+    function updateRunwayNote() {
+      var ap = AIRPORT_MAP[selHub];
+      if (!ap || !rwNoteEl || !startBtn) return;
+      var rw = ap.runwayM || 0;
+      if (rw < 1200) {
+        rwNoteEl.innerHTML = '<div class="warn-strip mt-6">' + ICONS.warn + ' ' + esc(t('hubRunwayTooShort', { rw: rw })) + '</div>';
+        startBtn.disabled = true;
+      } else {
+        var baseAc = AIRCRAFT_MAP[selDiff === 'hard' ? 'e195e2' : 'a320neo'];
+        if (baseAc && baseAc.minRunwayM > rw) {
+          var adaptedId = H.pickStarterTypeForRunway(selDiff, rw);
+          var adaptedName = AIRCRAFT_MAP[adaptedId] ? AIRCRAFT_MAP[adaptedId].name : adaptedId;
+          rwNoteEl.innerHTML = '<div class="info-strip small mt-6">' + ICONS.warn + ' ' + esc(t('hubRunwayWarn', { rw: rw, ac: adaptedName })) + '</div>';
+        } else {
+          rwNoteEl.innerHTML = '';
+        }
+        startBtn.disabled = false;
+      }
+    }
+
     this.elWizard.querySelectorAll('[data-th]').forEach(function (b) { b.onclick = function () { window.FL.setTheme(b.getAttribute('data-th')); self.showWizard(); }; });
     this.elWizard.querySelectorAll('[data-lg]').forEach(function (b) { b.onclick = function () { window.FL.setLang(b.getAttribute('data-lg')); self.showWizard(); }; });
     var hubSearch = document.getElementById('wiz-hub-search');
-    attachAirportPicker(hubSearch, document.getElementById('wiz-hub-list'), function (code) { selHub = code; self.elWizard.querySelectorAll('[data-hub]').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-hub') === code); }); });
-    this.elWizard.querySelectorAll('[data-hub]').forEach(function (btn) { btn.onclick = function () { selHub = btn.getAttribute('data-hub'); hubSearch.value = selHub + ' — ' + (AIRPORT_MAP[selHub] ? AIRPORT_MAP[selHub].city : selHub); self.elWizard.querySelectorAll('[data-hub]').forEach(function (b) { b.classList.remove('active'); }); btn.classList.add('active'); }; });
+    attachAirportPicker(hubSearch, document.getElementById('wiz-hub-list'), function (code) { selHub = code; self.elWizard.querySelectorAll('[data-hub]').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-hub') === code); }); updateRunwayNote(); });
+    this.elWizard.querySelectorAll('[data-hub]').forEach(function (btn) { btn.onclick = function () { selHub = btn.getAttribute('data-hub'); hubSearch.value = selHub + ' — ' + (AIRPORT_MAP[selHub] ? AIRPORT_MAP[selHub].city : selHub); self.elWizard.querySelectorAll('[data-hub]').forEach(function (b) { b.classList.remove('active'); }); btn.classList.add('active'); updateRunwayNote(); }; });
     this.elWizard.querySelectorAll('[data-color]').forEach(function (dot) { dot.onclick = function () { selColor = dot.getAttribute('data-color'); self.elWizard.querySelectorAll('[data-color]').forEach(function (d) { d.classList.remove('active'); }); dot.classList.add('active'); }; });
-    this.elWizard.querySelectorAll('[data-diff]').forEach(function (btn) { btn.onclick = function () { selDiff = btn.getAttribute('data-diff'); self.elWizard.querySelectorAll('[data-diff]').forEach(function (b) { b.classList.remove('active'); }); btn.classList.add('active'); }; });
+    this.elWizard.querySelectorAll('[data-diff]').forEach(function (btn) { btn.onclick = function () { selDiff = btn.getAttribute('data-diff'); self.elWizard.querySelectorAll('[data-diff]').forEach(function (b) { b.classList.remove('active'); }); btn.classList.add('active'); updateRunwayNote(); }; });
+    updateRunwayNote();
 
     var aiSl = document.getElementById('wiz-ai-sl'), aiVal = document.getElementById('wiz-ai-val');
     aiSl.oninput = function () { selAi = +aiSl.value; aiVal.textContent = selAi; self.elWizard.querySelectorAll('[data-ai]').forEach(function (b) { b.classList.toggle('active', +b.getAttribute('data-ai') === selAi); }); };
     this.elWizard.querySelectorAll('[data-ai]').forEach(function (b) { b.onclick = function () { selAi = +b.getAttribute('data-ai'); aiSl.value = selAi; aiVal.textContent = selAi; self.elWizard.querySelectorAll('[data-ai]').forEach(function (x) { x.classList.remove('active'); }); b.classList.add('active'); }; });
 
     var bc = document.getElementById('wiz-continue');
-    if (bc) bc.onclick = function () { if (self.sim.load()) { self.elWizard.classList.add('hidden'); self.routeBuilder.from = self.sim.state.airline.hubCode; self.map.focusAirport(self.sim.state.airline.hubCode, 2.8); self.renderAll(); } };
-    document.getElementById('wiz-start').onclick = function () {
+    if (bc) bc.onclick = function () { if (self.sim.load()) { self.elWizard.classList.add('hidden'); self.routeBuilder.from = self.sim.state.airline.hubCode; self.routeBuilder.to = self.sim.state.airline.hubCode === 'LHR' ? 'JFK' : 'LHR'; self.map.focusAirport(self.sim.state.airline.hubCode, 2.8); self.renderAll(); } };
+    startBtn.onclick = function () {
       self.sim.createNewGame({ name: document.getElementById('wiz-name').value || 'Anadolu Air', iata: document.getElementById('wiz-iata').value || 'AA', color: selColor, hubCode: selHub, difficulty: selDiff, aiCount: selAi });
       self.elWizard.classList.add('hidden');
       self.routeBuilder.from = selHub; self.routeBuilder.to = selHub === 'LHR' ? 'JFK' : 'LHR'; self.routeBuilder.open = false;
@@ -538,7 +569,7 @@ window.FL = window.FL || {};
     this.elDrawerBody.querySelectorAll('[data-quick-assign]').forEach(function (b) {
       b.onclick = function () {
         var rid = b.getAttribute('data-quick-assign'), route = self.sim.getRoute(rid);
-        var cand = s.fleet.find(function (ac) { return self.sim.canAssignAircraftToRoute(ac, route, 1).ok; });
+        var cand = s.fleet.find(function (ac) { return self.sim.canAssignAircraftToRoute(ac, route).ok; });
         if (!cand) { self.toast(t('noFreeAircraft'), 'warn'); return; }
         self.requestAssignAircraft(cand.id, rid, {});
       };
@@ -636,7 +667,7 @@ window.FL = window.FL || {};
     return '<div class="card builder-card"><div class="card-title">' + esc(t('routeBuilder')) + '</div>' +
       '<div class="ap-picker"><input id="rb-from-in" type="text" value="' + esc(fromVal) + '" autocomplete="off"/><div id="rb-from-list" class="ap-dropdown hidden"></div></div>' +
       '<div class="ap-picker"><input id="rb-to-in" type="text" value="' + esc(toVal) + '" autocomplete="off"/><div id="rb-to-list" class="ap-dropdown hidden"></div></div>' +
-      '<div class="rb-row-2"><select id="rb-test-ac">' + acOpts + '</select><select id="rb-test-freq"><option value="1"' + (rb.testFreq === 1 ? ' selected' : '') + '>1x/' + esc(t('dayLabel')) + '</option><option value="2"' + (rb.testFreq === 2 ? ' selected' : '') + '>2x/' + esc(t('dayLabel')) + '</option><option value="3"' + (rb.testFreq === 3 ? ' selected' : '') + '>3x/' + esc(t('dayLabel')) + '</option></select></div>' +
+      '<div class="rb-row-2"><select id="rb-test-ac">' + acOpts + '</select><select id="rb-test-freq"><option value="0.5"' + (rb.testFreq === 0.5 ? ' selected' : '') + '>' + esc(t('halfDailyOpt')) + '</option><option value="1"' + (rb.testFreq === 1 ? ' selected' : '') + '>1x/' + esc(t('dayLabel')) + '</option><option value="2"' + (rb.testFreq === 2 ? ' selected' : '') + '>2x/' + esc(t('dayLabel')) + '</option><option value="3"' + (rb.testFreq === 3 ? ' selected' : '') + '>3x/' + esc(t('dayLabel')) + '</option></select></div>' +
       estHtml + '<button class="btn ok full mt-6" id="rb-create">' + esc(t('createRoute')) + '</button></div>';
   };
 
@@ -692,27 +723,42 @@ window.FL = window.FL || {};
     var route = this.sim.getRoute(routeId); if (!route) return;
     var self = this, ref = H.getReferenceFares(route.distKm);
     var draft = { eco: route.fares.eco, biz: route.fares.biz, first: route.fares.first };
-    function render() {
+    this.elModal.innerHTML =
+      '<div class="modal-card"><div class="modal-head"><h3>' + esc(t('editFares')) + ': <span class="mono">' + route.from + ' ↔ ' + route.to + '</span></h3><button class="icon-btn" id="mod-x">' + ICONS.close + '</button></div>' +
+      '<p class="muted small mono">' + fmtDist(route.distKm) + ' · ' + esc(t('refFare')) + ': E $' + ref.eco + ' / B $' + ref.biz + ' / F $' + ref.first + '</p>' +
+      '<div class="slider-group">' +
+        '<label><span>' + esc(t('ecoFare')) + '</span><b class="mono" id="fm-e-val">$' + draft.eco + '</b><input id="fm-e" type="range" min="' + Math.round(ref.eco * 0.4) + '" max="' + Math.round(ref.eco * 2.0) + '" value="' + draft.eco + '"/></label>' +
+        '<label><span>' + esc(t('bizFare')) + '</span><b class="mono" id="fm-b-val">$' + draft.biz + '</b><input id="fm-b" type="range" min="' + Math.round(ref.biz * 0.45) + '" max="' + Math.round(ref.biz * 2.0) + '" value="' + draft.biz + '"/></label>' +
+        '<label><span>' + esc(t('firstFare')) + '</span><b class="mono" id="fm-f-val">$' + draft.first + '</b><input id="fm-f" type="range" min="' + Math.round(ref.first * 0.45) + '" max="' + Math.round(ref.first * 2.0) + '" value="' + draft.first + '"/></label>' +
+      '</div>' +
+      '<div class="preview-box mono"><div><span>' + esc(t('estDemand')) + '</span><b id="fm-pax-val"></b></div><div><span>' + esc(t('dailyRev')) + '</span><b id="fm-rev-val"></b></div></div>' +
+      '<div class="modal-foot"><button class="btn ghost" id="fm-auto">' + esc(t('autoPrice')) + '</button><button class="btn primary" id="fm-save">' + esc(t('applyFares')) + '</button></div></div>';
+    this.elModal.classList.remove('hidden');
+
+    var elE = document.getElementById('fm-e'), elB = document.getElementById('fm-b'), elF = document.getElementById('fm-f');
+    var vE = document.getElementById('fm-e-val'), vB = document.getElementById('fm-b-val'), vF = document.getElementById('fm-f-val');
+    var vPax = document.getElementById('fm-pax-val'), vRev = document.getElementById('fm-rev-val');
+
+    function updatePreview() {
       var prev = self.sim.previewRoute(route.from, route.to, draft);
-      self.elModal.innerHTML =
-        '<div class="modal-card"><div class="modal-head"><h3>' + esc(t('editFares')) + ': <span class="mono">' + route.from + ' ↔ ' + route.to + '</span></h3><button class="icon-btn" id="mod-x">' + ICONS.close + '</button></div>' +
-        '<p class="muted small mono">' + fmtDist(route.distKm) + ' · ' + esc(t('refFare')) + ': E $' + ref.eco + ' / B $' + ref.biz + ' / F $' + ref.first + '</p>' +
-        '<div class="slider-group">' +
-          '<label><span>' + esc(t('ecoFare')) + '</span><b class="mono">$' + draft.eco + '</b><input id="fm-e" type="range" min="' + Math.round(ref.eco * 0.4) + '" max="' + Math.round(ref.eco * 2.0) + '" value="' + draft.eco + '"/></label>' +
-          '<label><span>' + esc(t('bizFare')) + '</span><b class="mono">$' + draft.biz + '</b><input id="fm-b" type="range" min="' + Math.round(ref.biz * 0.45) + '" max="' + Math.round(ref.biz * 2.0) + '" value="' + draft.biz + '"/></label>' +
-          '<label><span>' + esc(t('firstFare')) + '</span><b class="mono">$' + draft.first + '</b><input id="fm-f" type="range" min="' + Math.round(ref.first * 0.45) + '" max="' + Math.round(ref.first * 2.0) + '" value="' + draft.first + '"/></label>' +
-        '</div>' +
-        '<div class="preview-box mono"><div><span>' + esc(t('estDemand')) + '</span><b>' + prev.estPax.total + ' pax</b></div><div><span>' + esc(t('dailyRev')) + '</span><b>' + fmtMoney(prev.estRev) + '</b></div></div>' +
-        '<div class="modal-foot"><button class="btn ghost" id="fm-auto">' + esc(t('autoPrice')) + '</button><button class="btn primary" id="fm-save">' + esc(t('applyFares')) + '</button></div></div>';
-      self.elModal.classList.remove('hidden');
-      document.getElementById('mod-x').onclick = function () { self.elModal.classList.add('hidden'); };
-      document.getElementById('fm-e').oninput = function (e) { draft.eco = +e.target.value; render(); };
-      document.getElementById('fm-b').oninput = function (e) { draft.biz = +e.target.value; render(); };
-      document.getElementById('fm-f').oninput = function (e) { draft.first = +e.target.value; render(); };
-      document.getElementById('fm-auto').onclick = function () { draft = { eco: ref.eco, biz: ref.biz, first: ref.first }; render(); };
-      document.getElementById('fm-save').onclick = function () { self.sim.updateFares(routeId, draft); self.elModal.classList.add('hidden'); self.toast(t('fareUpdated'), 'ok'); self.renderRoutesTab(); };
+      vE.textContent = '$' + draft.eco;
+      vB.textContent = '$' + draft.biz;
+      vF.textContent = '$' + draft.first;
+      vPax.textContent = prev.estPax.total + ' pax';
+      vRev.textContent = fmtMoney(prev.estRev);
     }
-    render();
+    updatePreview();
+
+    document.getElementById('mod-x').onclick = function () { self.elModal.classList.add('hidden'); };
+    elE.oninput = function (e) { draft.eco = +e.target.value; updatePreview(); };
+    elB.oninput = function (e) { draft.biz = +e.target.value; updatePreview(); };
+    elF.oninput = function (e) { draft.first = +e.target.value; updatePreview(); };
+    document.getElementById('fm-auto').onclick = function () {
+      draft = { eco: ref.eco, biz: ref.biz, first: ref.first };
+      elE.value = draft.eco; elB.value = draft.biz; elF.value = draft.first;
+      updatePreview();
+    };
+    document.getElementById('fm-save').onclick = function () { self.sim.updateFares(routeId, draft); self.elModal.classList.add('hidden'); self.toast(t('fareUpdated'), 'ok'); self.renderRoutesTab(); };
   };
 
   // ===================== ROUTE-ASSIGNMENT CONFIG TRIGGER RULES =====================
@@ -722,14 +768,14 @@ window.FL = window.FL || {};
     if (!ac || !route) return;
     var chk = opts.replaceRouteId
       ? this.sim.canMoveAircraftRoute(ac, opts.replaceRouteId, route)
-      : this.sim.canAssignAircraftToRoute(ac, route, 1);
+      : this.sim.canAssignAircraftToRoute(ac, route);
     if (!chk.ok) {
       this.toast(chk.reason === 'disconnectedRotation' ? t('disconnectedRotation', { stations: (chk.stations || []).join(', ') }) : t(chk.reason || 'maxUtilReached'), 'warn');
       return;
     }
     // Spare-time chaining on an already flying aircraft: assign immediately with NO popup!
     if (!opts.replaceRouteId && ac.assignments.length > 0) {
-      var res = this.sim.assignAircraft(acId, routeId, 1);
+      var res = this.sim.assignAircraft(acId, routeId);
       if (res.ok) {
         if (window.FL.Audio) window.FL.Audio.playSnap();
         this.toast(t('assignedToast', { reg: ac.reg, from: route.from, to: route.to }), 'ok');
@@ -790,7 +836,7 @@ window.FL = window.FL || {};
       var ownBadge = ac.ownership === 'wet' ? '<span class="tag amber">' + esc(t('ownershipWet')) + ' · ' + t('wetWeeksLeft', { d: ac.wetDaysLeft }) + '</span>' : (ac.ownership === 'lease' ? '<span class="tag blue">' + esc(t('ownershipLease')) + '</span>' : '<span class="tag green">' + esc(t('ownershipOwned')) + '</span>');
       var cfgBadge = (!tp.isFreighter && !ac.configured) ? ' <span class="tag amber">' + esc(t('notConfiguredTag')) + '</span>' : '';
       var freighterBadge = tp.isFreighter ? ' <span class="tag cargo">' + esc(t('freighterBadge')) + ' · ' + tp.cargoTon + 't</span>' : '';
-      var crewKey = ac.lastCrewMode === 'wet' ? 'crewWetIncluded' : (ac.lastCrewMode === 'layover' ? 'crewLayover' : (ac.lastCrewMode === 'reserve' ? 'crewReserve' : 'crewOk'));
+      var crewKey = ac.lastCrewMode === 'wet' ? 'crewWetIncluded' : (ac.lastCrewMode === 'relief' ? 'crewRelief' : (ac.lastCrewMode === 'layover' ? 'crewLayover' : (ac.lastCrewMode === 'reserve' ? 'crewReserve' : 'crewOk')));
       var asgHtml = ac.assignments.length ? ac.assignments.map(function (asg) {
         var r = self.sim.getRoute(asg.routeId); if (!r) return '';
         var curWave = asg.wave || 'morning';
@@ -813,7 +859,7 @@ window.FL = window.FL || {};
           '</div>' +
         '</div>';
       }).join('') : '<div class="muted small">' + esc(t('noAssignments')) + '</div>';
-      var routeOpts = '<option value="">' + esc(t('selectRoutePlaceholder')) + '</option>' + s.routes.map(function (r) { var chk = self.sim.canAssignAircraftToRoute(ac, r, 1); return '<option value="' + r.id + '">' + (chk.ok ? '[OK] ' : '[X] ') + r.from + ' ↔ ' + r.to + ' (' + Math.round(r.distKm) + ' km)</option>'; }).join('');
+      var routeOpts = '<option value="">' + esc(t('selectRoutePlaceholder')) + '</option>' + s.routes.map(function (r) { var chk = self.sim.canAssignAircraftToRoute(ac, r); return '<option value="' + r.id + '">' + (chk.ok ? '[OK] ' : '[X] ') + r.from + ' ↔ ' + r.to + ' (' + Math.round(r.distKm) + ' km)</option>'; }).join('');
       var livObj = { primary: s.airline.livery.primary, secondary: s.airline.livery.secondary, pattern: s.airline.livery.pattern, iata: s.airline.iata };
       var profHtml = window.FL.AircraftArt ? '<div class="ac-profile-thumb">' + window.FL.AircraftArt.renderProfile(ac.typeId, livObj, { height: 50 }) + '</div>' : '';
       var cab = ac.cabin || {};
@@ -853,6 +899,8 @@ window.FL = window.FL || {};
       if (res && res.ok && res.count > 0) {
         self.toast(t('bulkMaintDone', { n: res.count, cost: fmtCompactMoney(res.totalCost) }), 'ok');
         self.renderAll();
+      } else if (res && res.reason === 'notEnoughCash') {
+        self.toast(t('notEnoughCash'), 'warn');
       } else {
         self.toast('100% OK', 'info');
       }
@@ -885,7 +933,7 @@ window.FL = window.FL || {};
     });
     this.elDrawerBody.querySelectorAll('[data-add]').forEach(function (b) { b.onclick = function () { var id = b.getAttribute('data-add'), sel = self.elDrawerBody.querySelector('[data-pr="' + id + '"]'); if (!sel || !sel.value) return; self.requestAssignAircraft(id, sel.value, {}); }; });
     this.elDrawerBody.querySelectorAll('[data-mv-open]').forEach(function (b) { b.onclick = function () { var p = b.getAttribute('data-mv-open').split('|'); self.openMoveRouteModal(p[0], p[1]); }; });
-    this.elDrawerBody.querySelectorAll('[data-ai]').forEach(function (b) { b.onclick = function () { var p = b.getAttribute('data-ai').split('|'), res = self.sim.assignAircraft(p[0], p[1], 1); if (res.ok) self.renderAll(); else self.toast(res.reason === 'disconnectedRotation' ? t('disconnectedRotation', { stations: (res.stations || []).join(', ') }) : t(res.reason), 'warn'); }; });
+    this.elDrawerBody.querySelectorAll('[data-ai]').forEach(function (b) { b.onclick = function () { var p = b.getAttribute('data-ai').split('|'), res = self.sim.assignAircraft(p[0], p[1]); if (res.ok) self.renderAll(); else self.toast(res.reason === 'disconnectedRotation' ? t('disconnectedRotation', { stations: (res.stations || []).join(', ') }) : t(res.reason), 'warn'); }; });
     this.elDrawerBody.querySelectorAll('[data-ad]').forEach(function (b) { b.onclick = function () { var p = b.getAttribute('data-ad').split('|'); self.sim.assignAircraft(p[0], p[1], -1); self.renderAll(); }; });
     this.elDrawerBody.querySelectorAll('[data-cab]').forEach(function (b) { b.onclick = function () { self.openCabinModal(b.getAttribute('data-cab')); }; });
     this.elDrawerBody.querySelectorAll('[data-mnt]').forEach(function (b) { b.onclick = function () { var ac = self.sim.getAircraft(b.getAttribute('data-mnt')), res = self.sim.runMaintenance(ac.id); if (res.ok) { self.toast(t('maintSuccess', { reg: ac.reg, gain: res.gain }), 'ok'); self.renderAll(); } else self.toast(res.reason === 'notEnoughCash' ? t('notEnoughCash') : '100% OK', 'info'); }; });
@@ -899,11 +947,13 @@ window.FL = window.FL || {};
     var tp = AIRCRAFT_MAP[ac.typeId], self = this;
     var route = opts.route || null;
     var mode = opts.mode || 'inspect';
+    var isFreighter = !!tp.isFreighter;
     var autoTier = route ? H.getDistanceTier(route.distKm) : 'medium';
     var draft = mode === 'auto_distance'
       ? H.distanceTemplate(tp, autoTier)
       : H.normalizeCabin(ac.cabin, tp);
-    var selFreq = 1;
+    var initMax = route ? self.sim.getMaxAddFreq(ac, route, opts.replaceRouteId, draft) : 1;
+    var selFreq = (route && ((initMax > 0 && initMax < 1) || (initMax === 0 && self.sim.getRouteRoundTripHours(ac, route, draft) > 23.6))) ? 0.5 : 1;
 
     function optRow(labelKey, field, values) {
       return '<div class="cfg-row"><span class="cfg-lbl">' + esc(t(labelKey)) + '</span><div class="seg-switch compact full">' +
@@ -913,8 +963,94 @@ window.FL = window.FL || {};
       '</div></div>';
     }
 
-    function render() {
-      var isFreighter = !!tp.isFreighter;
+    var banner = '';
+    if (!isFreighter) {
+      if (mode === 'auto_distance' && route) {
+        banner = '<div class="info-strip small">' + esc(t('autoTplBanner', { from: route.from, to: route.to, dist: Math.round(route.distKm), tier: t(autoTier === 'short' ? 'tplShort' : (autoTier === 'long' ? 'tplLong' : 'tplMedium')) })) + '</div>';
+      } else if (mode === 'preserve_old') {
+        banner = '<div class="warn-strip small">' + ICONS.warn + ' ' + esc(t('preserveConfigBanner')) + '</div>';
+      }
+    }
+
+    var saveBtnLabel = route
+      ? (mode === 'preserve_old' && !isFreighter ? t('keepAndAssign') : t('confirmAndAssign'))
+      : (isFreighter ? t('close') : t('saveCabin'));
+
+    var lavInit = draft.lavatories != null ? draft.lavatories : (tp.defaultLavs || 2);
+    var lavMax = Math.min(14, Math.max(4, (tp.defaultLavs || 2) + 4));
+
+    var bodyHtml = '';
+    if (isFreighter) {
+      bodyHtml =
+        '<div id="cb-seatmap-host"></div><div id="cb-prob-host"></div>' +
+        '<div id="cb-metrics-host"></div>';
+    } else {
+      bodyHtml =
+        '<div class="cabin-grid">' +
+          '<div class="cabin-left">' +
+            '<div id="cb-seatmap-host"></div><div id="cb-prob-host"></div>' +
+            '<div id="cb-metrics-host"></div>' +
+            '<div id="cb-bulk-host"></div>' +
+          '</div>' +
+          '<div class="cabin-right">' +
+            '<div class="tpl-section">' +
+              '<div class="card-title">' + esc(t('tplShortS')) + ' / ' + esc(t('tplMediumS')) + ' / ' + esc(t('tplLongS')) + '</div>' +
+              '<div class="diff-row">' +
+                '<button type="button" class="diff-btn' + (draft.templateName === 'short' ? ' active' : '') + '" data-pre="short">' + esc(t('tplShortS')) + ' &lt;1.5K</button>' +
+                '<button type="button" class="diff-btn' + (draft.templateName === 'medium' ? ' active' : '') + '" data-pre="medium">' + esc(t('tplMediumS')) + ' 1.5–4.5K</button>' +
+                '<button type="button" class="diff-btn' + (draft.templateName === 'long' ? ' active' : '') + '" data-pre="long">' + esc(t('tplLongS')) + ' &gt;4.5K</button>' +
+              '</div>' +
+            '</div>' +
+            '<div class="tpl-section">' +
+              '<div class="card-title">' + esc(t('savedTemplates')) + '</div>' +
+              '<div class="tpl-bar" id="cb-utpl-host"></div>' +
+              '<div class="tpl-save-row"><input id="tpl-name-in" type="text" maxlength="24" placeholder="' + esc(t('templateNamePh')) + '"/><button type="button" class="btn xs ghost" id="tpl-save-btn">' + esc(t('saveTemplate')) + '</button></div>' +
+            '</div>' +
+            '<div class="slider-group">' +
+              '<label><span>' + esc(t('seatsEco')) + '</span><b class="mono" id="cb-e-val">' + draft.eco + '</b><input id="cb-e" type="range" min="0" max="1" value="' + draft.eco + '"/></label>' +
+              '<label><span>' + esc(t('seatsBiz')) + '</span><b class="mono" id="cb-b-val">' + draft.biz + '</b><input id="cb-b" type="range" min="0" max="1" value="' + draft.biz + '"/></label>' +
+              '<label><span>' + esc(t('seatsFirst')) + '</span><b class="mono" id="cb-f-val">' + draft.first + '</b><input id="cb-f" type="range" min="0" max="1" value="' + draft.first + '"/></label>' +
+            '</div>' +
+            '<div class="lav-row">' +
+              '<span>' + esc(t('lavatoriesLbl')) + ': <b class="mono" id="cb-lav-val">' + lavInit + '</b></span>' +
+              '<input id="cb-lav" type="range" min="1" max="' + lavMax + '" value="' + lavInit + '" style="flex:1;min-width:80px"/>' +
+              '<span class="mono">' + esc(t('paxPerLavLbl')) + ': <b id="cb-paxlav-val">0</b></span>' +
+              '<span id="cb-lav-warn"></span>' +
+            '</div>' +
+            '<div class="lf-row"><span>' + esc(t('cabinUsed')) + '</span><b class="mono" id="cb-used-val"></b></div><div class="bar-track"><div class="bar-fill good" id="cb-used-bar" style="width:0%"></div></div>' +
+            '<div class="cfg-grid">' +
+              optRow('cfgPitch', 'pitch', H.CABIN_OPTS.pitch) +
+              optRow('cfgWifi', 'wifi', H.CABIN_OPTS.wifi) +
+              optRow('cfgIfe', 'ife', H.CABIN_OPTS.ife) +
+              optRow('cfgPower', 'power', H.CABIN_OPTS.power) +
+              optRow('cfgCatering', 'catering', H.CABIN_OPTS.catering) +
+              optRow('cfgBaggage', 'baggage', H.CABIN_OPTS.baggage) +
+            '</div>' +
+          '</div>' +
+        '</div>';
+    }
+
+    self.elModal.innerHTML =
+      '<div class="modal-card ' + (isFreighter ? 'wide-modal' : 'cabin-modal') + '">' +
+        '<div class="modal-head"><h3>' + esc(isFreighter ? t('cargoDeckTitle') : t('cabinConfig')) + ': ' + esc(tp.name) + ' <span class="tag blue mono">' + esc(ac.reg) + '</span>' + (isFreighter ? ' <span class="tag cargo">' + esc(t('freighterBadge')) + '</span>' : '') + (route ? ' <span class="tag green mono">' + route.from + ' ↔ ' + route.to + ' (' + Math.round(route.distKm) + ' km)</span>' : '') + '</h3><button class="icon-btn" id="mod-x">' + ICONS.close + '</button></div>' +
+        banner + (route ? '<div id="cb-assign-host"></div>' : '') + bodyHtml +
+        '<div class="modal-foot">' + (route || !isFreighter ? '<button class="btn ghost" id="cb-cancel">' + esc(t('close')) + '</button>' : '') + '<button class="btn primary" id="cb-save">' + esc(saveBtnLabel) + '</button></div>' +
+      '</div>';
+    self.elModal.classList.remove('hidden');
+
+    var elAssignHost = document.getElementById('cb-assign-host');
+    var elSeatHost = document.getElementById('cb-seatmap-host');
+    var elProbHost = document.getElementById('cb-prob-host');
+    var elMetricsHost = document.getElementById('cb-metrics-host');
+    var elBulkHost = document.getElementById('cb-bulk-host');
+    var elUtplHost = document.getElementById('cb-utpl-host');
+    var elE = document.getElementById('cb-e'), elB = document.getElementById('cb-b'), elF = document.getElementById('cb-f'), elLav = document.getElementById('cb-lav');
+    var vE = document.getElementById('cb-e-val'), vB = document.getElementById('cb-b-val'), vF = document.getElementById('cb-f-val');
+    var vLav = document.getElementById('cb-lav-val'), vPaxLav = document.getElementById('cb-paxlav-val'), elLavWarn = document.getElementById('cb-lav-warn');
+    var vUsed = document.getElementById('cb-used-val'), elUsedBar = document.getElementById('cb-used-bar');
+
+    function updateUI(sourceSliderId) {
+      var s = self.sim.state;
       var capU = isFreighter ? 1 : H.effectiveCabinUnits(tp, draft.pitch);
       var used = isFreighter ? 0 : H.cabinUsedUnits(draft, tp);
       var pct = isFreighter ? 100 : Math.min(100, Math.round((used / Math.max(1, capU)) * 100));
@@ -922,49 +1058,50 @@ window.FL = window.FL || {};
       var availU = Math.max(1, capU - lavDelta);
       var distKm = route ? route.distKm : 1800;
       var ev = H.evaluateCabinSpec(tp, draft, distKm);
-      var s = self.sim.state;
-      var ghTier = route ? (((s.groundHandling && (s.groundHandling[route.from] === 'self' || s.groundHandling[route.to] === 'self')) ? 'self' : ((s.groundHandling && (s.groundHandling[route.from] === 'economy' || s.groundHandling[route.to] === 'economy')) ? 'economy' : 'standard'))) : 'standard';
+      var ghTier = route ? self.sim.getRouteGroundTier(route) : 'standard';
       var rGateMode = route ? self.sim.getRouteGateMode(route) : 'contact';
       var taBreak = H.computeTurnaroundBreakdown(tp, draft, distKm, ghTier, rGateMode);
 
-      var maxFreq = route ? Math.max(1, self.sim.getMaxAddFreq(ac, route, opts.replaceRouteId)) : 1;
-      if (selFreq > maxFreq) selFreq = maxFreq;
+      var maxFreq = route ? self.sim.getMaxAddFreq(ac, route, opts.replaceRouteId, draft) : 1;
+      var oneRouteH = route ? self.sim.getRouteRoundTripHours(ac, route, draft) : 0;
+      if (route) {
+        if (maxFreq === 0.5) selFreq = 0.5;
+        else if (maxFreq >= 1) {
+          if (selFreq < 1) selFreq = 1;
+          if (selFreq > Math.floor(maxFreq)) selFreq = Math.floor(maxFreq);
+        } else {
+          selFreq = oneRouteH > 23.6 ? 0.5 : 1;
+        }
+      }
       var estProfit = route ? self.sim.estimateRouteProfitRange(route.from, route.to, tp.id, selFreq, draft, ac.engineId) : null;
       var refitCost = (isFreighter || !ac.configured) ? 0 : H.computeRefitCost(tp, ac.cabin, draft);
 
-      // Live Utilization & EASA FTL Crew Rotation Preview
       var tempAc = Object.assign({}, ac, { cabin: draft });
       var cPlan = H.computeAircraftCrewPlan(tempAc, self.sim, route, route ? selFreq : 0, opts.replaceRouteId);
-      var usedOtherH = route ? Math.max(0, cPlan.totalFlightH + cPlan.totalTurnMin / 60 - (H.roundTripHours(route.distKm, tp, draft, ghTier) * selFreq)) : 0;
-      var newRouteH = route ? H.roundTripHours(route.distKm, tp, draft, ghTier) * selFreq : (cPlan.totalFlightH + cPlan.totalTurnMin / 60);
+      var totalH = cPlan.totalFlightH + cPlan.totalTurnMin / 60;
+      var newRouteH = route ? oneRouteH * selFreq : totalH;
+      var usedOtherH = route ? Math.max(0, totalH - newRouteH) : 0;
       var idleRemainH = Math.max(0, Math.round((24 - usedOtherH - newRouteH) * 10) / 10);
 
-      var userTpls = self.sim.getTemplatesForType(tp.id);
-      var seatHtml = window.FL.AircraftArt ? window.FL.AircraftArt.renderSeatMap(ac.typeId, draft) : '';
-      var eng = self.sim.getEngineSpec ? self.sim.getEngineSpec(ac) : null;
-      var banner = '';
-      if (!isFreighter) {
-        if (mode === 'auto_distance' && route) {
-          banner = '<div class="info-strip small">' + esc(t('autoTplBanner', { from: route.from, to: route.to, dist: Math.round(route.distKm), tier: t(autoTier === 'short' ? 'tplShort' : (autoTier === 'long' ? 'tplLong' : 'tplMedium')) })) + '</div>';
-        } else if (mode === 'preserve_old') {
-          banner = '<div class="warn-strip small">' + ICONS.warn + ' ' + esc(t('preserveConfigBanner')) + '</div>';
-        }
-      }
-
-      var assignBox = '';
-      if (route) {
+      if (elAssignHost && route) {
         var fBtns = '';
-        for (var fi = 1; fi <= Math.min(6, maxFreq); fi++) {
-          fBtns += '<button type="button" class="chip-btn' + (selFreq === fi ? ' active' : '') + '" data-sf="' + fi + '">' + fi + 'x</button>';
+        if (maxFreq === 0.5) {
+          fBtns = '<button type="button" class="chip-btn active" data-sf="0.5">0.5x</button>';
+        } else if (maxFreq >= 1) {
+          for (var fi = 1; fi <= Math.min(6, Math.floor(maxFreq)); fi++) {
+            fBtns += '<button type="button" class="chip-btn' + (selFreq === fi ? ' active' : '') + '" data-sf="' + fi + '">' + fi + 'x</button>';
+          }
+        } else {
+          fBtns = '<span class="tag low">' + esc(t('maxUtilReached')) + '</span>';
         }
-        assignBox =
+        elAssignHost.innerHTML =
           '<div class="assign-freq-box">' +
             '<div class="af-head"><span>' + esc(t('assignFreqLbl')) + '</span><span class="row-gap">' + fBtns + '</span></div>' +
             '<div class="util-bar">' +
               '<i class="ub-old" style="width:' + Math.min(100, (usedOtherH / 24) * 100).toFixed(1) + '%"></i>' +
               '<i class="ub-new" style="width:' + Math.min(100, (newRouteH / 24) * 100).toFixed(1) + '%"></i>' +
             '</div>' +
-            '<div class="lf-row small mono"><span>' + esc(t('utilAfterAssign')) + ': <b>' + (usedOtherH + newRouteH).toFixed(1) + 'h / 24h</b></span><span class="pos">' + esc(t('idleRemainLbl')) + ': <b>' + idleRemainH.toFixed(1) + 'h</b></span></div>' +
+            '<div class="lf-row small mono"><span>' + esc(t('utilAfterAssign')) + ': <b>' + (usedOtherH + newRouteH).toFixed(1) + 'h / 24h</b></span><span class="' + (usedOtherH + newRouteH > 23.6 ? 'neg' : 'pos') + '">' + esc(t('idleRemainLbl')) + ': <b>' + idleRemainH.toFixed(1) + 'h</b></span></div>' +
             '<div class="ta-chips mono">' +
               '<span class="tag">' + esc(t('turnaroundTitle')) + ': <b>' + taBreak.totalMin + 'm</b></span>' +
               '<span class="tag">' + esc(t('taClean')) + ' ' + taBreak.deboardCleanMin + 'm</span>' +
@@ -979,175 +1116,196 @@ window.FL = window.FL || {};
               (cPlan.reliefNeeded ? '<span class="tag blue">' + esc(t('crewReliefInfo', { n: cPlan.setsNeeded, r: cPlan.restRequiredH })) + '</span>' : '') +
             '</div>' +
           '</div>';
+        elAssignHost.querySelectorAll('[data-sf]').forEach(function (b) {
+          b.onclick = function () { selFreq = +b.getAttribute('data-sf'); updateUI(null); };
+        });
       }
 
-      var probHtml = estProfit
-        ? '<div class="range-gauge"><div class="rg-head">' + esc(t('profitProbTitle')) + ' · ' + selFreq + 'x/' + esc(t('dayLabel')) + ' · BE ' + estProfit.breakdown.breakEvenLF + '% · ' + esc(t('wfCargoRev')) + ' +' + fmtCompactMoney(estProfit.breakdown.cargoRev || 0) + '</div>' +
-          '<div class="rg-cols mono">' +
-            '<div class="' + (estProfit.pessimistic >= 0 ? 'pos' : 'neg') + '"><small>' + esc(t('pessimistic')) + '</small><b>' + fmtCompactMoney(estProfit.pessimistic) + '</b></div>' +
-            '<div class="' + (estProfit.expected >= 0 ? 'pos' : 'neg') + ' mid"><small>' + esc(t('expected')) + '</small><b>' + fmtCompactMoney(estProfit.expected) + '</b></div>' +
-            '<div class="' + (estProfit.optimistic >= 0 ? 'pos' : 'neg') + '"><small>' + esc(t('optimistic')) + '</small><b>' + fmtCompactMoney(estProfit.optimistic) + '</b></div>' +
-          '</div></div>'
-        : '';
+      if (elSeatHost) {
+        elSeatHost.innerHTML = window.FL.AircraftArt ? window.FL.AircraftArt.renderSeatMap(ac.typeId, draft) : '';
+      }
 
-      var saveBtnLabel = route
-        ? (mode === 'preserve_old' && !isFreighter ? t('keepAndAssign') : t('confirmAndAssign'))
-        : (isFreighter ? t('close') : t('saveCabin'));
+      if (elProbHost) {
+        elProbHost.innerHTML = estProfit
+          ? '<div class="range-gauge"><div class="rg-head">' + esc(t('profitProbTitle')) + ' · ' + selFreq + 'x/' + esc(t('dayLabel')) + ' · BE ' + estProfit.breakdown.breakEvenLF + '% · ' + esc(t('wfCargoRev')) + ' +' + fmtCompactMoney(estProfit.breakdown.cargoRev || 0) + '</div>' +
+            '<div class="rg-cols mono">' +
+              '<div class="' + (estProfit.pessimistic >= 0 ? 'pos' : 'neg') + '"><small>' + esc(t('pessimistic')) + '</small><b>' + fmtCompactMoney(estProfit.pessimistic) + '</b></div>' +
+              '<div class="' + (estProfit.expected >= 0 ? 'pos' : 'neg') + ' mid"><small>' + esc(t('expected')) + '</small><b>' + fmtCompactMoney(estProfit.expected) + '</b></div>' +
+              '<div class="' + (estProfit.optimistic >= 0 ? 'pos' : 'neg') + '"><small>' + esc(t('optimistic')) + '</small><b>' + fmtCompactMoney(estProfit.optimistic) + '</b></div>' +
+            '</div></div>'
+          : '';
+      }
 
-      var bodyHtml = '';
       if (isFreighter) {
-        bodyHtml =
-          seatHtml + probHtml +
+        var eng = self.sim.getEngineSpec ? self.sim.getEngineSpec(ac) : null;
+        if (elMetricsHost) {
+          elMetricsHost.innerHTML =
+            '<div class="cfg-metrics mono">' +
+              '<div><span>' + esc(t('cargoPayloadLbl')) + '</span><b>' + tp.cargoTon + ' ton</b></div>' +
+              '<div><span>' + esc(t('range')) + '</span><b>' + fmtNum(tp.rangeKm) + ' km</b></div>' +
+              '<div><span>' + esc(t('engineLabel')) + '</span><b>' + esc(eng ? eng.name : '—') + '</b></div>' +
+              '<div><span>' + esc(t('crewSetsLbl')) + '</span><b>' + cPlan.setsNeeded + '</b></div>' +
+            '</div>';
+        }
+        return;
+      }
+
+      if (elMetricsHost) {
+        elMetricsHost.innerHTML =
           '<div class="cfg-metrics mono">' +
-            '<div><span>' + esc(t('cargoPayloadLbl')) + '</span><b>' + tp.cargoTon + ' ton</b></div>' +
-            '<div><span>' + esc(t('range')) + '</span><b>' + fmtNum(tp.rangeKm) + ' km</b></div>' +
-            '<div><span>' + esc(t('engineLabel')) + '</span><b>' + esc(eng ? eng.name : '—') + '</b></div>' +
-            '<div><span>' + esc(t('crewSetsLbl')) + '</span><b>' + cPlan.setsNeeded + '</b></div>' +
+            '<div><span>' + esc(t('cfgComfort')) + '</span><b class="' + (ev.comfortScore >= 70 ? 'pos' : (ev.comfortScore < 48 ? 'neg' : '')) + '">' + ev.comfortScore + '/100</b></div>' +
+            '<div><span>' + esc(t('cfgWeightFuel')) + '</span><b>+' + ((ev.fuelWeightMult - 1) * 100).toFixed(1) + '%</b></div>' +
+            '<div><span>' + esc(t('cfgDailyCost')) + '</span><b>$' + fmtNum(ev.dailyAmenityCost) + '</b></div>' +
+            '<div><span>' + esc(t('refitCostLbl')) + '</span><b class="' + (refitCost > 0 ? 'amber-txt' : 'pos') + '">' + (refitCost > 0 ? fmtCompactMoney(refitCost) : esc(t('refitFree'))) + '</b></div>' +
           '</div>';
-      } else {
-        var tplChips = userTpls.length
+      }
+
+      if (elBulkHost) {
+        var sameModelCount = s.fleet.filter(function (x) { return x.typeId === tp.id; }).length;
+        var bulkInfo = sameModelCount >= 2 && self.sim.getApplyTemplateCost ? self.sim.getApplyTemplateCost(tp.id, draft) : null;
+        elBulkHost.innerHTML = (sameModelCount >= 2 && bulkInfo)
+          ? '<button type="button" class="btn xs ghost full mt-6" id="btn-bulk-apply-tpl">' + esc(t('bulkApplyTplBtn', { model: tp.name })) + ' (' + (bulkInfo.totalCost > 0 ? fmtCompactMoney(bulkInfo.totalCost) : esc(t('refitFree'))) + ')</button>'
+          : '';
+        var bBulkTpl = document.getElementById('btn-bulk-apply-tpl');
+        if (bBulkTpl) bBulkTpl.onclick = function () {
+          var info = self.sim.getApplyTemplateCost(tp.id, draft);
+          if (!confirm(t('bulkApplyTplConfirm', { n: info.count, model: tp.name, cost: fmtCompactMoney(info.totalCost) }))) return;
+          var res = self.sim.applyTemplateToModel(tp.id, draft);
+          if (res && res.ok) {
+            if (window.FL.Audio) window.FL.Audio.playChime();
+            self.toast(t('bulkApplyTplDone', { n: res.count, model: tp.name, cost: fmtCompactMoney(res.totalCost) }), 'ok');
+            self.renderAll();
+            updateUI(null);
+          } else {
+            self.toast(t((res && res.reason) || 'notEnoughCash'), 'warn');
+          }
+        };
+      }
+
+      if (elUtplHost) {
+        var userTpls = self.sim.getTemplatesForType(tp.id);
+        elUtplHost.innerHTML = userTpls.length
           ? userTpls.map(function (u) {
               return '<span class="tpl-chip"><button type="button" class="chip-btn" data-utpl="' + u.id + '">' + esc(u.name) + '</button><button type="button" class="tpl-del" data-utpl-del="' + u.id + '">×</button></span>';
             }).join('')
           : '<span class="muted small">' + esc(t('noSavedTemplates')) + '</span>';
-
-        var sameModelCount = s.fleet.filter(function (x) { return x.typeId === tp.id; }).length;
-        var bulkInfo = sameModelCount >= 2 && self.sim.getApplyTemplateCost ? self.sim.getApplyTemplateCost(tp.id, draft) : null;
-        var bulkBtnHtml = (sameModelCount >= 2 && bulkInfo)
-          ? '<button type="button" class="btn xs ghost full mt-6" id="btn-bulk-apply-tpl">' + esc(t('bulkApplyTplBtn', { model: tp.name })) + ' (' + (bulkInfo.totalCost > 0 ? fmtCompactMoney(bulkInfo.totalCost) : esc(t('refitFree'))) + ')</button>'
-          : '';
-
-        var lavVal = draft.lavatories != null ? draft.lavatories : (tp.defaultLavs || 2);
-        var lavMax = Math.min(14, Math.max(4, (tp.defaultLavs || 2) + 4));
-
-        bodyHtml =
-          '<div class="cabin-grid">' +
-            '<div class="cabin-left">' +
-              seatHtml + probHtml +
-              '<div class="cfg-metrics mono">' +
-                '<div><span>' + esc(t('cfgComfort')) + '</span><b class="' + (ev.comfortScore >= 70 ? 'pos' : (ev.comfortScore < 48 ? 'neg' : '')) + '">' + ev.comfortScore + '/100</b></div>' +
-                '<div><span>' + esc(t('cfgWeightFuel')) + '</span><b>+' + ((ev.fuelWeightMult - 1) * 100).toFixed(1) + '%</b></div>' +
-                '<div><span>' + esc(t('cfgDailyCost')) + '</span><b>$' + fmtNum(ev.dailyAmenityCost) + '</b></div>' +
-                '<div><span>' + esc(t('refitCostLbl')) + '</span><b class="' + (refitCost > 0 ? 'amber-txt' : 'pos') + '">' + (refitCost > 0 ? fmtCompactMoney(refitCost) : esc(t('refitFree'))) + '</b></div>' +
-              '</div>' +
-              bulkBtnHtml +
-            '</div>' +
-            '<div class="cabin-right">' +
-              '<div class="tpl-section">' +
-                '<div class="card-title">' + esc(t('tplShortS')) + ' / ' + esc(t('tplMediumS')) + ' / ' + esc(t('tplLongS')) + '</div>' +
-                '<div class="diff-row">' +
-                  '<button type="button" class="diff-btn' + (draft.templateName === 'short' ? ' active' : '') + '" data-pre="short">' + esc(t('tplShortS')) + ' &lt;1.5K</button>' +
-                  '<button type="button" class="diff-btn' + (draft.templateName === 'medium' ? ' active' : '') + '" data-pre="medium">' + esc(t('tplMediumS')) + ' 1.5–4.5K</button>' +
-                  '<button type="button" class="diff-btn' + (draft.templateName === 'long' ? ' active' : '') + '" data-pre="long">' + esc(t('tplLongS')) + ' &gt;4.5K</button>' +
-                '</div>' +
-              '</div>' +
-              '<div class="tpl-section">' +
-                '<div class="card-title">' + esc(t('savedTemplates')) + '</div>' +
-                '<div class="tpl-bar">' + tplChips + '</div>' +
-                '<div class="tpl-save-row"><input id="tpl-name-in" type="text" maxlength="24" placeholder="' + esc(t('templateNamePh')) + '"/><button type="button" class="btn xs ghost" id="tpl-save-btn">' + esc(t('saveTemplate')) + '</button></div>' +
-              '</div>' +
-              '<div class="slider-group">' +
-                '<label><span>' + esc(t('seatsEco')) + '</span><b class="mono">' + draft.eco + '</b><input id="cb-e" type="range" min="0" max="' + Math.max(draft.eco, Math.floor(availU - draft.biz * 2.2 - draft.first * 4.0)) + '" value="' + draft.eco + '"/></label>' +
-                '<label><span>' + esc(t('seatsBiz')) + '</span><b class="mono">' + draft.biz + '</b><input id="cb-b" type="range" min="0" max="' + Math.max(draft.biz, Math.floor((availU - draft.eco - draft.first * 4.0) / 2.2)) + '" value="' + draft.biz + '"/></label>' +
-                '<label><span>' + esc(t('seatsFirst')) + '</span><b class="mono">' + draft.first + '</b><input id="cb-f" type="range" min="0" max="' + Math.max(draft.first, Math.floor((availU - draft.eco - draft.biz * 2.2) / 4.0)) + '" value="' + draft.first + '"/></label>' +
-              '</div>' +
-              '<div class="lav-row">' +
-                '<span>' + esc(t('lavatoriesLbl')) + ': <b class="mono">' + lavVal + '</b></span>' +
-                '<input id="cb-lav" type="range" min="1" max="' + lavMax + '" value="' + lavVal + '" style="flex:1;min-width:80px"/>' +
-                '<span class="mono">' + esc(t('paxPerLavLbl')) + ': <b>' + (ev.paxPerLav || 0) + '</b></span>' +
-                (ev.lavCrowded ? '<span class="tag low">' + esc(t('lavCrowdedWarn')) + '</span>' : '') +
-              '</div>' +
-              '<div class="lf-row"><span>' + esc(t('cabinUsed')) + '</span><b class="mono">' + used.toFixed(1) + ' / ' + capU + ' (' + pct + '%)</b></div><div class="bar-track"><div class="bar-fill good" style="width:' + pct + '%"></div></div>' +
-              '<div class="cfg-grid">' +
-                optRow('cfgPitch', 'pitch', H.CABIN_OPTS.pitch) +
-                optRow('cfgWifi', 'wifi', H.CABIN_OPTS.wifi) +
-                optRow('cfgIfe', 'ife', H.CABIN_OPTS.ife) +
-                optRow('cfgPower', 'power', H.CABIN_OPTS.power) +
-                optRow('cfgCatering', 'catering', H.CABIN_OPTS.catering) +
-                optRow('cfgBaggage', 'baggage', H.CABIN_OPTS.baggage) +
-              '</div>' +
-            '</div>' +
-          '</div>';
+        elUtplHost.querySelectorAll('[data-utpl]').forEach(function (b) {
+          b.onclick = function () {
+            var u = self.sim.getTemplatesForType(tp.id).find(function (x) { return x.id === b.getAttribute('data-utpl'); });
+            if (u) { draft = H.normalizeCabin(u.cabin, tp); updateUI(null); }
+          };
+        });
+        elUtplHost.querySelectorAll('[data-utpl-del]').forEach(function (b) {
+          b.onclick = function () { self.sim.deleteCabinTemplate(b.getAttribute('data-utpl-del')); updateUI(null); };
+        });
       }
 
-      self.elModal.innerHTML =
-        '<div class="modal-card ' + (isFreighter ? 'wide-modal' : 'cabin-modal') + '">' +
-          '<div class="modal-head"><h3>' + esc(isFreighter ? t('cargoDeckTitle') : t('cabinConfig')) + ': ' + esc(tp.name) + ' <span class="tag blue mono">' + esc(ac.reg) + '</span>' + (isFreighter ? ' <span class="tag cargo">' + esc(t('freighterBadge')) + '</span>' : '') + (route ? ' <span class="tag green mono">' + route.from + ' ↔ ' + route.to + ' (' + Math.round(route.distKm) + ' km)</span>' : '') + '</h3><button class="icon-btn" id="mod-x">' + ICONS.close + '</button></div>' +
-          banner + assignBox + bodyHtml +
-          '<div class="modal-foot">' + (route || !isFreighter ? '<button class="btn ghost" id="cb-cancel">' + esc(t('close')) + '</button>' : '') + '<button class="btn primary" id="cb-save">' + esc(saveBtnLabel) + '</button></div>' +
-        '</div>';
-      self.elModal.classList.remove('hidden');
+      var lavVal = draft.lavatories != null ? draft.lavatories : (tp.defaultLavs || 2);
+      if (elE) {
+        elE.max = Math.max(draft.eco, Math.floor(availU - draft.biz * 2.2 - draft.first * 4.0));
+        if (sourceSliderId !== 'cb-e' || +elE.value !== draft.eco) elE.value = draft.eco;
+      }
+      if (elB) {
+        elB.max = Math.max(draft.biz, Math.floor((availU - draft.eco - draft.first * 4.0) / 2.2));
+        if (sourceSliderId !== 'cb-b' || +elB.value !== draft.biz) elB.value = draft.biz;
+      }
+      if (elF) {
+        elF.max = Math.max(draft.first, Math.floor((availU - draft.eco - draft.biz * 2.2) / 4.0));
+        if (sourceSliderId !== 'cb-f' || +elF.value !== draft.first) elF.value = draft.first;
+      }
+      if (elLav && sourceSliderId !== 'cb-lav') elLav.value = lavVal;
+      if (vE) vE.textContent = draft.eco;
+      if (vB) vB.textContent = draft.biz;
+      if (vF) vF.textContent = draft.first;
+      if (vLav) vLav.textContent = lavVal;
+      if (vPaxLav) vPaxLav.textContent = ev.paxPerLav || 0;
+      if (elLavWarn) elLavWarn.innerHTML = ev.lavCrowded ? '<span class="tag low">' + esc(t('lavCrowdedWarn')) + '</span>' : '';
+      if (vUsed) vUsed.textContent = used.toFixed(1) + ' / ' + capU + ' (' + pct + '%)';
+      if (elUsedBar) elUsedBar.style.width = pct + '%';
 
-      document.getElementById('mod-x').onclick = function () { self.elModal.classList.add('hidden'); };
-      var bCan = document.getElementById('cb-cancel'); if (bCan) bCan.onclick = function () { self.elModal.classList.add('hidden'); };
-      self.elModal.querySelectorAll('[data-sf]').forEach(function (b) { b.onclick = function () { selFreq = +b.getAttribute('data-sf'); render(); }; });
-      self.elModal.querySelectorAll('[data-pre]').forEach(function (b) { b.onclick = function () { draft = H.distanceTemplate(tp, b.getAttribute('data-pre')); render(); }; });
+      self.elModal.querySelectorAll('[data-pre]').forEach(function (b) {
+        b.classList.toggle('active', b.getAttribute('data-pre') === draft.templateName);
+      });
       self.elModal.querySelectorAll('[data-cfg]').forEach(function (b) {
-        b.onclick = function () {
-          var p = b.getAttribute('data-cfg').split('|');
-          draft[p[0]] = p[1];
-          draft = H.normalizeCabin(draft, tp);
-          render();
-        };
+        var p = b.getAttribute('data-cfg').split('|');
+        b.classList.toggle('active', draft[p[0]] === p[1]);
       });
-      self.elModal.querySelectorAll('[data-utpl]').forEach(function (b) {
-        b.onclick = function () {
-          var u = self.sim.getTemplatesForType(tp.id).find(function (x) { return x.id === b.getAttribute('data-utpl'); });
-          if (u) { draft = H.normalizeCabin(u.cabin, tp); render(); }
-        };
-      });
-      self.elModal.querySelectorAll('[data-utpl-del]').forEach(function (b) {
-        b.onclick = function () { self.sim.deleteCabinTemplate(b.getAttribute('data-utpl-del')); render(); };
-      });
-      var bTplSave = document.getElementById('tpl-save-btn');
-      if (bTplSave) bTplSave.onclick = function () {
-        var nm = document.getElementById('tpl-name-in').value;
-        var saved = self.sim.saveCabinTemplate(nm, tp.id, draft);
-        if (saved) { draft.templateName = saved.name; self.toast(t('templateSaved', { name: saved.name }), 'ok'); render(); }
+    }
+
+    document.getElementById('mod-x').onclick = function () { self.elModal.classList.add('hidden'); };
+    var bCan = document.getElementById('cb-cancel'); if (bCan) bCan.onclick = function () { self.elModal.classList.add('hidden'); };
+    self.elModal.querySelectorAll('[data-pre]').forEach(function (b) { b.onclick = function () { draft = H.distanceTemplate(tp, b.getAttribute('data-pre')); updateUI(null); }; });
+    self.elModal.querySelectorAll('[data-cfg]').forEach(function (b) {
+      b.onclick = function () {
+        var p = b.getAttribute('data-cfg').split('|');
+        draft[p[0]] = p[1];
+        draft = H.normalizeCabin(draft, tp);
+        updateUI(null);
       };
-      var bBulkTpl = document.getElementById('btn-bulk-apply-tpl');
-      if (bBulkTpl) bBulkTpl.onclick = function () {
-        var info = self.sim.getApplyTemplateCost(tp.id, draft);
-        if (!confirm(t('bulkApplyTplConfirm', { n: info.count, model: tp.name, cost: fmtCompactMoney(info.totalCost) }))) return;
-        var res = self.sim.applyTemplateToModel(tp.id, draft);
-        if (res && res.ok) {
-          if (window.FL.Audio) window.FL.Audio.playChime();
-          self.toast(t('bulkApplyTplDone', { n: res.count, model: tp.name, cost: fmtCompactMoney(res.totalCost) }), 'ok');
-          self.renderAll();
-          render();
-        } else {
-          self.toast(t((res && res.reason) || 'notEnoughCash'), 'warn');
+    });
+    var bTplSave = document.getElementById('tpl-save-btn');
+    if (bTplSave) bTplSave.onclick = function () {
+      var nmEl = document.getElementById('tpl-name-in');
+      var saved = self.sim.saveCabinTemplate(nmEl ? nmEl.value : '', tp.id, draft);
+      if (saved) { draft.templateName = saved.name; if (nmEl) nmEl.value = ''; self.toast(t('templateSaved', { name: saved.name }), 'ok'); updateUI(null); }
+    };
+
+    function bindSeatSlider(el, key) {
+      if (!el) return;
+      el.oninput = function (e) {
+        draft[key] = +e.target.value;
+        if (draft.eco + draft.biz + draft.first < 1) {
+          draft[key] = 1;
+          e.target.value = 1;
+          self.toast(t('minOneSeatWarn'), 'warn');
         }
-      };
-      var elE = document.getElementById('cb-e'); if (elE) elE.oninput = function (e) { draft.eco = +e.target.value; render(); };
-      var elB = document.getElementById('cb-b'); if (elB) elB.oninput = function (e) { draft.biz = +e.target.value; render(); };
-      var elF = document.getElementById('cb-f'); if (elF) elF.oninput = function (e) { draft.first = +e.target.value; render(); };
-      var elLav = document.getElementById('cb-lav'); if (elLav) elLav.oninput = function (e) { draft.lavatories = +e.target.value; draft = H.normalizeCabin(draft, tp); render(); };
-      document.getElementById('cb-save').onclick = function () {
-        if (isFreighter && !route) { self.elModal.classList.add('hidden'); return; }
-        if (!isFreighter) {
-          if (refitCost > 0 && self.sim.state.airline.cash < refitCost) { self.toast(t('notEnoughCash'), 'warn'); return; }
-          if (refitCost > 0) self.sim.state.airline.cash -= refitCost;
-          if (!self.sim.updateCabin(acId, draft)) return;
-        }
-        self.elModal.classList.add('hidden');
-        if (route) {
-          var res = opts.replaceRouteId
-            ? self.sim.moveAircraftRoute(acId, opts.replaceRouteId, route.id, selFreq)
-            : self.sim.assignAircraft(acId, route.id, selFreq);
-          if (res.ok) {
-            if (window.FL.Audio) window.FL.Audio.playChime();
-            self.toast(opts.replaceRouteId ? t('routeMoved', { reg: ac.reg, to: route.from + '↔' + route.to }) : t('assignedToast', { reg: ac.reg, from: route.from, to: route.to }), 'ok');
-            self.sim.simulateDay(false);
-          } else self.toast(t(res.reason || 'maxUtilReached'), 'warn');
-        } else {
-          if (window.FL.Audio) window.FL.Audio.playSnap();
-          self.toast(t('cabinUpdated', { reg: ac.reg }), 'ok');
-        }
-        self.renderAll();
+        updateUI(e.target.id);
       };
     }
-    render();
+    bindSeatSlider(elE, 'eco');
+    bindSeatSlider(elB, 'biz');
+    bindSeatSlider(elF, 'first');
+    if (elLav) elLav.oninput = function (e) { draft.lavatories = +e.target.value; draft = H.normalizeCabin(draft, tp); updateUI('cb-lav'); };
+
+    document.getElementById('cb-save').onclick = function () {
+      if (isFreighter && !route) { self.elModal.classList.add('hidden'); return; }
+      if (!isFreighter && (draft.eco + draft.biz + draft.first) < 1) {
+        self.toast(t('minOneSeatWarn'), 'warn');
+        return;
+      }
+      if (route) {
+        var preChk = opts.replaceRouteId
+          ? self.sim.canMoveAircraftRoute(ac, opts.replaceRouteId, route, selFreq, draft)
+          : self.sim.canAssignAircraftToRoute(ac, route, selFreq, draft);
+        if (!preChk.ok) {
+          self.toast(preChk.reason === 'disconnectedRotation' ? t('disconnectedRotation', { stations: (preChk.stations || []).join(', ') }) : t(preChk.reason || 'maxUtilReached'), 'warn');
+          return;
+        }
+      }
+      var curRefitCost = (isFreighter || !ac.configured) ? 0 : H.computeRefitCost(tp, ac.cabin, draft);
+      if (!isFreighter) {
+        if (curRefitCost > 0 && self.sim.state.airline.cash < curRefitCost) { self.toast(t('notEnoughCash'), 'warn'); return; }
+        if (!self.sim.updateCabin(acId, draft)) { self.toast(t('minOneSeatWarn'), 'warn'); return; }
+        if (curRefitCost > 0) self.sim.state.airline.cash -= curRefitCost;
+      }
+      self.elModal.classList.add('hidden');
+      if (route) {
+        var res = opts.replaceRouteId
+          ? self.sim.moveAircraftRoute(acId, opts.replaceRouteId, route.id, selFreq)
+          : self.sim.assignAircraft(acId, route.id, selFreq);
+        if (res.ok) {
+          if (window.FL.Audio) window.FL.Audio.playChime();
+          self.toast(opts.replaceRouteId ? t('routeMoved', { reg: ac.reg, to: route.from + '↔' + route.to }) : t('assignedToast', { reg: ac.reg, from: route.from, to: route.to }), 'ok');
+          self.sim.simulateDay(false);
+        } else self.toast(t(res.reason || 'maxUtilReached'), 'warn');
+      } else {
+        if (window.FL.Audio) window.FL.Audio.playSnap();
+        self.toast(t('cabinUpdated', { reg: ac.reg }), 'ok');
+      }
+      self.renderAll();
+    };
+
+    updateUI(null);
   };
 
   // ===================== OPERATIONS CENTER TAB (Crew HR / EASA FTL / A-C Checks / Ground / Partners) =====================
@@ -1185,7 +1343,12 @@ window.FL = window.FL || {};
 
     var stations = {}; stations[s.airline.hubCode] = true;
     s.routes.forEach(function (r) { stations[r.from] = true; stations[r.to] = true; });
-    var ghHtml = Object.keys(stations).slice(0, 10).map(function (code) {
+    var hubCode = s.airline.hubCode;
+    var ghHtml = Object.keys(stations).sort(function (a, b) {
+      if (a === hubCode) return -1;
+      if (b === hubCode) return 1;
+      return self.sim.getAirportRouteCount(b) - self.sim.getAirportRouteCount(a);
+    }).map(function (code) {
       var cur = s.groundHandling[code] || 'standard';
       var gMode = self.sim.getStationGateMode(code);
       var tr = self.sim.getAirportTraffic(code);
@@ -1243,7 +1406,7 @@ window.FL = window.FL || {};
         '<div class="cfg-row"><span class="cfg-lbl">' + esc(t('crewSalary')) + '</span><div class="seg-switch compact full">' +
           ['low', 'market', 'high'].map(function (st) { return '<button class="' + (s.crew.salaryTier === st ? 'active' : '') + '" data-sal="' + st + '">' + esc(t(st === 'low' ? 'salLow' : (st === 'high' ? 'salHigh' : 'salMarket'))) + '</button>'; }).join('') +
         '</div></div>' +
-        '<label class="toggle-row small"><input type="checkbox" id="ops-autohire"' + (s.crew.autoHire ? ' checked' : '') + '/><span>' + esc(t('crewAutoHire')) + '</span></label>' +
+        '<label class="toggle-row small"><input type="checkbox" id="ops-autohire"' + ((s.crew.autoHire && s.airline.automation && s.airline.automation.autoCrew) ? ' checked' : '') + '/><span>' + esc(t('crewAutoHire')) + '</span></label>' +
         (crewRoster ? '<div class="ops-roster">' + crewRoster + '</div>' : '') +
       '</div>' +
       '<div class="card"><div class="card-title">' + esc(t('opsMaintTitle')) + '</div>' + (maintHtml || '<div class="muted small">—</div>') + '</div>' +
@@ -1261,8 +1424,13 @@ window.FL = window.FL || {};
     });
 
     var bf = document.getElementById('ops-fill');
-    if (bf) bf.onclick = function () { self.sim.autoFillCrew(); self.renderOpsTab(); self.renderTopHud(); };
-    document.getElementById('ops-autohire').onchange = function (e) { s.crew.autoHire = e.target.checked; self.sim.save(); };
+    if (bf) bf.onclick = function () {
+      var r = self.sim.autoFillCrew();
+      if (!r.ok) self.toast(t(r.reason || 'notEnoughCash'), 'warn');
+      else if (r.cost > 0) self.toast(t('crewFilledToast', { cost: fmtCompactMoney(r.cost) }), 'ok');
+      self.renderOpsTab(); self.renderTopHud();
+    };
+    document.getElementById('ops-autohire').onchange = function (e) { self.sim.setAutoCrew(e.target.checked); };
     this.elDrawerBody.querySelectorAll('[data-hf]').forEach(function (b) { b.onclick = function () { var p = b.getAttribute('data-hf').split('|'); var r = self.sim.hireCrew(p[0], +p[1]); if (!r.ok) self.toast(t('notEnoughCash'), 'warn'); self.renderOpsTab(); self.renderTopHud(); }; });
     this.elDrawerBody.querySelectorAll('[data-sal]').forEach(function (b) { b.onclick = function () { self.sim.setCrewSalaryTier(b.getAttribute('data-sal')); self.renderAll(); }; });
     this.elDrawerBody.querySelectorAll('[data-chk]').forEach(function (b) { b.onclick = function () { var p = b.getAttribute('data-chk').split('|'); var r = self.sim.runCheck(p[0], p[1]); if (r.ok) { self.toast(p[1] + '-Check OK (-' + fmtCompactMoney(r.cost) + ')', 'ok'); self.renderAll(); } else self.toast(t('notEnoughCash'), 'warn'); }; });
@@ -1283,28 +1451,64 @@ window.FL = window.FL || {};
     var s = this.sim.state, self = this, isWeek = this.ganttMode === 'weekly';
     var days = window.FL.I18N[window.FL.getLang()].weekdays, hours = ['00', '04', '08', '12', '16', '20', '24'];
     var palette = window.FL.getTheme() === 'dark' ? ['#5b9bd5', '#3d9970', '#7c8da0', '#38998f', '#8d7cb8'] : ['#1d4f91', '#1c7c54', '#4b5563', '#0f766e', '#6d28d9'];
+    var waveHours = { morning: 7, midday: 13, evening: 18, night: 23 };
     var html = '<div class="gantt-toolbar"><div class="seg-switch"><button class="' + (!isWeek ? 'active' : '') + '" data-gm="daily">' + esc(t('ganttDaily')) + '</button><button class="' + (isWeek ? 'active' : '') + '" data-gm="weekly">' + esc(t('ganttWeekly')) + '</button></div><div class="gantt-legend"><span><i class="sw" style="background:' + palette[0] + '"></i>' + esc(t('ganttFlight')) + '</span><span><i class="sw" style="background:var(--amber)"></i>' + esc(t('ganttMaint')) + '</span><span><i class="sw" style="background:var(--red)"></i>' + esc(t('ganttDelay')) + '</span></div></div>';
+    if (!s.fleet.length) {
+      html += '<div class="empty-state">' + esc(t('ganttNoFleet')) + '</div>';
+      this.elDrawerBody.innerHTML = html;
+      this.elDrawerBody.querySelectorAll('[data-gm]').forEach(function (b) { b.onclick = function () { self.ganttMode = b.getAttribute('data-gm'); self.renderGanttTab(); }; });
+      return;
+    }
     html += '<div class="gantt-table"><div class="gantt-axis"><div class="g-label">' + esc(t('colAircraft')) + '</div><div class="g-track axis">' + (isWeek ? days.map(function (d) { return '<span>' + esc(d) + '</span>'; }).join('') : hours.map(function (h) { return '<span class="mono">' + h + ':00</span>'; }).join('')) + '</div><div class="g-util">' + esc(t('colUtil')) + '</div></div>';
     s.fleet.forEach(function (ac) {
       var tp = AIRCRAFT_MAP[ac.typeId], usedH = self.sim.getAircraftUsedHours(ac), idleW = Math.max(0, Math.round((24 - usedH) * 7)), blocks = '';
+      function addWrappedBlock(startPct, widthPct, cls, bg, label, title) {
+        if (widthPct <= 0.1) return;
+        var sP = ((startPct % 100) + 100) % 100;
+        var rem = Math.min(100, widthPct);
+        var titleAttr = title ? (' title="' + esc(title) + '"') : '';
+        var p1 = Math.min(100 - sP, rem);
+        if (p1 > 0.2) blocks += '<div class="g-block ' + cls + '" style="left:' + sP.toFixed(1) + '%;width:' + p1.toFixed(1) + '%;background:' + bg + '"' + titleAttr + '>' + (p1 > 8 ? label : '') + '</div>';
+        var p2 = rem - p1;
+        if (p2 > 0.2) blocks += '<div class="g-block ' + cls + '" style="left:0.0%;width:' + p2.toFixed(1) + '%;background:' + bg + '"' + titleAttr + '>' + (p1 <= 8 && p2 > 8 ? label : '') + '</div>';
+      }
       if (!isWeek) {
-        var cur = 0;
+        var firstAsg = ac.assignments && ac.assignments[0];
+        var startH = firstAsg && waveHours[firstAsg.wave] !== undefined ? waveHours[firstAsg.wave] : 7;
+        var cur = (startH / 24) * 100;
+        var startCur = cur;
         var cp = H.computeAircraftCrewPlan(ac, self.sim);
         ac.assignments.forEach(function (asg, idx) {
           var r = self.sim.getRoute(asg.routeId); if (!r) return;
           var legH = ((r.distKm / tp.speedKmh) + 0.42) * 2;
-          var taH = (H.computeTurnaroundBreakdown(tp, ac.cabin, r.distKm).totalMin / 60) * 2;
-          for (var fk = 0; fk < asg.freqPerDay; fk++) {
-            var fw = Math.min(100 - cur, (legH / 24) * 100);
-            blocks += '<div class="g-block mono" style="left:' + cur.toFixed(1) + '%;width:' + fw.toFixed(1) + '%;background:' + palette[idx % palette.length] + '">' + (fw > 8 ? r.from + '-' + r.to : '') + '</div>';
-            cur += fw;
-            var tw = Math.min(100 - cur, (taH / 24) * 100);
-            if (tw > 0.6) blocks += '<div class="g-block maint" style="left:' + cur.toFixed(1) + '%;width:' + tw.toFixed(1) + '%;background:var(--amber)" title="' + esc(t('turnaroundTitle')) + '"></div>';
-            cur += tw;
+          var taH = (H.computeTurnaroundBreakdown(tp, ac.cabin, r.distKm, self.sim.getRouteGroundTier(r), self.sim.getRouteGateMode(r)).totalMin / 60) * 2;
+          if (asg.freqPerDay < 1) {
+            var hfw = ((legH * 0.5) / 24) * 100;
+            var htw = ((taH * 0.5) / 24) * 100;
+            addWrappedBlock(cur, hfw, 'mono', palette[idx % palette.length], r.from + '-' + r.to, r.from + '↔' + r.to + ' (0.5x)');
+            cur += hfw;
+            if (htw > 0.4) addWrappedBlock(cur, htw, 'maint', 'var(--amber)', '', t('turnaroundTitle'));
+            cur += htw;
+          } else {
+            var intF = Math.max(1, Math.round(asg.freqPerDay));
+            for (var fk = 0; fk < intF; fk++) {
+              var fw = (legH / 24) * 100;
+              var tw = (taH / 24) * 100;
+              addWrappedBlock(cur, fw, 'mono', palette[idx % palette.length], r.from + '-' + r.to, r.from + '↔' + r.to);
+              cur += fw;
+              if (tw > 0.4) addWrappedBlock(cur, tw, 'maint', 'var(--amber)', '', t('turnaroundTitle'));
+              cur += tw;
+            }
           }
         });
-        if (cp.reliefNeeded && cur > 40) {
-          blocks += '<div class="g-crew-swap mono" style="left:' + (cur * 0.52).toFixed(1) + '%" title="' + esc(t('crewSwapLbl')) + '">E1→E2</div>';
+        if ((ac.lastDelayMin || 0) > 0) {
+          var dwPct = Math.max(1.2, (ac.lastDelayMin / 1440) * 100);
+          addWrappedBlock(cur, dwPct, 'delay', 'var(--red)', '', t('ganttDelay') + ': ' + ac.lastDelayMin + 'm');
+        }
+        if (cp.reliefNeeded && usedH > 9.5) {
+          var swapLeft = Math.max(0, Math.min(90, ((startCur + (cur - startCur) * 0.52) % 100)));
+          var swapLbl = cp.setsNeeded >= 3 ? 'E1→E2→E3' : 'E1→E2';
+          blocks += '<div class="g-crew-swap mono" style="left:' + swapLeft.toFixed(1) + '%" title="' + esc(t('crewSwapLbl')) + '">' + swapLbl + '</div>';
         }
       } else {
         for (var d = 0; d < 7; d++) {
@@ -1468,17 +1672,42 @@ window.FL = window.FL || {};
         '<button class="' + (fm === 'ops' ? 'active' : '') + '" data-fm="ops">' + esc(t('chartModeOps')) + '</button>' +
         '<button class="' + (fm === 'seg' ? 'active' : '') + '" data-fm="seg">' + esc(t('chartModeSeg')) + '</button>' +
       '</div></div><canvas id="finance-chart" width="360" height="154" class="fin-canvas"></canvas></div>' +
+      '<div class="card"><div class="card-head"><div class="card-title">' + esc(t('loansTitle')) + '</div><span class="tag blue mono">' + esc(t('creditRatingLbl')) + ': ' + esc(s.airline.creditRating || 'A') + '</span></div>' +
+        '<div class="loan-btns">' +
+          '<button class="btn xs primary" data-ln="2000000|90">$2M / 90d</button>' +
+          '<button class="btn xs primary" data-ln="5000000|180">$5M / 180d</button>' +
+          '<button class="btn xs primary" data-ln="15000000|360">$15M / 360d</button>' +
+        '</div>' +
+        '<div class="mt-6">' + ((s.loans && s.loans.length) ? s.loans.map(function (ln) {
+          return '<div class="asg-row mono"><span>' + esc(t('loanRemaining')) + ': <b>' + fmtCompactMoney(ln.remaining) + '</b> · ' + esc(t('loanDailyPay')) + ' ' + fmtCompactMoney(ln.dailyPayment) + ' · ' + esc(t('loanDaysLeft', { d: ln.daysLeft })) + '</span><button class="btn xs ghost" data-po="' + ln.id + '">' + esc(t('payOff')) + '</button></div>';
+        }).join('') : '<div class="muted small">' + esc(t('noLoans')) + '</div>') + '</div></div>' +
       '<div class="card"><div class="card-title">' + esc(t('hedgeTitle')) + '</div><div class="loan-btns"><button class="btn xs primary" data-hg="25|8">25% / 8w</button><button class="btn xs primary" data-hg="50|12">50% / 12w</button><button class="btn xs primary" data-hg="30|24">30% / 24w</button></div><div class="mt-6">' + (s.fuelHedges.length ? s.fuelHedges.map(function (h) { return '<div class="asg-row mono"><span><b>' + h.pct + '%</b> @ $' + h.lockedPrice.toFixed(2) + '/L</span><span class="muted">' + h.daysLeft + 'd</span></div>'; }).join('') : '<div class="muted small">' + esc(t('hedgeNone')) + '</div>') + '</div></div>' +
       '<div class="card"><div class="card-title">' + esc(t('fxTitle')) + '</div><div class="fx-grid">' + CURRENCIES.slice(0, 6).map(function (c) { var r = s.fxRates[c.code] || c.base, p = s.fxPrev[c.code] || r; return '<div class="fx-pill mono"><b>' + c.code + '</b><span class="' + (r > p ? 'pos' : (r < p ? 'neg' : '')) + '">' + r.toFixed(r > 20 ? 1 : 2) + '</span></div>'; }).join('') + '</div></div>' +
-      '<div class="card"><div class="card-title">' + esc(t('autoTitle')) + '</div><label class="toggle-row"><input type="checkbox" id="au-mnt"' + (auto.autoMaint ? ' checked' : '') + '/><span>' + esc(t('autoMaint')) + '</span></label><label class="toggle-row"><input type="checkbox" id="au-prc"' + (auto.autoPricing ? ' checked' : '') + '/><span>' + esc(t('autoPricing')) + '</span></label><label class="toggle-row"><input type="checkbox" id="au-hdg"' + (auto.autoHedge ? ' checked' : '') + '/><span>' + esc(t('autoHedge')) + '</span></label><label class="toggle-row"><input type="checkbox" id="au-crw"' + (auto.autoCrew ? ' checked' : '') + '/><span>' + esc(t('autoCrew')) + '</span></label></div>';
+      '<div class="card"><div class="card-title">' + esc(t('autoTitle')) + '</div><label class="toggle-row"><input type="checkbox" id="au-mnt"' + (auto.autoMaint ? ' checked' : '') + '/><span>' + esc(t('autoMaint')) + '</span></label><label class="toggle-row"><input type="checkbox" id="au-prc"' + (auto.autoPricing ? ' checked' : '') + '/><span>' + esc(t('autoPricing')) + '</span></label><label class="toggle-row"><input type="checkbox" id="au-hdg"' + (auto.autoHedge ? ' checked' : '') + '/><span>' + esc(t('autoHedge')) + '</span></label><label class="toggle-row"><input type="checkbox" id="au-crw"' + ((s.crew && s.crew.autoHire && auto.autoCrew) ? ' checked' : '') + '/><span>' + esc(t('autoCrew')) + '</span></label></div>';
 
     this.drawFinanceChart();
     this.elDrawerBody.querySelectorAll('[data-fm]').forEach(function (b) { b.onclick = function () { self.finChartMode = b.getAttribute('data-fm'); self.renderFinanceTab(); }; });
+    this.elDrawerBody.querySelectorAll('[data-ln]').forEach(function (b) {
+      b.onclick = function () {
+        var p = b.getAttribute('data-ln').split('|');
+        self.sim.takeLoan(+p[0], +p[1]);
+        if (window.FL.Audio) window.FL.Audio.playChime();
+        self.toast(t('loanTaken', { amount: fmtCompactMoney(+p[0]) }), 'ok');
+        self.renderAll();
+      };
+    });
+    this.elDrawerBody.querySelectorAll('[data-po]').forEach(function (b) {
+      b.onclick = function () {
+        var res = self.sim.payOffLoan(b.getAttribute('data-po'));
+        if (res && res.ok) { self.toast(t('loanPaidOff'), 'ok'); self.renderAll(); }
+        else self.toast(t((res && res.reason) || 'notEnoughCash'), 'warn');
+      };
+    });
     this.elDrawerBody.querySelectorAll('[data-hg]').forEach(function (b) { b.onclick = function () { var p = b.getAttribute('data-hg').split('|'), res = self.sim.addFuelHedge(+p[0], +p[1]); if (res.ok) { self.toast(t('hedgeAdded', { pct: res.hedge.pct, w: p[1], price: res.hedge.lockedPrice.toFixed(2) }), 'ok'); self.renderFinanceTab(); } }; });
     document.getElementById('au-mnt').onchange = function (e) { auto.autoMaint = e.target.checked; self.sim.save(); };
     document.getElementById('au-prc').onchange = function (e) { auto.autoPricing = e.target.checked; self.sim.save(); };
     document.getElementById('au-hdg').onchange = function (e) { auto.autoHedge = e.target.checked; self.sim.save(); };
-    document.getElementById('au-crw').onchange = function (e) { auto.autoCrew = e.target.checked; self.sim.save(); };
+    document.getElementById('au-crw').onchange = function (e) { self.sim.setAutoCrew(e.target.checked); };
   };
 
   UI.prototype.drawFinanceChart = function () {
@@ -1536,7 +1765,7 @@ window.FL = window.FL || {};
   UI.prototype.renderBrandTab = function () {
     var s = this.sim.state, self = this, liv = s.airline.livery, hubs = this.sim.getHubStats();
     var palette = ['#1d4f91', '#1c7c54', '#b83232', '#b4690e', '#4b5563', '#0f766e', '#6d28d9', '#9f1239'];
-    var board = [{ id: '__you__', name: s.airline.name + ' (' + t('playerYou') + ')', hub: s.airline.hubCode, strategy: 'hub_connector', fleetCount: s.fleet.length, routesLen: s.routes.length, wkProfit: s.weeklyHistory[0] ? s.weeklyHistory[0].profit : ((s.lastPL ? s.lastPL.netProfit : 0) * 7), color: s.airline.livery.primary, isYou: true }];
+    var board = [{ id: '__you__', name: s.airline.name + ' (' + t('playerYou') + ')', hub: s.airline.hubCode, strategy: 'hub_connector', fleetCount: s.fleet.length, routesLen: s.routes.length, wkProfit: this.sim.getCurrentWeeklyProfit(), color: s.airline.livery.primary, isYou: true }];
     (s.rivals || []).forEach(function (rv) { board.push({ id: rv.id, name: rv.name, hub: rv.hub, strategy: rv.strategy, fleetCount: rv.fleetCount || 10, routesLen: rv.routes.length, wkProfit: rv.weeklyProfit || 0, color: rv.color, wars: Object.keys(rv.priceWars || {}).length, bankrupt: !!rv.bankrupt }); });
     board.sort(function (a, b) { return (a.bankrupt ? 1 : 0) - (b.bankrupt ? 1 : 0) || b.wkProfit - a.wkProfit || b.routesLen - a.routesLen; });
 
@@ -1708,7 +1937,7 @@ window.FL = window.FL || {};
         '<div class="modal-card skip-modal">' +
           '<div class="modal-head"><h3>' + esc(t('skipTitle')) + '</h3><button class="icon-btn" id="wk-x"' + (running ? ' disabled' : '') + '>' + ICONS.close + '</button></div>' +
           '<p class="muted small">' + esc(t('skipDesc')) + '</p>' +
-          '<div class="skip-controls"><label class="slider-one"><span>' + esc(t('skipWeeksLabel')) + ': <b class="mono">' + weeksToSkip + '</b></span><input id="wk-sl" type="range" min="1" max="24" value="' + weeksToSkip + '"' + (running ? ' disabled' : '') + '/></label>' +
+          '<div class="skip-controls"><label class="slider-one"><span>' + esc(t('skipWeeksLabel')) + ': <b class="mono" id="wk-sl-val">' + weeksToSkip + '</b></span><input id="wk-sl" type="range" min="1" max="24" value="' + weeksToSkip + '"' + (running ? ' disabled' : '') + '/></label>' +
           '<div class="chip-row">' + [1, 4, 8, 12, 24].map(function (n) { return '<button class="chip-btn' + (weeksToSkip === n ? ' active' : '') + '" data-wk="' + n + '"' + (running ? ' disabled' : '') + '>' + n + 'w</button>'; }).join('') + '</div>' +
           '<label class="toggle-row"><input type="checkbox" id="wk-cr"' + (pauseOnCrisis ? ' checked' : '') + (running ? ' disabled' : '') + '/><span>' + esc(t('skipPauseCrisis')) + '</span></label></div>' +
           (curDay > 0 || running ? '<div class="bar-track"><div class="bar-fill good" style="width:' + pct + '%"></div></div><div class="sub mono">' + esc(doneMsg || t('skipPhaseDay', { cur: curWk, tot: weeksToSkip, d: curDay, td: totalDays })) + '</div>' : '') +
@@ -1734,7 +1963,14 @@ window.FL = window.FL || {};
       var bx = document.getElementById('wk-x'); if (bx) bx.onclick = function () { self.elModal.classList.add('hidden'); self.renderAll(); };
       var bc = document.getElementById('wk-close'); if (bc) bc.onclick = function () { self.elModal.classList.add('hidden'); self.renderAll(); };
       var bs = document.getElementById('wk-stop'); if (bs) bs.onclick = function () { cancelReq = true; };
-      var sl = document.getElementById('wk-sl'); if (sl) sl.oninput = function () { weeksToSkip = +sl.value; render(0, 0, weeksToSkip * 7); };
+      var sl = document.getElementById('wk-sl'); if (sl) sl.oninput = function () {
+        weeksToSkip = +sl.value;
+        var slVal = document.getElementById('wk-sl-val');
+        if (slVal) slVal.textContent = weeksToSkip;
+        self.elModal.querySelectorAll('[data-wk]').forEach(function (b) {
+          b.classList.toggle('active', +b.getAttribute('data-wk') === weeksToSkip);
+        });
+      };
       self.elModal.querySelectorAll('[data-wk]').forEach(function (b) { b.onclick = function () { weeksToSkip = +b.getAttribute('data-wk'); render(0, 0, weeksToSkip * 7); }; });
       var cr = document.getElementById('wk-cr'); if (cr) cr.onchange = function () { pauseOnCrisis = cr.checked; };
       var go = document.getElementById('wk-go');

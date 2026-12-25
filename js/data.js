@@ -93,7 +93,7 @@ window.FL = window.FL || {};
     ESB: { city: 'Ankara', pop: 5.8, gdp: 0.88, tour: 0.68, slotCap: 38, fee: 410, tax: 11, annualPaxM: 12.9, trafficTier: 3, contactGates: 26, remoteStands: 24 },
     ADB: { city: 'Izmir', pop: 4.5, gdp: 0.86, tour: 1.26, slotCap: 36, fee: 390, tax: 11, annualPaxM: 11.5, trafficTier: 3, contactGates: 24, remoteStands: 22 },
     DLM: { city: 'Dalaman', pop: 1.6, gdp: 0.82, tour: 1.58, slotCap: 24, fee: 350, tax: 12, annualPaxM: 5.6, trafficTier: 2, contactGates: 12, remoteStands: 16 },
-    ADA: { city: 'Adana', pop: 2.3, gdp: 0.78, tour: 0.80, slotCap: 22, fee: 310, tax: 10, annualPaxM: 4.8, trafficTier: 2, contactGates: 8, remoteStands: 14 },
+    COV: { city: 'Adana / Çukurova', pop: 2.3, gdp: 0.78, tour: 0.80, slotCap: 22, fee: 310, tax: 10, annualPaxM: 4.8, trafficTier: 2, contactGates: 8, remoteStands: 14 },
     BJV: { city: 'Bodrum', pop: 1.8, gdp: 0.86, tour: 1.62, slotCap: 22, fee: 360, tax: 12, annualPaxM: 4.3, trafficTier: 2, contactGates: 10, remoteStands: 14 },
     TZX: { city: 'Trabzon', pop: 1.6, gdp: 0.74, tour: 1.02, slotCap: 20, fee: 290, tax: 9, annualPaxM: 3.7, trafficTier: 2, contactGates: 6, remoteStands: 12 },
     GZT: { city: 'Gaziantep', pop: 2.1, gdp: 0.76, tour: 0.82, slotCap: 18, fee: 275, tax: 9, annualPaxM: 2.9, trafficTier: 2, contactGates: 6, remoteStands: 10 },
@@ -416,24 +416,24 @@ window.FL = window.FL || {};
     { id: 'saudia', name: 'Arabia Flag', iata: 'SA', color: '#166534', hub: 'RUH', strategy: 'flag', priceIndex: 0.99, quality: 0.83, startFleet: 11, startCash: 25000000, routes: [['RUH','JED'],['RUH','DXB'],['RUH','CAI'],['RUH','IST'],['RUH','LHR'],['JED','CAI'],['JED','IST'],['RUH','DEL']] },
     { id: 'nile', name: 'Nile Airways', iata: 'NA', color: '#a16207', hub: 'CAI', strategy: 'regional', priceIndex: 0.90, quality: 0.72, startFleet: 8, startCash: 15000000, routes: [['CAI','DXB'],['CAI','RUH'],['CAI','IST'],['CAI','LHR'],['CAI','FCO'],['CAI','ADD'],['CAI','NBO'],['CAI','JED']] },
     { id: 'etihad', name: 'Oasis Pearl Air', iata: 'OP', color: '#92400e', hub: 'AUH', strategy: 'hub_connector', priceIndex: 1.04, quality: 0.92, startFleet: 14, startCash: 32000000, routes: [] },
-    { id: 'redsea', name: 'Red Sea Lines', iata: 'RS', color: '#0f766e', hub: 'JED', strategy: 'flag', priceIndex: 0.96, quality: 0.78, startFleet: 10, startCash: 20000000, routes: [] },
+    { id: 'redsea', name: 'Red Sea Lines', iata: 'RL', color: '#0f766e', hub: 'JED', strategy: 'flag', priceIndex: 0.96, quality: 0.78, startFleet: 10, startCash: 20000000, routes: [] },
     { id: 'kuwaitx', name: 'Gulf Meridian', iata: 'GM', color: '#1e3a8a', hub: 'KWI', strategy: 'flag', priceIndex: 1.00, quality: 0.81, startFleet: 9, startCash: 19500000, routes: [] },
     { id: 'omanx', name: 'Arabian Sea Air', iata: 'AS', color: '#0369a1', hub: 'MCT', strategy: 'regional', priceIndex: 0.95, quality: 0.82, startFleet: 8, startCash: 17000000, routes: [] },
     { id: 'jordan', name: 'Petra Royal', iata: 'PR', color: '#7f1d1d', hub: 'AMM', strategy: 'regional', priceIndex: 0.93, quality: 0.77, startFleet: 7, startCash: 14000000, routes: [] },
     { id: 'telaviv', name: 'Sharon Sky', iata: 'SS', color: '#1d4ed8', hub: 'TLV', strategy: 'flag', priceIndex: 1.05, quality: 0.83, startFleet: 9, startCash: 20000000, routes: [] },
     { id: 'bahrain', name: 'Dilmun Gulf', iata: 'DG', color: '#9f1239', hub: 'BAH', strategy: 'regional', priceIndex: 0.98, quality: 0.82, startFleet: 7, startCash: 16000000, routes: [] },
-    { id: 'caspian', name: 'Caspian Wings', iata: 'CW', color: '#1d4f91', hub: 'GYD', strategy: 'flag', priceIndex: 0.94, quality: 0.79, startFleet: 8, startCash: 16500000, routes: [] },
+    { id: 'caspian', name: 'Caspian Wings', iata: 'CP', color: '#1d4f91', hub: 'GYD', strategy: 'flag', priceIndex: 0.94, quality: 0.79, startFleet: 8, startCash: 16500000, routes: [] },
     { id: 'caucas', name: 'Colchis Air', iata: 'CL', color: '#b83232', hub: 'TBS', strategy: 'regional', priceIndex: 0.87, quality: 0.73, startFleet: 5, startCash: 11000000, routes: [] },
-    { id: 'steppe', name: 'Silk Road Astana', iata: 'SR', color: '#0284c7', hub: 'ALA', strategy: 'hub_connector', priceIndex: 0.95, quality: 0.82, startFleet: 9, startCash: 18500000, routes: [] },
+    { id: 'steppe', name: 'Silk Road Astana', iata: 'KZ', color: '#0284c7', hub: 'ALA', strategy: 'hub_connector', priceIndex: 0.95, quality: 0.82, startFleet: 9, startCash: 18500000, routes: [] },
     // Africa (2 core + 8 added = 10)
     { id: 'savanna', name: 'Horn of Africa Air', iata: 'HA', color: '#4d7c0f', hub: 'ADD', strategy: 'hub_connector', priceIndex: 0.95, quality: 0.78, startFleet: 11, startCash: 20000000, routes: [['ADD','DXB'],['ADD','NBO'],['ADD','JNB'],['ADD','CAI'],['ADD','LOS'],['ADD','LHR'],['ADD','DEL'],['ADD','BKK']] },
     { id: 'atlas', name: 'Maghreb Royal', iata: 'MR', color: '#be123c', hub: 'CMN', strategy: 'regional', priceIndex: 0.96, quality: 0.76, startFleet: 8, startCash: 15000000, routes: [['CMN','CDG'],['CMN','MAD'],['CMN','LHR'],['CMN','IST'],['CMN','JFK'],['CMN','LOS'],['CMN','DXB']] },
-    { id: 'gauteng', name: 'Highveld Airways', iata: 'HW', color: '#166534', hub: 'JNB', strategy: 'flag', priceIndex: 0.98, quality: 0.80, startFleet: 10, startCash: 20000000, routes: [] },
+    { id: 'gauteng', name: 'Highveld Airways', iata: 'ZA', color: '#166534', hub: 'JNB', strategy: 'flag', priceIndex: 0.98, quality: 0.80, startFleet: 10, startCash: 20000000, routes: [] },
     { id: 'cape', name: 'Table Mountain Jet', iata: 'TM', color: '#0f766e', hub: 'CPT', strategy: 'regional', priceIndex: 0.94, quality: 0.79, startFleet: 7, startCash: 14000000, routes: [] },
     { id: 'safari', name: 'Rift Valley Air', iata: 'RV', color: '#b83232', hub: 'NBO', strategy: 'hub_connector', priceIndex: 0.96, quality: 0.78, startFleet: 9, startCash: 17500000, routes: [] },
     { id: 'lagos', name: 'West Africa Star', iata: 'WA', color: '#15803d', hub: 'LOS', strategy: 'regional', priceIndex: 0.91, quality: 0.71, startFleet: 8, startCash: 15000000, routes: [] },
     { id: 'alger', name: 'Numidia Air', iata: 'NM', color: '#991b1b', hub: 'ALG', strategy: 'regional', priceIndex: 0.89, quality: 0.71, startFleet: 7, startCash: 13500000, routes: [] },
-    { id: 'carth', name: 'Carthage Lines', iata: 'CT', color: '#dc2626', hub: 'TUN', strategy: 'regional', priceIndex: 0.88, quality: 0.72, startFleet: 6, startCash: 12000000, routes: [] },
+    { id: 'carth', name: 'Carthage Lines', iata: 'CG', color: '#dc2626', hub: 'TUN', strategy: 'regional', priceIndex: 0.88, quality: 0.72, startFleet: 6, startCash: 12000000, routes: [] },
     { id: 'accra', name: 'Gold Coast Air', iata: 'GC', color: '#b4690e', hub: 'ACC', strategy: 'regional', priceIndex: 0.90, quality: 0.70, startFleet: 6, startCash: 11500000, routes: [] },
     { id: 'sereng', name: 'Kilimanjaro Air', iata: 'KJ', color: '#0369a1', hub: 'DAR', strategy: 'regional', priceIndex: 0.91, quality: 0.73, startFleet: 6, startCash: 12000000, routes: [] },
     // North & South America (7 core + 13 added = 20)
@@ -769,13 +769,15 @@ window.FL = window.FL || {};
 
   var METRO_GROUPS = [
     ['IST', 'SAW'],
-    ['LHR', 'LGW', 'STN'],
+    ['LHR', 'LGW', 'STN', 'LTN'],
     ['CDG', 'ORY'],
-    ['JFK', 'EWR'],
+    ['JFK', 'EWR', 'LGA'],
     ['HND', 'NRT'],
-    ['PEK', 'PVG'],
+    ['PEK', 'PKX'],
+    ['PVG', 'SHA'],
     ['DXB', 'AUH'],
-    ['FCO', 'MXP']
+    ['FCO', 'CIA'],
+    ['MXP', 'LIN', 'BGY']
   ];
 
   window.FL.AIRPORTS = AIRPORTS;
