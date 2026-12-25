@@ -36,7 +36,11 @@
         if (ui) ui.handleDrawnRoute(fromCode, toCode);
       },
       onDrawStateChange: function () {
-        if (ui) ui.renderDrawBanner();
+        if (ui) {
+          ui.renderDrawBanner();
+          ui.renderMapOverlays();
+          if (ui.drawerOpen && ui.activeTab === 'routes') ui.renderRoutesTab();
+        }
       }
     });
 
@@ -66,8 +70,10 @@
           ui.renderTicker();
           ui.renderQuickStart();
           if (sim.state.activeCrisis) ui.showCrisisModal();
-          else if (ui.drawerOpen && (ui.activeTab === 'routes' || ui.activeTab === 'finance' || ui.activeTab === 'brand' || ui.activeTab === 'fleet' || ui.activeTab === 'gantt')) {
-            ui.renderDrawer();
+          else if (ui.drawerOpen && (ui.activeTab === 'routes' || ui.activeTab === 'finance' || ui.activeTab === 'brand' || ui.activeTab === 'fleet' || ui.activeTab === 'gantt' || ui.activeTab === 'ops' || ui.activeTab === 'market')) {
+            var activeEl = document.activeElement;
+            var editingInDrawer = activeEl && ui.elDrawer && ui.elDrawer.contains(activeEl) && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'SELECT');
+            if (!editingInDrawer) ui.renderDrawer();
           }
         } else if (hudTimer >= 0.15) {
           ui.updateClockTextOnly();

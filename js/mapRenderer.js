@@ -130,6 +130,9 @@ window.FL = window.FL || {};
     var isDark = window.FL.getTheme() === 'dark';
     // Zero-API-key Esri World Basemaps (note: ArcGIS REST uses {z}/{y}/{x} order!)
     if (isDark) {
+      if (this.mapStyle === 'voyager') {
+        return 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/' + z + '/' + y + '/' + x;
+      }
       return 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/' + z + '/' + y + '/' + x;
     }
     if (this.mapStyle === 'atlas') {
@@ -223,7 +226,7 @@ window.FL = window.FL || {};
     window.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
         if (self.drawOrigin) { self.drawOrigin = null; if (self.cb.onDrawStateChange) self.cb.onDrawStateChange(); }
-        else if (self.drawMode) { self.drawMode = false; if (self.cb.onDrawStateChange) self.cb.onDrawStateChange(); }
+        else if (self.drawMode) { self.drawMode = false; self.canvas.style.cursor = 'grab'; if (self.cb.onDrawStateChange) self.cb.onDrawStateChange(); }
       }
     });
 
@@ -441,6 +444,11 @@ window.FL = window.FL || {};
     var x0 = Math.floor(tl.x * n);
     var x1 = Math.floor(br.x * n);
 
+    var darkTopo = window.FL.getTheme() === 'dark' && this.mapStyle === 'voyager';
+    if (darkTopo) {
+      ctx.save();
+      ctx.filter = 'invert(0.92) hue-rotate(180deg) brightness(0.84) contrast(0.92)';
+    }
     for (var ty = y0; ty <= y1; ty++) {
       for (var tx = x0; tx <= x1; tx++) {
         var wrappedX = ((tx % n) + n) % n;
@@ -453,6 +461,7 @@ window.FL = window.FL || {};
         }
       }
     }
+    if (darkTopo) ctx.restore();
   };
 
   MapRenderer.prototype.render = function (dtSec) {
@@ -628,7 +637,8 @@ window.FL = window.FL || {};
     for (var sh = -1; sh <= 1; sh++) {
       segs.forEach(function (seg) {
         ctx.beginPath(); seg.forEach(function (pt, idx) { var p = Geo.project(pt.lat, pt.lon), sp = this.worldToScreen(p.x + sh, p.y); if (idx === 0) ctx.moveTo(sp.x, sp.y); else ctx.lineTo(sp.x, sp.y); }, this);
-        if (segs.length === 1) ctx.closePath(); ctx.fill(); ctx.stroke();
+        if (segs.length === 1) { ctx.closePath(); ctx.fill(); }
+        ctx.stroke();
       }, this);
     }
     ctx.setLineDash([]);
@@ -666,18 +676,21 @@ window.FL = window.FL || {};
       toLL = Geo.unproject(((w.x % 1) + 1) % 1, w.y);
     }
     var segs = Geo.greatCirclePoints(fromAp.lat, fromAp.lon, toLL.lat, toLL.lon, 32);
+    var pSegs = segs.map(function (seg) { return seg.map(function (pt) { return Geo.project(pt.lat, pt.lon); }); });
     ctx.save();
     ctx.strokeStyle = (this.hoveredAirport && this.hoveredAirport.code !== this.drawOrigin) ? th.routeGood : th.previewStroke;
     ctx.lineWidth = 2.6;
     ctx.setLineDash([7, 5]);
-    segs.forEach(function (seg) {
-      ctx.beginPath();
-      seg.forEach(function (pt, idx) {
-        var p = Geo.project(pt.lat, pt.lon), sp = this.pickWrappedScreen(p.x, p.y);
-        if (idx === 0) ctx.moveTo(sp.x, sp.y); else ctx.lineTo(sp.x, sp.y);
+    for (var sh = -1; sh <= 1; sh++) {
+      pSegs.forEach(function (seg) {
+        ctx.beginPath();
+        seg.forEach(function (p, idx) {
+          var sp = this.worldToScreen(p.x + sh, p.y);
+          if (idx === 0) ctx.moveTo(sp.x, sp.y); else ctx.lineTo(sp.x, sp.y);
+        }, this);
+        ctx.stroke();
       }, this);
-      ctx.stroke();
-    }, this);
+    }
     ctx.setLineDash([]);
     ctx.restore();
   };
