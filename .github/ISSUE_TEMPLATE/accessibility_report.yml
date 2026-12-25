@@ -1,0 +1,22 @@
+name: Accessibility Barrier
+description: Report a keyboard, screen reader, contrast, or usability barrier
+title: "[A11y]: "
+labels: ["accessibility"]
+body:
+  - type: textarea
+    id: barrier
+    attributes:
+      label: Describe the Accessibility Barrier
+      description: Tell us what happened and which panel, control, or workflow is affected.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Browser, OS & Assistive Technology
+      placeholder: e.g., Edge on Windows 11 with NVDA, Safari with VoiceOver
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact & Suggested Improvement
+      description: How does this affect your ability to use SkyLine, and do you have a suggested fix?
