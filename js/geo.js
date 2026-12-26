@@ -103,6 +103,72 @@ window.FL = window.FL || {};
     return splitAntimeridian(pts);
   }
 
+  function rangeCircleGeometry(lat, lon, radiusKm, steps) {
+    var n = steps || 96;
+    var d = Math.min(Math.PI - 0.02, radiusKm / EARTH_R_KM);
+    var phi1 = lat * DEG, lam1 = lon * DEG;
+    var absPhi = Math.abs(phi1);
+
+    function buildUnwrappedRing(cLat, cLon, angDist) {
+      var p1 = cLat * DEG, l1 = cLon * DEG;
+      var sP1 = Math.sin(p1), cP1 = Math.cos(p1);
+      var sD = Math.sin(angDist), cD = Math.cos(angDist);
+      var centerX = (cLon + 180) / 360;
+      var pts = [];
+      var prevX = null;
+      for (var i = 0; i <= n; i++) {
+        var brg = (i / n) * Math.PI * 2;
+        var sP2 = sP1 * cD + cP1 * sD * Math.cos(brg);
+        var p2 = Math.asin(Math.max(-1, Math.min(1, sP2)));
+        var l2 = l1 + Math.atan2(Math.sin(brg) * sD * cP1, cD - sP1 * Math.sin(p2));
+        var lonDeg = ((l2 * RAD + 540) % 360) - 180;
+        var proj = project(p2 * RAD, lonDeg);
+        var x = proj.x;
+        if (prevX === null) {
+          while (x - centerX > 0.5) x -= 1;
+          while (x - centerX < -0.5) x += 1;
+        } else {
+          while (x - prevX > 0.5) x -= 1;
+          while (x - prevX < -0.5) x += 1;
+        }
+        prevX = x;
+        pts.push({ x: x, y: proj.y });
+      }
+      return pts;
+    }
+
+    if (d < Math.PI / 2 - absPhi) {
+      return { mode: 'circle', pole: null, pts: buildUnwrappedRing(lat, lon, d) };
+    }
+    if (d >= Math.PI / 2 + absPhi) {
+      var antiLat = -lat;
+      var antiLon = lon >= 0 ? lon - 180 : lon + 180;
+      var dAnti = Math.max(0.02, Math.PI - d);
+      return { mode: 'antipode', pole: null, pts: buildUnwrappedRing(antiLat, antiLon, dAnti) };
+    }
+
+    var pole = phi1 >= 0 ? 'north' : 'south';
+    var A = Math.sin(phi1);
+    var C = Math.cos(d);
+    var ptsP = [];
+    for (var i = 0; i <= n; i++) {
+      var lonDeg = -180 + (360 * i) / n;
+      var dlon = (lonDeg - lon) * DEG;
+      var B = Math.cos(phi1) * Math.cos(dlon);
+      var R_ab = Math.sqrt(A * A + B * B);
+      var ratio = Math.max(-1, Math.min(1, C / Math.max(1e-9, R_ab)));
+      var phi;
+      if (pole === 'north') {
+        phi = Math.asin(ratio) - Math.atan2(B, Math.max(1e-9, A));
+      } else {
+        phi = -(Math.asin(ratio) - Math.atan2(B, Math.max(1e-9, -A)));
+      }
+      var latDeg = Math.max(LAT_MIN, Math.min(LAT_MAX, phi * RAD));
+      ptsP.push({ x: (lonDeg + 180) / 360, y: project(latDeg, lonDeg).y });
+    }
+    return { mode: 'polar', pole: pole, pts: ptsP };
+  }
+
   function solarTerminatorPolygon(dayOfYear, utcMinutes) {
     var decl = -23.44 * Math.cos((360 / 365) * (dayOfYear + 10) * DEG);
     var tanD = Math.tan(decl * DEG);
@@ -130,6 +196,7 @@ window.FL = window.FL || {};
     greatCirclePoints: greatCirclePoints,
     interpolateGreatCircle: interpolateGreatCircle,
     rangeCirclePolygons: rangeCirclePolygons,
+    rangeCircleGeometry: rangeCircleGeometry,
     solarTerminatorPolygon: solarTerminatorPolygon
   };
 })();

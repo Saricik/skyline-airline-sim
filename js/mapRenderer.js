@@ -632,14 +632,65 @@ window.FL = window.FL || {};
       rangeKm = maxR; label = nm + ' (' + Math.round(maxR) + ' km)';
     }
     var ap = AIRPORT_MAP[code]; if (!ap || !rangeKm) return;
-    var segs = Geo.rangeCirclePolygons(ap.lat, ap.lon, rangeKm, 96);
+    var geom = Geo.rangeCircleGeometry(ap.lat, ap.lon, rangeKm, 96);
+    var pts = geom.pts || [];
+    if (!pts.length) return;
     ctx.save(); ctx.strokeStyle = th.rangeStroke; ctx.fillStyle = th.rangeFill; ctx.lineWidth = 1.4; ctx.setLineDash([6, 4]);
-    for (var sh = -1; sh <= 1; sh++) {
-      segs.forEach(function (seg) {
-        ctx.beginPath(); seg.forEach(function (pt, idx) { var p = Geo.project(pt.lat, pt.lon), sp = this.worldToScreen(p.x + sh, p.y); if (idx === 0) ctx.moveTo(sp.x, sp.y); else ctx.lineTo(sp.x, sp.y); }, this);
-        if (segs.length === 1) { ctx.closePath(); ctx.fill(); }
+    if (geom.mode === 'circle') {
+      for (var sh = -1; sh <= 1; sh++) {
+        ctx.beginPath();
+        for (var i = 0; i < pts.length; i++) {
+          var sp = this.worldToScreen(pts[i].x + sh, pts[i].y);
+          if (i === 0) ctx.moveTo(sp.x, sp.y); else ctx.lineTo(sp.x, sp.y);
+        }
+        ctx.closePath();
+        ctx.fill();
         ctx.stroke();
-      }, this);
+      }
+    } else if (geom.mode === 'polar') {
+      var poleY = geom.pole === 'north' ? 0 : 1;
+      for (var shP = -1; shP <= 1; shP++) {
+        ctx.beginPath();
+        for (var j = 0; j < pts.length; j++) {
+          var spP = this.worldToScreen(pts[j].x + shP, pts[j].y);
+          if (j === 0) ctx.moveTo(spP.x, spP.y); else ctx.lineTo(spP.x, spP.y);
+        }
+        var endPole = this.worldToScreen(1 + shP, poleY);
+        var startPole = this.worldToScreen(0 + shP, poleY);
+        ctx.lineTo(endPole.x, endPole.y);
+        ctx.lineTo(startPole.x, startPole.y);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.beginPath();
+        for (var k = 0; k < pts.length; k++) {
+          var spS = this.worldToScreen(pts[k].x + shP, pts[k].y);
+          if (k === 0) ctx.moveTo(spS.x, spS.y); else ctx.lineTo(spS.x, spS.y);
+        }
+        ctx.stroke();
+      }
+    } else if (geom.mode === 'antipode') {
+      var topY = Math.max(0, this.worldToScreen(0, 0).y);
+      var botY = Math.min(this.h, this.worldToScreen(0, 1).y);
+      ctx.beginPath();
+      ctx.rect(0, topY, this.w, Math.max(0, botY - topY));
+      for (var shA = -1; shA <= 1; shA++) {
+        for (var m = 0; m < pts.length; m++) {
+          var spA = this.worldToScreen(pts[m].x + shA, pts[m].y);
+          if (m === 0) ctx.moveTo(spA.x, spA.y); else ctx.lineTo(spA.x, spA.y);
+        }
+        ctx.closePath();
+      }
+      ctx.fill('evenodd');
+      for (var shAS = -1; shAS <= 1; shAS++) {
+        ctx.beginPath();
+        for (var n = 0; n < pts.length; n++) {
+          var spAS = this.worldToScreen(pts[n].x + shAS, pts[n].y);
+          if (n === 0) ctx.moveTo(spAS.x, spAS.y); else ctx.lineTo(spAS.x, spAS.y);
+        }
+        ctx.closePath();
+        ctx.stroke();
+      }
     }
     ctx.setLineDash([]);
     if (label && this.projectedAirports[code]) { var cp = this.pickWrappedScreen(this.projectedAirports[code].x, this.projectedAirports[code].y); ctx.font = '600 10.5px Consolas, monospace'; ctx.fillStyle = th.rangeLabel; ctx.fillText(code + ' · ' + label, cp.x + 12, cp.y - 12); }

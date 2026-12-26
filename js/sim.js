@@ -38,9 +38,17 @@ window.FL = window.FL || {};
     return sizeCategory(tp);
   }
 
-  function defaultEngineIdForType(tp) {
+  var MAX_DAILY_H = 23.6;
+  var MAX_DAILY_H_ULH = 23.8;
+
+  function getEnginesForType(tp) {
+    if (window.FL.getEngineOptionsForType) return window.FL.getEngineOptionsForType(tp);
     var cat = (tp && tp.category) || 'narrow';
-    var list = ENGINE_OPTIONS[cat] || ENGINE_OPTIONS.narrow || [];
+    return ENGINE_OPTIONS[cat] || ENGINE_OPTIONS.narrow_airbus || ENGINE_OPTIONS.narrow || [];
+  }
+
+  function defaultEngineIdForType(tp) {
+    var list = getEnginesForType(tp);
     return list.length ? list[0].id : 'std';
   }
 
@@ -59,10 +67,16 @@ window.FL = window.FL || {};
       if (AIRCRAFT_MAP[acOrTypeId]) tp = AIRCRAFT_MAP[acOrTypeId];
       else if (!engId && ENGINE_MAP[acOrTypeId]) return ENGINE_MAP[acOrTypeId];
     }
-    if (engId && ENGINE_MAP[engId]) return ENGINE_MAP[engId];
-    if (tp && ENGINE_OPTIONS[tp.category] && ENGINE_OPTIONS[tp.category].length) {
-      return ENGINE_OPTIONS[tp.category][0];
+    if (tp) {
+      var list = getEnginesForType(tp);
+      if (engId) {
+        for (var i = 0; i < list.length; i++) {
+          if (list[i].id === engId) return list[i];
+        }
+      }
+      if (list.length) return list[0];
     }
+    if (engId && ENGINE_MAP[engId]) return ENGINE_MAP[engId];
     return FALLBACK_ENGINE;
   }
 
@@ -140,13 +154,24 @@ window.FL = window.FL || {};
     return res;
   }
 
+  function getBaseCargoDemandTon(codeA, codeB) {
+    if (!codeA || !codeB || codeA === codeB) return 0;
+    var a = AIRPORT_MAP[codeA], b = AIRPORT_MAP[codeB];
+    if (!a || !b) return 0;
+    var distKm = Geo.haversineKm(a.lat, a.lon, b.lat, b.lon);
+    var paxTerm = Math.pow(Math.max(0.2, a.annualPaxM || 0.3) * Math.max(0.2, b.annualPaxM || 0.3), 0.34);
+    var trade = Math.pow(Math.max(0.35, a.gdp || 0.8) * Math.max(0.35, b.gdp || 0.8), 0.62);
+    var distScale = distKm < 500 ? 0.50 : (distKm < 2500 ? 0.72 + (distKm - 500) / 7000 : (distKm < 9000 ? 1.0 + (distKm - 2500) / 22000 : 1.25));
+    return Math.round(Math.max(10, Math.min(460, paxTerm * trade * distScale * 14)) * 10) / 10;
+  }
+
   function getReferenceFares(distKm) {
     var eco = Math.round(48 + distKm * 0.115 + Math.pow(distKm / 1000, 0.85) * 14);
     return { eco: eco, biz: Math.round(eco * 2.55), first: Math.round(eco * 4.4) };
   }
 
   function computeTurnaroundBreakdown(type, rawCab, distKm, groundTier, gateMode) {
-    var tp = type || AIRCRAFT_TYPES[5];
+    var tp = type || AIRCRAFT_MAP.a320neo || AIRCRAFT_TYPES[0];
     var d = distKm || 1500;
     var ghAdj = groundTier === 'self' ? -8 : (groundTier === 'economy' ? 10 : 0);
     if (tp.isFreighter) {
@@ -710,10 +735,10 @@ window.FL = window.FL || {};
     var s = this.state;
     if (!s) return;
     var pool = [];
-    for (var i = 0; i < 10; i++) {
+    for (var i = 0; i < 16; i++) {
       var type = AIRCRAFT_TYPES[Math.floor(Math.random() * AIRCRAFT_TYPES.length)];
       var age = Math.round((2 + Math.random() * 14) * 10) / 10;
-      var engList = ENGINE_OPTIONS[type.category] || [];
+      var engList = getEnginesForType(type);
       var engId = engList.length ? engList[Math.floor(Math.random() * engList.length)].id : 'std';
       pool.push({
         id: this.nextId('used'), typeId: type.id, engineId: engId, ageYears: age,
@@ -762,7 +787,7 @@ window.FL = window.FL || {};
 
   Sim.prototype.getMinFreqForRoute = function (ac, route, cabinOverride) {
     var oneH = this.getRouteRoundTripHours(ac, route, cabinOverride);
-    return oneH > 23.6 ? 0.5 : 1;
+    return oneH > MAX_DAILY_H ? 0.5 : 1;
   };
 
   Sim.prototype.getAircraftUsedHours = function (ac, cabinOverride) {
@@ -784,8 +809,8 @@ window.FL = window.FL || {};
       usedOther += this.getRouteRoundTripHours(ac, r, cabinOverride) * asg.freqPerDay;
     }, this);
     var oneH = this.getRouteRoundTripHours(ac, route, cabinOverride);
-    if (oneH > 23.6) return (23.6 - usedOther) >= oneH * 0.5 ? 0.5 : 0;
-    return Math.max(0, Math.floor((23.6 - usedOther) / Math.max(0.5, oneH)));
+    if (oneH > MAX_DAILY_H) return (MAX_DAILY_H_ULH - usedOther) >= oneH * 0.5 ? 0.5 : 0;
+    return Math.max(0, Math.floor((MAX_DAILY_H - usedOther) / Math.max(0.5, oneH)));
   };
 
   Sim.prototype.canAssignAircraftToRoute = function (ac, route, addFreq, cabinOverride) {
@@ -797,10 +822,11 @@ window.FL = window.FL || {};
       return { ok: false, reason: 'disconnectedRotation', stations: stations };
     }
     var oneH = this.getRouteRoundTripHours(ac, route, cabinOverride);
-    var effFreq = (addFreq === undefined || addFreq === null) ? (oneH > 23.6 ? 0.5 : 1) : addFreq;
+    var effFreq = (addFreq === undefined || addFreq === null) ? (oneH > MAX_DAILY_H ? 0.5 : 1) : addFreq;
     if (effFreq <= 0) return { ok: false, reason: 'maxUtilReached' };
     var newH = this.getAircraftUsedHours(ac, cabinOverride) + oneH * effFreq;
-    if (newH > 23.6) return { ok: false, reason: 'maxUtilReached' };
+    var limH = (effFreq < 1 || oneH > MAX_DAILY_H) ? MAX_DAILY_H_ULH : MAX_DAILY_H;
+    if (newH > limH) return { ok: false, reason: 'maxUtilReached' };
     return { ok: true };
   };
 
@@ -1028,6 +1054,9 @@ window.FL = window.FL || {};
     var delta = (deltaFreq === undefined || deltaFreq === null) ? step : deltaFreq;
     var ex = ac.assignments.find(function (a) { return a.routeId === routeId; });
     if (delta > 0) {
+      if (ex && ex.freqPerDay < 1 && delta === 1 && step === 1) {
+        delta = Math.round((1 - ex.freqPerDay) * 10) / 10;
+      }
       var chk = this.canAssignAircraftToRoute(ac, r, delta);
       if (!chk.ok) return chk;
       var wv = VALID_WAVES.indexOf(wave) !== -1 ? wave : 'morning';
@@ -1077,10 +1106,11 @@ window.FL = window.FL || {};
       return { ok: false, reason: 'disconnectedRotation', stations: stations };
     }
     var oneH = this.getRouteRoundTripHours(ac, newRoute, cabinOverride);
-    var effFreq = (freq === undefined || freq === null) ? (oneH > 23.6 ? 0.5 : 1) : freq;
+    var effFreq = (freq === undefined || freq === null) ? (oneH > MAX_DAILY_H ? 0.5 : 1) : freq;
     if (effFreq <= 0) return { ok: false, reason: 'maxUtilReached' };
     var newH = usedOther + oneH * effFreq;
-    if (newH > 23.6) return { ok: false, reason: 'maxUtilReached' };
+    var limH = (effFreq < 1 || oneH > MAX_DAILY_H) ? MAX_DAILY_H_ULH : MAX_DAILY_H;
+    if (newH > limH) return { ok: false, reason: 'maxUtilReached' };
     return { ok: true };
   };
 
@@ -1268,7 +1298,8 @@ window.FL = window.FL || {};
     return s.cabinTemplates.filter(function (t) { return t.typeId === typeId; });
   };
 
-  Sim.prototype.updateCabin = function (acId, cabin) {
+  Sim.prototype.updateCabin = function (acId, cabin, chargeRefit) {
+    this._lastCabinError = null;
     var ac = this.getAircraft(acId);
     if (!ac) return false;
     var tp = AIRCRAFT_MAP[ac.typeId];
@@ -1280,11 +1311,15 @@ window.FL = window.FL || {};
     }
     var pitch = CABIN_OPTS.pitch.indexOf(cabin.pitch) !== -1 ? cabin.pitch : 'standard';
     var e = Math.max(0, Math.floor(cabin.eco || 0)), b = Math.max(0, Math.floor(cabin.biz || 0)), f = Math.max(0, Math.floor(cabin.first || 0));
-    if (e + b + f < 1) return false;
+    if (e + b + f < 1) { this._lastCabinError = 'minOneSeatWarn'; return false; }
     var cap = effectiveCabinUnits(tp, pitch);
     var lavD = lavatoryUnitsDelta(cabin, tp);
-    if (e + b * 2.2 + f * 4.0 + lavD > cap + 0.05) return false;
-    ac.cabin = normalizeCabin(cabin, tp);
+    if (e + b * 2.2 + f * 4.0 + lavD > cap + 0.05) { this._lastCabinError = 'cabinUsed'; return false; }
+    var norm = normalizeCabin(cabin, tp);
+    var refitCost = (chargeRefit && ac.configured) ? computeRefitCost(tp, ac.cabin, norm) : 0;
+    if (refitCost > 0 && this.state.airline.cash < refitCost) { this._lastCabinError = 'notEnoughCash'; return false; }
+    if (refitCost > 0) this.state.airline.cash -= refitCost;
+    ac.cabin = norm;
     ac.configured = true;
     this.save();
     return true;
@@ -1452,21 +1487,13 @@ window.FL = window.FL || {};
     var tp = AIRCRAFT_MAP[typeId];
     if (!tp) return { ok: false, reason: 'notFound' };
     var eng = getEngineSpec(tp, engineId);
-    var ac = { id: this.nextId('ac'), reg: 'WL-' + randomReg(this.state.airline.iata).slice(-3), typeId: typeId, engineId: eng.id, ownership: 'wet', leaseMonthly: 0, wetWeekly: tp.wetLeaseWeekly, wetDaysLeft: Math.max(4, Math.min(24, weeks || 8)) * 7, baseCode: this.state.airline.hubCode, ageYears: 3.5, condition: 96, flightHours: 8400, fhSinceA: 0, fhSinceC: 0, groundedDays: 0, cabin: distanceTemplate(tp, 'medium'), configured: false, assignments: [], lastDutyHours: 0, lastCrewMode: 'wet', lastDelayMin: 0, weeklyMaintDay: -1 };
+    var wetAdj = Math.round((eng.priceDelta || 0) * 0.0011);
+    var wetWeekly = Math.max(20000, Math.round(tp.wetLeaseWeekly + wetAdj));
+    if (this.state.airline.cash < wetWeekly) return { ok: false, reason: 'notEnoughCash' };
+    this.state.airline.cash -= wetWeekly;
+    var ac = { id: this.nextId('ac'), reg: 'WL-' + randomReg(this.state.airline.iata).slice(-3), typeId: typeId, engineId: eng.id, ownership: 'wet', leaseMonthly: 0, wetWeekly: wetWeekly, wetDaysLeft: Math.max(4, Math.min(24, weeks || 8)) * 7, baseCode: this.state.airline.hubCode, ageYears: 3.5, condition: 96, flightHours: 8400, fhSinceA: 0, fhSinceC: 0, groundedDays: 0, cabin: distanceTemplate(tp, 'medium'), configured: false, assignments: [], lastDutyHours: 0, lastCrewMode: 'wet', lastDelayMin: 0, weeklyMaintDay: -1 };
     this.state.fleet.push(ac); this.checkMilestones(); this.save();
-    return { ok: true, aircraft: ac, type: tp, engine: eng };
-  };
-
-  Sim.prototype.buyNewAircraft = function (typeId, engineId) {
-    var tp = AIRCRAFT_MAP[typeId];
-    if (!tp) return { ok: false, reason: 'notFound' };
-    var eng = getEngineSpec(tp, engineId);
-    var totalPrice = Math.round(tp.listPrice + (eng.priceDelta || 0));
-    if (this.state.airline.cash < totalPrice) return { ok: false, reason: 'notEnoughCash' };
-    this.state.airline.cash -= totalPrice;
-    var ac = { id: this.nextId('ac'), reg: randomReg(this.state.airline.iata), typeId: typeId, engineId: eng.id, ownership: 'owned', purchasePrice: totalPrice, leaseMonthly: 0, wetWeekly: 0, wetDaysLeft: 0, baseCode: this.state.airline.hubCode, ageYears: 0, condition: 100, flightHours: 0, fhSinceA: 0, fhSinceC: 0, groundedDays: 0, cabin: distanceTemplate(tp, 'medium'), configured: false, assignments: [], lastDutyHours: 0, lastCrewMode: 'ok', lastDelayMin: 0, weeklyMaintDay: Math.floor(Math.random() * 7) };
-    this.state.fleet.push(ac); this.checkMilestones(); this.save();
-    return { ok: true, aircraft: ac, type: tp, engine: eng, price: totalPrice };
+    return { ok: true, aircraft: ac, type: tp, engine: eng, wetWeekly: wetWeekly };
   };
 
   Sim.prototype.getOrderQuote = function (typeId, qty, engineId) {
@@ -1479,7 +1506,7 @@ window.FL = window.FL || {};
     var totalPrice = unitPrice * q;
     var deposit = Math.round(totalPrice * 0.15);
     var balanceDue = totalPrice - deposit;
-    var leadDays = 14 + (tp.category === 'wide' || tp.id === 'b777f' ? 14 : 7) + Math.min(14, q * 2);
+    var leadDays = 14 + (sizeCategory(tp) === 'wide' ? 14 : 7) + Math.min(14, q * 2);
     return {
       typeId: tp.id, qty: q, engine: eng, discount: disc,
       unitPrice: unitPrice, totalPrice: totalPrice,
@@ -1521,14 +1548,25 @@ window.FL = window.FL || {};
     return { ok: true, order: order, deposit: qObj.deposit, balanceDue: qObj.balanceDue, discount: qObj.discount, leadDays: qObj.leadDays, type: tp, engine: qObj.engine };
   };
 
+  Sim.prototype.getSaleLeasebackEstimate = function (acId) {
+    var ac = this.getAircraft(acId);
+    if (!ac || ac.ownership !== 'owned') return null;
+    var tp = AIRCRAFT_MAP[ac.typeId];
+    if (!tp) return null;
+    var rawGain = Math.round(tp.listPrice * Math.max(0.24, 0.72 - (ac.ageYears || 0) * 0.036) * (ac.condition / 100));
+    var cashGain = ac.purchasePrice > 0 ? Math.min(rawGain, Math.round(ac.purchasePrice * 0.85)) : rawGain;
+    var leaseMonthly = Math.round(tp.monthlyLease * 1.05);
+    return { cashGain: cashGain, leaseMonthly: leaseMonthly };
+  };
+
   Sim.prototype.saleLeaseback = function (acId) {
     var ac = this.getAircraft(acId);
     if (!ac) return { ok: false, reason: 'notFound' };
     if (ac.ownership !== 'owned') return { ok: false, reason: 'notOwned' };
-    var tp = AIRCRAFT_MAP[ac.typeId];
-    if (!tp) return { ok: false, reason: 'notFound' };
-    var cashGain = Math.round(tp.listPrice * Math.max(0.24, 0.72 - ac.ageYears * 0.036) * (ac.condition / 100));
-    var leaseMonthly = Math.round(tp.monthlyLease * 1.05);
+    var est = this.getSaleLeasebackEstimate(acId);
+    if (!est) return { ok: false, reason: 'notFound' };
+    var cashGain = est.cashGain;
+    var leaseMonthly = est.leaseMonthly;
     this.state.airline.cash += cashGain;
     ac.ownership = 'lease';
     ac.leaseMonthly = leaseMonthly;
@@ -1573,6 +1611,8 @@ window.FL = window.FL || {};
 
   Sim.prototype.upgradeLounge = function (code, kind) {
     var s = this.state;
+    var served = code === s.airline.hubCode || this.getAirportRouteCount(code) > 0;
+    if (!served) return { ok: false, reason: 'stationNotServed' };
     if (!s.airline.lounges[code]) s.airline.lounges[code] = { loungeTier: 0, fastTrack: false };
     var lg = s.airline.lounges[code], cost = 0;
     if (kind === 'fastTrack') { if (lg.fastTrack) return { ok: false }; cost = 450000; if (s.airline.cash < cost) return { ok: false, reason: 'notEnoughCash' }; lg.fastTrack = true; }
@@ -1594,13 +1634,31 @@ window.FL = window.FL || {};
     return ch;
   };
 
-  Sim.prototype.takeLoan = function (amount, termDays) {
+  Sim.prototype.getCreditLimit = function () {
+    var s = this.state;
+    if (!s) return 25000000;
+    var fleetEquity = 0;
+    (s.fleet || []).forEach(function (ac) {
+      if (ac.ownership !== 'owned') return;
+      var tp = AIRCRAFT_MAP[ac.typeId];
+      if (!tp) return;
+      fleetEquity += Math.round(tp.listPrice * Math.max(0.22, 0.72 - (ac.ageYears || 0) * 0.036) * (ac.condition / 100));
+    });
+    var revBase = Math.max(0, (s.lastPL && s.lastPL.totalRev) || 0) * 60;
+    return Math.max(25000000, Math.round(20000000 + fleetEquity * 0.60 + revBase));
+  };
+
+  Sim.prototype.takeLoan = function (amount, termDays, force) {
+    var curDebt = this.state.loans.reduce(function (a, l) { return a + l.remaining; }, 0);
+    if (!force && (this.state.loans.length >= 3 || curDebt + amount > this.getCreditLimit())) {
+      return { ok: false, reason: 'loanLimitReached' };
+    }
     var r = this.state.airline.creditRating;
     var apr = r === 'AAA' ? 0.065 : (r === 'AA' ? 0.075 : (r === 'A' ? 0.088 : (r === 'BBB' ? 0.11 : 0.145)));
     var total = Math.round(amount * (1 + apr * (termDays / 365)));
     var loan = { id: this.nextId('ln'), principal: amount, remaining: total, apr: apr, dailyPayment: Math.round(total / termDays), daysLeft: termDays };
     this.state.loans.push(loan); this.state.airline.cash += amount; this.updateCreditRating(); this.save();
-    return loan;
+    return Object.assign({ ok: true, loan: loan }, loan);
   };
 
   Sim.prototype.payOffLoan = function (id) {
@@ -1614,14 +1672,26 @@ window.FL = window.FL || {};
 
   Sim.prototype.updateCreditRating = function () {
     var debt = this.state.loans.reduce(function (a, l) { return a + l.remaining; }, 0);
-    var c = this.state.airline.cash, ratio = c > 0 ? debt / (c + 1) : 10;
-    this.state.airline.creditRating = (c > 40e6 && ratio < 0.3) ? 'AAA' : ((c > 20e6 && ratio < 0.6) ? 'AA' : ((c > 6e6 && ratio < 1.3) ? 'A' : ((c > 0 && ratio < 2.4) ? 'BBB' : 'BB')));
+    var c = this.state.airline.cash;
+    var fleetEquity = 0;
+    (this.state.fleet || []).forEach(function (ac) {
+      if (ac.ownership !== 'owned') return;
+      var tp = AIRCRAFT_MAP[ac.typeId];
+      if (!tp) return;
+      fleetEquity += Math.round(tp.listPrice * Math.max(0.22, 0.72 - (ac.ageYears || 0) * 0.036) * (ac.condition / 100));
+    });
+    var netWorth = c + fleetEquity - debt;
+    var debtRatio = netWorth > 0 ? debt / netWorth : 10;
+    this.state.airline.creditRating = (netWorth > 40e6 && c > 15e6 && debtRatio < 0.25) ? 'AAA'
+      : ((netWorth > 20e6 && c > 8e6 && debtRatio < 0.55) ? 'AA'
+        : ((netWorth > 6e6 && c > 2e6 && debtRatio < 1.15) ? 'A'
+          : ((netWorth > 0 && debtRatio < 2.2) ? 'BBB' : 'BB')));
   };
 
   Sim.prototype.getRouteCapacity = function (routeId) {
     var route = this.getRoute(routeId);
     var distKm = route ? route.distKm : 1500;
-    var eco = 0, biz = 0, first = 0, freq = 0, paxFreq = 0, freighterFreq = 0, cargoTonCap = 0;
+    var eco = 0, biz = 0, first = 0, freq = 0, paxFreq = 0, freighterFreq = 0, cargoTonCap = 0, freighterTonCap = 0;
     var avgC = 0, avgScore = 0, avgBizB = 0, avgTourB = 0, avgAnc = 0, avgCater = 0, avgCond = 0, w = 0, wPax = 0;
     this.state.fleet.forEach(function (ac) {
       if ((ac.groundedDays || 0) > 0) return;
@@ -1634,6 +1704,7 @@ window.FL = window.FL || {};
           avgCond += ac.condition * f; w += f;
           if (tp.isFreighter) {
             freighterFreq += f;
+            freighterTonCap += (tp.cargoTon || 0) * f * 2;
           } else {
             paxFreq += f;
             eco += ac.cabin.eco * f * 2; biz += ac.cabin.biz * f * 2; first += ac.cabin.first * f * 2;
@@ -1655,6 +1726,7 @@ window.FL = window.FL || {};
       eco: eco, biz: biz, first: first, total: totalSeats, freq: Math.round(freq * 10) / 10,
       paxFreq: Math.round(paxFreq * 10) / 10, freighterFreq: Math.round(freighterFreq * 10) / 10,
       cargoTonCap: Math.round(cargoTonCap * 10) / 10,
+      freighterTonCap: Math.round(freighterTonCap * 10) / 10,
       isCargoOnly: freq > 0 && paxFreq === 0 && freighterFreq > 0,
       avgComfort: wPax ? avgC / wPax : 1.0,
       avgComfortScore: wPax ? Math.round(avgScore / wPax) : 65,
@@ -1723,7 +1795,7 @@ window.FL = window.FL || {};
       legStats[r.id] = {
         route: r, capEco: cap.eco, capBiz: cap.biz, capFirst: cap.first,
         remEco: cap.eco, remBiz: cap.biz, remFirst: cap.first, freq: cap.freq,
-        cargoTonCap: 0, cargoTonCarried: 0, cargoRevMax: 0, isCargoOnly: cap.isCargoOnly,
+        cargoTonCap: 0, freighterTonCap: cap.freighterTonCap || 0, cargoTonCarried: 0, cargoRevMax: 0, isCargoOnly: cap.isCargoOnly,
         waves: {},
         avgComfort: cap.avgComfort, avgComfortScore: cap.avgComfortScore,
         avgBizBonus: cap.avgBizBonus, avgTourBonus: cap.avgTourBonus,
@@ -1804,9 +1876,12 @@ window.FL = window.FL || {};
           var fTrade = Math.min(1.85, Math.pow(a.gdp * b.gdp, 0.55));
           var rivalsCnt = this.getRivalsOnPair(r.from, r.to).length;
           var cargoMacro = 0.72 + 0.28 * ((s.macro && s.macro.demandIndex) || 1.0);
-          var fCargoLoad = Math.min(0.92, Math.max(0.45, 0.42 + fTrade * 0.28 + (rivalsCnt === 0 ? 0.06 : -Math.min(0.10, rivalsCnt * 0.02))));
+          var baseCargoPool = getBaseCargoDemandTon(r.from, r.to) * cargoMacro * (1 / (1 + rivalsCnt * 0.28));
+          var maxUtil = Math.min(0.92, Math.max(0.45, 0.42 + fTrade * 0.28 + (rivalsCnt === 0 ? 0.06 : -Math.min(0.10, rivalsCnt * 0.02))));
+          var totalFCap = Math.max(tonCap, ls.freighterTonCap || tonCap);
+          var fCargoLoad = Math.min(maxUtil, baseCargoPool / Math.max(1, totalFCap));
           cargoKg = tonCap * 1000 * fCargoLoad;
-          var freightYield = (0.42 + r.distKm * 0.00062) * (0.58 + fTrade * 0.24) * cargoMacro;
+          var freightYield = (0.26 + r.distKm * 0.00034) * (0.62 + fTrade * 0.22) * cargoMacro;
           cargoRev = cargoKg * freightYield;
           cargoRevMax = tonCap * 1000 * freightYield;
         } else {
@@ -2126,7 +2201,7 @@ window.FL = window.FL || {};
           var bal = Math.max(0, Math.round(ord.balanceDue || 0));
           var cashAvail = Math.max(0, s.airline.cash);
           var shortfall = Math.max(0, bal - cashAvail);
-          if (shortfall > 0) this.takeLoan(shortfall, 180);
+          if (shortfall > 0) this.takeLoan(shortfall, 180, true);
           s.airline.cash -= bal;
           var delRegs = [];
           for (var qi = 0; qi < (ord.qty || 1); qi++) {
@@ -2329,7 +2404,7 @@ window.FL = window.FL || {};
           for (var bi = 0; bi < 2; bi++) {
             var uType = usedPool[Math.floor(Math.random() * usedPool.length)];
             var uAge = Math.round((3 + Math.random() * 10) * 10) / 10;
-            var uEngOpts = ENGINE_OPTIONS[uType.category] || [];
+            var uEngOpts = getEnginesForType(uType);
             var uEngId = uEngOpts.length ? uEngOpts[0].id : 'std';
             s.usedMarket.unshift({
               id: self.nextId('used'),
@@ -2343,7 +2418,7 @@ window.FL = window.FL || {};
               fromBankrupt: rv.name
             });
           }
-          if (s.usedMarket.length > 16) s.usedMarket.length = 16;
+          if (s.usedMarket.length > 22) s.usedMarket.length = 22;
           var eBk = {
             day: s.clock.day,
             tr: rv.name + ' iflas etti! Hub slotları serbest kaldı ve 2 uçağı indirimle 2. El pazarına düştü.',
@@ -2409,7 +2484,7 @@ window.FL = window.FL || {};
     if (!a || !b || fromCode === toCode) return null;
     var distKm = Math.round(Geo.haversineKm(a.lat, a.lon, b.lat, b.lon));
     var base = getBaseDemand(fromCode, toCode), ref = getReferenceFares(distKm), rivals = this.getRivalsOnPair(fromCode, toCode);
-    var tp = AIRCRAFT_MAP[typeId || 'a320neo'] || AIRCRAFT_TYPES[5];
+    var tp = AIRCRAFT_MAP[typeId || 'a320neo'] || AIRCRAFT_MAP.a320neo || AIRCRAFT_TYPES[0];
     var eng = getEngineSpec(tp, engineId);
     var sc = sizeCategory(tp);
     var f = freq || 1;
@@ -2437,8 +2512,10 @@ window.FL = window.FL || {};
     if (tp.isFreighter) {
       var fTrade = Math.min(1.85, Math.pow(a.gdp * b.gdp, 0.55));
       var cargoMacro = 0.72 + 0.28 * ((s.macro && s.macro.demandIndex) || 1.0);
-      cargoLoad = Math.min(0.92, Math.max(0.45, 0.42 + fTrade * 0.28 + (rivals.length === 0 ? 0.06 : -Math.min(0.10, rivals.length * 0.02))));
-      var freightYield = (0.42 + distKm * 0.00062) * (0.58 + fTrade * 0.24) * cargoMacro;
+      var baseCargoPool = getBaseCargoDemandTon(fromCode, toCode) * cargoMacro * (1 / (1 + rivals.length * 0.28));
+      var maxUtil = Math.min(0.92, Math.max(0.45, 0.42 + fTrade * 0.28 + (rivals.length === 0 ? 0.06 : -Math.min(0.10, rivals.length * 0.02))));
+      cargoLoad = Math.min(maxUtil, baseCargoPool / Math.max(1, tonCap));
+      var freightYield = (0.26 + distKm * 0.00034) * (0.62 + fTrade * 0.22) * cargoMacro;
       cargoRev = Math.round(tonCap * 1000 * cargoLoad * freightYield);
       cargoRevMax = Math.round(tonCap * 1000 * freightYield);
     } else {
@@ -2504,7 +2581,7 @@ window.FL = window.FL || {};
     return {
       distKm: distKm, baseDemand: { eco: base.eco * 2, biz: base.biz * 2, first: base.first * 2, total: base.total * 2 },
       refFares: ref, rivals: rivals, cabinEval: evCab, engine: eng,
-      isCargo: !!tp.isFreighter, cargoTon: tp.cargoTon || 0,
+      isCargo: !!tp.isFreighter, cargoTon: tp.cargoTon || 0, cargoDemandTon: getBaseCargoDemandTon(fromCode, toCode),
       launchCost: launchCost, gateA: gateA, gateB: gateB, opsCharges: opsCh,
       pessimistic: pess.profit, expected: exp.profit, optimistic: opt.profit,
       breakdown: exp,
@@ -2545,7 +2622,7 @@ window.FL = window.FL || {};
     });
     if (!pool.length) {
       var fbId = isCargoScope ? 'b738f' : 'a320neo';
-      var fbTp = AIRCRAFT_MAP[fbId] || AIRCRAFT_TYPES[5];
+      var fbTp = AIRCRAFT_MAP[fbId] || AIRCRAFT_MAP.a320neo || AIRCRAFT_TYPES[0];
       pool.push({ tp: fbTp, engineId: defaultEngineIdForType(fbTp) });
     }
 
@@ -2574,8 +2651,9 @@ window.FL = window.FL || {};
           if (distKm > tp.rangeKm || minRw < tp.minRunwayM) continue;
           var candCab = distanceTemplate(tp, getDistanceTier(distKm));
           var oneH = roundTripHours(distKm, tp, candCab, rGh, rGm);
-          var candFreq = oneH > 23.6 ? 0.5 : 1;
-          if (oneH * candFreq > 23.6) continue;
+          var candFreq = oneH > MAX_DAILY_H ? 0.5 : 1;
+          var candLim = candFreq < 1 ? MAX_DAILY_H_ULH : MAX_DAILY_H;
+          if (oneH * candFreq > candLim) continue;
           var est = self.estimateRouteProfitRange(fromCode, toCode, tp.id, candFreq, null, cand.engineId);
           if (!est) continue;
           if (!bestEst || est.expected > bestEst.expected) {
@@ -2585,7 +2663,7 @@ window.FL = window.FL || {};
         }
         if (!bestEst || !bestTp) continue;
 
-        var cargoTonDemand = bestTp.isFreighter ? (bestEst.breakdown.cargoTonCarried || Math.round((bestTp.cargoTon || 24) * 1.4 * 10) / 10) : 0;
+        var cargoTonDemand = bestTp.isFreighter ? Math.round(getBaseCargoDemandTon(fromCode, toCode) * 10) / 10 : 0;
         results.push({
           from: fromCode,
           to: toCode,
@@ -2886,6 +2964,9 @@ window.FL = window.FL || {};
       if (!tp) { acIdx += 1; return; }
       var activeAsgs = (ac.assignments || []).filter(function (a) { return a.freqPerDay > 0 && !!this.getRoute(a.routeId); }, this);
       if (!activeAsgs.length) { acIdx += 1; return; }
+      var hasHalf = activeAsgs.some(function (a) { return a.freqPerDay < 1; });
+      var cycleLen = hasHalf ? 2880 : 1440;
+      var nowCycle = hasHalf ? (((s.clock.day * 1440 + nowMin) % cycleLen + cycleLen) % cycleLen) : nowMin;
       var cursorMin = null;
       var assignIdx = 0;
       var acInAir = false;
@@ -2896,43 +2977,26 @@ window.FL = window.FL || {};
         var legMin = ((r.distKm / tp.speedKmh) + 0.42) * 60;
         var taMin = computeTurnaroundBreakdown(tp, ac.cabin, r.distKm, this.getRouteGroundTier(r), this.getRouteGateMode(r)).totalMin;
         var baseOff = waveDepMin[asg.wave] !== undefined ? waveDepMin[asg.wave] : 420;
-        var callBase = 100 + ((acIdx * 17 + assignIdx * 5) % 860);
-
-        if (asg.freqPerDay < 1) {
-          var cycleLen = 2880; // 48h cycle for 0.5x/day ultra-long-haul
-          var nowCycle = ((s.clock.day * 1440 + nowMin) % cycleLen + cycleLen) % cycleLen;
-          var oS48 = cursorMin === null ? (baseOff + (acIdx * 29) % 90) % cycleLen : cursorMin % cycleLen;
-          var rS48 = (oS48 + legMin + taMin) % cycleLen;
-          var oe48 = (nowCycle - oS48 + cycleLen) % cycleLen;
-          var re48 = (nowCycle - rS48 + cycleLen) % cycleLen;
-          if (oe48 >= 0 && oe48 <= legMin) {
-            flights.push(makeFlightTelemetry(s, ac, tp, r, r.from, r.to, '_o0', s.airline.iata + callBase, oe48 / legMin, legMin));
+        if (cursorMin === null) cursorMin = (baseOff + (acIdx * 29) % 90) % cycleLen;
+        var blockMin = 2 * (legMin + taMin);
+        var trips = hasHalf
+          ? (asg.freqPerDay < 1 ? 1 : Math.max(1, Math.round(asg.freqPerDay * 2)))
+          : Math.max(1, Math.round(asg.freqPerDay));
+        for (var k = 0; k < trips; k++) {
+          var oS = ((cursorMin % cycleLen) + cycleLen) % cycleLen;
+          var rS = (oS + legMin + taMin) % cycleLen;
+          var oe = (nowCycle - oS + cycleLen) % cycleLen;
+          var re = (nowCycle - rS + cycleLen) % cycleLen;
+          if (oe >= 0 && oe <= legMin) {
+            flights.push(makeFlightTelemetry(s, ac, tp, r, r.from, r.to, '_o' + k, s.airline.iata + (100 + ((acIdx * 17 + assignIdx * 5 + k * 2) % 860)), oe / legMin, legMin));
             acInAir = true;
-          } else if (re48 >= 0 && re48 <= legMin) {
-            flights.push(makeFlightTelemetry(s, ac, tp, r, r.to, r.from, '_r0', s.airline.iata + (callBase + 1), re48 / legMin, legMin));
+            break;
+          } else if (re >= 0 && re <= legMin) {
+            flights.push(makeFlightTelemetry(s, ac, tp, r, r.to, r.from, '_r' + k, s.airline.iata + (101 + ((acIdx * 17 + assignIdx * 5 + k * 2) % 860)), re / legMin, legMin));
             acInAir = true;
+            break;
           }
-          cursorMin = (cursorMin === null ? oS48 : cursorMin) + legMin + taMin;
-        } else {
-          if (cursorMin === null) cursorMin = (baseOff + (acIdx * 29) % 90) % 1440;
-          var intF = Math.max(1, Math.round(asg.freqPerDay));
-          var blockMin = 2 * (legMin + taMin);
-          for (var k = 0; k < intF; k++) {
-            var oS = cursorMin % 1440;
-            var rS = (oS + legMin + taMin) % 1440;
-            var oe = (nowMin - oS + 1440) % 1440;
-            var re = (nowMin - rS + 1440) % 1440;
-            if (oe >= 0 && oe <= legMin) {
-              flights.push(makeFlightTelemetry(s, ac, tp, r, r.from, r.to, '_o' + k, s.airline.iata + (100 + ((acIdx * 17 + assignIdx * 5 + k * 2) % 860)), oe / legMin, legMin));
-              acInAir = true;
-              break;
-            } else if (re >= 0 && re <= legMin) {
-              flights.push(makeFlightTelemetry(s, ac, tp, r, r.to, r.from, '_r' + k, s.airline.iata + (101 + ((acIdx * 17 + assignIdx * 5 + k * 2) % 860)), re / legMin, legMin));
-              acInAir = true;
-              break;
-            }
-            cursorMin += blockMin;
-          }
+          cursorMin += blockMin;
         }
         assignIdx += 1;
       }, this);
@@ -3053,7 +3117,7 @@ window.FL = window.FL || {};
         (this.state.fleet || []).forEach(function (ac) {
           var tp = AIRCRAFT_MAP[ac.typeId];
           ac.cabin = normalizeCabin(ac.cabin, tp);
-          if (!ac.engineId || !ENGINE_MAP[ac.engineId]) ac.engineId = defaultEngineIdForType(tp);
+          ac.engineId = tp ? getEngineSpec(tp, ac.engineId).id : defaultEngineIdForType(tp);
           (ac.assignments || []).forEach(function (asg) {
             if (VALID_WAVES.indexOf(asg.wave) === -1) asg.wave = 'morning';
           });
@@ -3069,7 +3133,7 @@ window.FL = window.FL || {};
         (this.state.usedMarket || []).forEach(function (u) {
           var utp = AIRCRAFT_MAP[u.typeId];
           if (utp) {
-            if (!u.engineId || !ENGINE_MAP[u.engineId]) u.engineId = defaultEngineIdForType(utp);
+            u.engineId = getEngineSpec(utp, u.engineId).id;
             u.cabin = normalizeCabin(u.cabin, utp);
           }
         });
@@ -3084,7 +3148,7 @@ window.FL = window.FL || {};
 
   window.FL.Sim = Sim;
   window.FL.SimHelpers = {
-    pairKey: pairKey, getBaseDemand: getBaseDemand, getReferenceFares: getReferenceFares,
+    pairKey: pairKey, getBaseDemand: getBaseDemand, getBaseCargoDemandTon: getBaseCargoDemandTon, getReferenceFares: getReferenceFares,
     roundTripHours: roundTripHours, cabinPreset: cabinPreset, cabinUsedUnits: cabinUsedUnits,
     lavatoryUnitsDelta: lavatoryUnitsDelta,
     CABIN_OPTS: CABIN_OPTS, effectiveCabinUnits: effectiveCabinUnits, normalizeCabin: normalizeCabin,
