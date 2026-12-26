@@ -205,7 +205,7 @@ window.FL = window.FL || {};
   function UI(sim, map) {
     this.sim = sim; this.map = map;
     this.activeTab = 'routes'; this.drawerOpen = true;
-    this.marketTab = 'lease'; this.marketCat = 'all'; this.ganttMode = 'daily';
+    this.marketTab = 'lease'; this.marketCat = 'all'; this.marketMfr = 'all'; this.marketSearch = ''; this.ganttMode = 'daily';
     this.marketEngines = {}; this.marketOrderQty = {}; this.oppScope = 'hub';
     this.alertsOpen = false; this.autoOpenPlannerOnDraw = false;
     this.routeBuilder = { open: false, from: 'IST', to: 'LHR', testTypeId: 'a320neo', testFreq: 1 };
@@ -213,6 +213,7 @@ window.FL = window.FL || {};
     this.previewModel = 'a320neo';
     this.finChartMode = 'fin';
     this.toastTimer = null; this.cursorText = '41.28°N  28.73°E';
+    this.modalClosable = true;
 
     this.elTopHud = document.getElementById('top-hud');
     this.elRail = document.getElementById('nav-rail');
@@ -236,6 +237,19 @@ window.FL = window.FL || {};
       this.elDrawBanner.id = 'draw-banner';
       this.elDrawBanner.className = 'draw-banner hidden';
       document.getElementById('workspace').appendChild(this.elDrawBanner);
+    }
+    var selfUi = this;
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && selfUi.elModal && !selfUi.elModal.classList.contains('hidden') && selfUi.modalClosable) {
+        selfUi.elModal.classList.add('hidden');
+      }
+    });
+    if (this.elModal) {
+      this.elModal.addEventListener('click', function (e) {
+        if (e.target === selfUi.elModal && selfUi.modalClosable) {
+          selfUi.elModal.classList.add('hidden');
+        }
+      });
     }
   }
 
@@ -261,7 +275,7 @@ window.FL = window.FL || {};
       ? (this.map.drawOrigin + ' → ' + t('drawModePickDest'))
       : t('drawModeHint');
     var self = this;
-    this.elDrawBanner.innerHTML = ICONS.pen + ' <span>' + esc(msg) + '</span> <button class="icon-btn xs" id="db-exit">' + ICONS.close + '</button>';
+    this.elDrawBanner.innerHTML = ICONS.pen + ' <span>' + esc(msg) + '</span> <button class="icon-btn xs" id="db-exit" title="' + esc(t('close')) + '" aria-label="' + esc(t('close')) + '">' + ICONS.close + '</button>';
     this.elDrawBanner.classList.remove('hidden');
     var ex = document.getElementById('db-exit');
     if (ex) ex.onclick = function () { self.map.drawMode = false; self.map.drawOrigin = null; self.renderDrawBanner(); self.renderRoutesTab(); self.renderMapOverlays(); };
@@ -293,7 +307,7 @@ window.FL = window.FL || {};
       return '<button type="button" class="chip-btn' + (c === selHub ? ' active' : '') + '" data-hub="' + c + '">' + c + ' · ' + esc(ap.city.split(',')[0]) + '</button>';
     }).join('');
     var palette = ['#1d4f91', '#1c7c54', '#b83232', '#b4690e', '#4b5563', '#0f766e', '#6d28d9', '#9f1239'];
-    var colorDots = palette.map(function (c, i) { return '<button type="button" class="color-dot' + (i === 0 ? ' active' : '') + '" data-color="' + c + '" style="background:' + c + '"></button>'; }).join('');
+    var colorDots = palette.map(function (c, i) { return '<button type="button" class="color-dot' + (i === 0 ? ' active' : '') + '" data-color="' + c + '" title="' + esc(t('colorSwatchLbl', { c: c })) + '" aria-label="' + esc(t('colorSwatchLbl', { c: c })) + '" style="background:' + c + '"></button>'; }).join('');
 
     this.elWizard.innerHTML =
       '<div class="wizard-card">' +
@@ -394,7 +408,7 @@ window.FL = window.FL || {};
         '</div>' +
         '<div class="clock-box"><span class="clock-date mono" id="hud-clock-text">' + esc(fmtDate(s.clock)) + '</span>' +
           '<div class="speed-group">' +
-            '<button class="spd-btn' + (isPaused ? ' active warn' : '') + '" data-speed="0">' + ICONS.pause + '</button>' +
+            '<button class="spd-btn' + (isPaused ? ' active warn' : '') + '" data-speed="0" title="' + esc(t('pauseBtn')) + '" aria-label="' + esc(t('pauseBtn')) + '">' + ICONS.pause + '</button>' +
             '<button class="spd-btn' + (!isPaused && sp === 1 ? ' active' : '') + '" data-speed="1">1x</button>' +
             '<button class="spd-btn' + (!isPaused && sp === 3 ? ' active' : '') + '" data-speed="3">3x</button>' +
             '<button class="spd-btn' + (!isPaused && sp === 10 ? ' active' : '') + '" data-speed="10">10x</button>' +
@@ -403,13 +417,13 @@ window.FL = window.FL || {};
           '<button class="btn xs primary" id="btn-skip-weeks">' + ICONS.skip + ' <span>' + esc(t('skipWeeksBtn')) + '</span></button>' +
         '</div>' +
         '<div class="util-group">' +
-          '<div class="seg-switch compact"><button class="' + (curTheme === 'light' ? 'active' : '') + '" data-set-theme="light">' + ICONS.sun + '</button><button class="' + (curTheme === 'dark' ? 'active' : '') + '" data-set-theme="dark">' + ICONS.moon + '</button></div>' +
+          '<div class="seg-switch compact"><button class="' + (curTheme === 'light' ? 'active' : '') + '" data-set-theme="light" title="' + esc(t('themeLight')) + '" aria-label="' + esc(t('themeLight')) + '">' + ICONS.sun + '</button><button class="' + (curTheme === 'dark' ? 'active' : '') + '" data-set-theme="dark" title="' + esc(t('themeDark')) + '" aria-label="' + esc(t('themeDark')) + '">' + ICONS.moon + '</button></div>' +
           '<div class="seg-switch compact"><button class="' + (curLang === 'tr' ? 'active' : '') + '" data-set-lang="tr">TR</button><button class="' + (curLang === 'en' ? 'active' : '') + '" data-set-lang="en">EN</button></div>' +
-          '<button class="btn xs ghost" id="btn-fids" title="' + esc(t('fidsBtn')) + '">' + ICONS.board + ' <span class="hide-md">' + esc(t('fidsBtn')) + '</span></button>' +
-          '<button class="icon-btn" id="btn-sound" title="' + esc(window.FL.Audio && window.FL.Audio.isMuted() ? t('soundOff') : t('soundOn')) + '">' + (window.FL.Audio && window.FL.Audio.isMuted() ? ICONS.volOff : ICONS.volOn) + '</button>' +
-          '<button class="icon-btn badge-host" id="btn-alerts">' + ICONS.bell + (alerts.length ? '<span class="notif-dot">' + alerts.length + '</span>' : '') + '</button>' +
-          '<button class="icon-btn" id="btn-save">' + ICONS.save + '</button>' +
-          '<button class="icon-btn" id="btn-new">' + ICONS.reset + '</button>' +
+          '<button class="btn xs ghost" id="btn-fids" title="' + esc(t('fidsBtn')) + '" aria-label="' + esc(t('fidsBtn')) + '">' + ICONS.board + ' <span class="hide-md">' + esc(t('fidsBtn')) + '</span></button>' +
+          '<button class="icon-btn" id="btn-sound" title="' + esc(window.FL.Audio && window.FL.Audio.isMuted() ? t('soundOff') : t('soundOn')) + '" aria-label="' + esc(window.FL.Audio && window.FL.Audio.isMuted() ? t('soundOff') : t('soundOn')) + '">' + (window.FL.Audio && window.FL.Audio.isMuted() ? ICONS.volOff : ICONS.volOn) + '</button>' +
+          '<button class="icon-btn badge-host" id="btn-alerts" title="' + esc(t('advisorTitle')) + '" aria-label="' + esc(t('advisorTitle')) + '">' + ICONS.bell + (alerts.length ? '<span class="notif-dot">' + alerts.length + '</span>' : '') + '</button>' +
+          '<button class="icon-btn" id="btn-save" title="' + esc(t('save')) + '" aria-label="' + esc(t('save')) + '">' + ICONS.save + '</button>' +
+          '<button class="icon-btn" id="btn-new" title="' + esc(t('newGame')) + '" aria-label="' + esc(t('newGame')) + '">' + ICONS.reset + '</button>' +
         '</div>' +
       '</div>';
 
@@ -441,9 +455,9 @@ window.FL = window.FL || {};
         '<button class="btn xs ' + (this.map.drawMode ? 'primary' : 'ghost') + '" id="mc-draw">' + ICONS.pen + ' ' + esc(t('drawRouteBtn')) + '</button>' +
       '</div>' +
       '<div class="mc-btns">' +
-        '<button class="mc-btn" id="mc-zin" title="' + esc(t('zoomIn')) + '">' + ICONS.plus + '</button>' +
-        '<button class="mc-btn" id="mc-zout" title="' + esc(t('zoomOut')) + '">' + ICONS.minus + '</button>' +
-        '<button class="mc-btn" id="mc-zfit" title="' + esc(t('zoomReset')) + '">' + ICONS.target + '</button>' +
+        '<button class="mc-btn" id="mc-zin" title="' + esc(t('zoomIn')) + '" aria-label="' + esc(t('zoomIn')) + '">' + ICONS.plus + '</button>' +
+        '<button class="mc-btn" id="mc-zout" title="' + esc(t('zoomOut')) + '" aria-label="' + esc(t('zoomOut')) + '">' + ICONS.minus + '</button>' +
+        '<button class="mc-btn" id="mc-zfit" title="' + esc(t('zoomReset')) + '" aria-label="' + esc(t('zoomReset')) + '">' + ICONS.target + '</button>' +
       '</div>' +
       '<div class="mc-coords mono" id="map-coords">' + esc(this.cursorText) + '</div>';
 
@@ -475,7 +489,7 @@ window.FL = window.FL || {};
     this.alertsOpen = !this.alertsOpen;
     if (!this.alertsOpen) { this.elAlerts.classList.add('hidden'); return; }
     var alerts = this.sim.computeAlerts(), self = this;
-    this.elAlerts.innerHTML = '<div class="pop-head"><b>' + esc(t('advisorTitle')) + '</b><button class="icon-btn xs" id="al-x">' + ICONS.close + '</button></div>' +
+    this.elAlerts.innerHTML = '<div class="pop-head"><b>' + esc(t('advisorTitle')) + '</b><button class="icon-btn xs" id="al-x" title="' + esc(t('close')) + '" aria-label="' + esc(t('close')) + '">' + ICONS.close + '</button></div>' +
       (alerts.length ? alerts.map(function (a) { var p = Object.assign({}, a.params); if (p.cause) p.cause = t(p.cause); return '<div class="al-item ' + a.kind + '" data-go="' + a.tab + '">' + esc(t(a.key, p)) + '</div>'; }).join('') : '<div class="muted small">' + esc(t('noAlerts')) + '</div>');
     this.elAlerts.classList.remove('hidden');
     document.getElementById('al-x').onclick = function () { self.alertsOpen = false; self.elAlerts.classList.add('hidden'); };
@@ -496,6 +510,8 @@ window.FL = window.FL || {};
     var titles = { routes: t('activeRoutes'), fleet: t('myFleet'), ops: t('opsTitle'), gantt: t('ganttTitle'), market: t('marketTitle'), finance: t('financeTitle'), brand: t('brandTitle') };
     this.elDrawerTitle.textContent = titles[this.activeTab] || '';
     this.elDrawerClose.innerHTML = ICONS.close;
+    this.elDrawerClose.title = t('close');
+    this.elDrawerClose.setAttribute('aria-label', t('close'));
     var self = this;
     this.elDrawerClose.onclick = function () { self.drawerOpen = false; self.renderRail(); self.renderDrawer(); };
     if (this.activeTab === 'routes') this.renderRoutesTab();
@@ -541,13 +557,13 @@ window.FL = window.FL || {};
           '<div class="sub">' + cap.freq + ' ' + esc(t('freqPerDay')) + '</div></div></div>';
         if (cap.freq === 0) html += '<div class="warn-strip">' + ICONS.warn + ' ' + esc(t('unassignedWarn')) + '</div>';
         else if (isCargoOnly) html += '<div class="lf-row"><span>' + esc(t('cargoPayloadLbl')) + ': <b class="mono">' + (st.cargoTonCarried || 0) + ' / ' + (st.cargoTonCap || cap.cargoTonCap || 0) + 't (' + lf + '%)</b></span><span class="tag cargo">' + esc(t('freighterBadge')) + '</span></div><div class="bar-track"><div class="bar-fill ' + lfCls + '" style="width:' + Math.min(100, lf) + '%"></div></div>';
-        else html += '<div class="lf-row"><span>' + esc(t('loadFactor')) + ': <b class="mono">' + lf + '%</b></span><span class="pax-pills"><span class="tag blue">' + esc(t('segBiz')) + ' ' + (st.bizSegPax || 0) + '</span><span class="tag amber">' + esc(t('segTour')) + ' ' + (st.tourSegPax || 0) + '</span>' + (st.connectPax > 0 ? '<span class="tag green">' + esc(t('segTrans')) + ' ' + st.connectPax + '</span>' : '') + '</span></div><div class="bar-track"><div class="bar-fill ' + lfCls + '" style="width:' + Math.min(100, lf) + '%"></div></div>';
+        else html += '<div class="lf-row"><span>' + esc(t('loadFactor')) + ': <b class="mono">' + lf + '%</b></span><span class="pax-pills"><span class="tag blue">' + esc(t('segBiz')) + ' ' + (st.bizSegPax || 0) + '</span><span class="tag amber">' + esc(t('segTour')) + ' ' + (st.tourSegPax || 0) + '</span>' + (st.connectPax > 0 ? '<span class="tag green">' + esc(t('segTrans')) + ' ' + st.connectPax + '</span>' : '') + ((st.cargoTonCarried || 0) > 10 ? '<span class="tag cargo">' + esc(t('mixedCargoBadge')) + ' ' + st.cargoTonCarried + 't</span>' : '') + '</span></div><div class="bar-track"><div class="bar-fill ' + lfCls + '" style="width:' + Math.min(100, lf) + '%"></div></div>';
         if (diag.length) html += '<div class="diag-row">' + diag.map(function (k) { return '<span class="tag low">' + esc(t(k)) + '</span>'; }).join('') + '</div>';
         html += '<div class="card-foot">' +
           '<button class="btn xs ghost" data-edit-fare="' + r.id + '">' + esc(t('pricing')) + '</button>' +
           '<button class="btn xs ghost" data-analyze="' + r.id + '">' + ICONS.chart + ' ' + esc(t('profitAnalysisBtn')) + '</button>' +
           '<button class="btn xs ok" data-quick-assign="' + r.id + '">' + esc(t('assignFromRoute')) + '</button>' +
-          '<button class="btn xs danger-ghost ml-auto" data-close-route="' + r.id + '">' + ICONS.close + '</button>' +
+          '<button class="btn xs danger-ghost ml-auto" data-close-route="' + r.id + '" title="' + esc(t('closeRoute')) + '" aria-label="' + esc(t('closeRoute')) + '">' + ICONS.close + '</button>' +
         '</div></div>';
       });
     }
@@ -599,7 +615,7 @@ window.FL = window.FL || {};
 
       self.elModal.innerHTML =
         '<div class="modal-card opp-modal">' +
-          '<div class="modal-head"><h3>' + ICONS.target + ' ' + esc(t('oppScannerTitle')) + '</h3><button class="icon-btn" id="mod-x">' + ICONS.close + '</button></div>' +
+          '<div class="modal-head"><h3>' + ICONS.target + ' ' + esc(t('oppScannerTitle')) + '</h3><button class="icon-btn" id="mod-x" title="' + esc(t('close')) + '" aria-label="' + esc(t('close')) + '">' + ICONS.close + '</button></div>' +
           '<p class="muted small">' + esc(t('oppScannerDesc')) + '</p>' +
           '<div class="chip-row">' +
             '<button type="button" class="chip-btn' + (scope === 'hub' ? ' active' : '') + '" data-opp-sc="hub">' + esc(t('oppFilterHub')) + '</button>' +
@@ -611,6 +627,7 @@ window.FL = window.FL || {};
           '</tr></thead><tbody>' + rowsHtml + '</tbody></table></div>' +
           '<div class="modal-foot"><button class="btn primary" id="opp-close">' + esc(t('close')) + '</button></div>' +
         '</div>';
+      self.modalClosable = true;
       self.elModal.classList.remove('hidden');
 
       document.getElementById('mod-x').onclick = function () { self.elModal.classList.add('hidden'); };
@@ -637,11 +654,29 @@ window.FL = window.FL || {};
     render();
   };
 
+  function buildGroupedAircraftOptions(selectedId, showRange) {
+    var cats = [
+      { id: 'regional', key: 'catRegional' },
+      { id: 'narrow', key: 'catNarrow' },
+      { id: 'wide', key: 'catWide' },
+      { id: 'cargo', key: 'catCargo' }
+    ];
+    return cats.map(function (c) {
+      var list = AIRCRAFT_TYPES.filter(function (tp) { return tp.category === c.id; });
+      if (!list.length) return '';
+      var opts = list.map(function (tp) {
+        var extra = showRange ? (' (' + fmtNum(tp.rangeKm) + ' km)') : '';
+        return '<option value="' + tp.id + '"' + (tp.id === selectedId ? ' selected' : '') + '>' + esc(tp.name) + extra + '</option>';
+      }).join('');
+      return '<optgroup label="' + esc(t(c.key)) + '">' + opts + '</optgroup>';
+    }).join('');
+  }
+
   UI.prototype.buildRoutePlannerHTML = function () {
     var rb = this.routeBuilder;
     this.map.routePreviewPair = { from: rb.from, to: rb.to };
     var est = this.sim.estimateRouteProfitRange(rb.from, rb.to, rb.testTypeId, rb.testFreq);
-    var acOpts = AIRCRAFT_TYPES.map(function (tp) { return '<option value="' + tp.id + '"' + (tp.id === rb.testTypeId ? ' selected' : '') + '>' + esc(tp.name) + ' (' + tp.rangeKm + ' km)</option>'; }).join('');
+    var acOpts = buildGroupedAircraftOptions(rb.testTypeId, true);
     var fromVal = rb.from + ' — ' + (AIRPORT_MAP[rb.from] ? AIRPORT_MAP[rb.from].city : '');
     var toVal = rb.to + ' — ' + (AIRPORT_MAP[rb.to] ? AIRPORT_MAP[rb.to].city : '');
 
@@ -705,13 +740,14 @@ window.FL = window.FL || {};
 
     this.elModal.innerHTML =
       '<div class="modal-card wide-modal">' +
-        '<div class="modal-head"><h3>' + esc(t('chartAnalysisTitle')) + ': <span class="mono">' + r.from + ' ↔ ' + r.to + '</span></h3><button class="icon-btn" id="mod-x">' + ICONS.close + '</button></div>' +
+        '<div class="modal-head"><h3>' + esc(t('chartAnalysisTitle')) + ': <span class="mono">' + r.from + ' ↔ ' + r.to + '</span></h3><button class="icon-btn" id="mod-x" title="' + esc(t('close')) + '" aria-label="' + esc(t('close')) + '">' + ICONS.close + '</button></div>' +
         '<div class="rb-stats"><div><span class="lbl">' + esc(t('distance')) + '</span><b class="mono">' + fmtDist(r.distKm) + '</b></div><div><span class="lbl">' + esc(t('actualLF')) + '</span><b class="mono">' + lf + '%</b></div><div><span class="lbl">' + esc(t('breakEvenLF')) + '</span><b class="mono">' + be + '%</b></div></div>' +
         segHtml +
         '<div class="wf-wrap"><canvas id="modal-wf-chart" width="480" height="240" class="wf-canvas"></canvas></div>' +
         '<div class="info-strip small">' + esc(t('formulaNote')) + '</div>' +
         '<div class="modal-foot"><button class="btn primary" id="mod-ok">' + esc(t('close')) + '</button></div>' +
       '</div>';
+    this.modalClosable = true;
     this.elModal.classList.remove('hidden');
     drawRouteProfitChart(document.getElementById('modal-wf-chart'), data);
     document.getElementById('mod-x').onclick = function () { self.elModal.classList.add('hidden'); };
@@ -724,7 +760,7 @@ window.FL = window.FL || {};
     var self = this, ref = H.getReferenceFares(route.distKm);
     var draft = { eco: route.fares.eco, biz: route.fares.biz, first: route.fares.first };
     this.elModal.innerHTML =
-      '<div class="modal-card"><div class="modal-head"><h3>' + esc(t('editFares')) + ': <span class="mono">' + route.from + ' ↔ ' + route.to + '</span></h3><button class="icon-btn" id="mod-x">' + ICONS.close + '</button></div>' +
+      '<div class="modal-card"><div class="modal-head"><h3>' + esc(t('editFares')) + ': <span class="mono">' + route.from + ' ↔ ' + route.to + '</span></h3><button class="icon-btn" id="mod-x" title="' + esc(t('close')) + '" aria-label="' + esc(t('close')) + '">' + ICONS.close + '</button></div>' +
       '<p class="muted small mono">' + fmtDist(route.distKm) + ' · ' + esc(t('refFare')) + ': E $' + ref.eco + ' / B $' + ref.biz + ' / F $' + ref.first + '</p>' +
       '<div class="slider-group">' +
         '<label><span>' + esc(t('ecoFare')) + '</span><b class="mono" id="fm-e-val">$' + draft.eco + '</b><input id="fm-e" type="range" min="' + Math.round(ref.eco * 0.4) + '" max="' + Math.round(ref.eco * 2.0) + '" value="' + draft.eco + '"/></label>' +
@@ -733,6 +769,7 @@ window.FL = window.FL || {};
       '</div>' +
       '<div class="preview-box mono"><div><span>' + esc(t('estDemand')) + '</span><b id="fm-pax-val"></b></div><div><span>' + esc(t('dailyRev')) + '</span><b id="fm-rev-val"></b></div></div>' +
       '<div class="modal-foot"><button class="btn ghost" id="fm-auto">' + esc(t('autoPrice')) + '</button><button class="btn primary" id="fm-save">' + esc(t('applyFares')) + '</button></div></div>';
+    this.modalClosable = true;
     this.elModal.classList.remove('hidden');
 
     var elE = document.getElementById('fm-e'), elB = document.getElementById('fm-b'), elF = document.getElementById('fm-f');
@@ -802,9 +839,10 @@ window.FL = window.FL || {};
       return '<button class="btn full choice-btn" data-mv="' + r.id + '"' + (chk.ok ? '' : ' disabled') + '><span class="mono"><b>' + r.from + ' ↔ ' + r.to + '</b></span> <span class="muted small ml-auto">' + fmtDist(r.distKm) + (chk.ok ? '' : ' · ' + esc(t(chk.reason))) + '</span></button>';
     }).join('');
     this.elModal.innerHTML =
-      '<div class="modal-card"><div class="modal-head"><h3>' + esc(t('moveRouteBtn')) + ': ' + esc(ac.reg) + ' (' + oldR.from + '↔' + oldR.to + ')</h3><button class="icon-btn" id="mod-x">' + ICONS.close + '</button></div>' +
+      '<div class="modal-card"><div class="modal-head"><h3>' + esc(t('moveRouteBtn')) + ': ' + esc(ac.reg) + ' (' + oldR.from + '↔' + oldR.to + ')</h3><button class="icon-btn" id="mod-x" title="' + esc(t('close')) + '" aria-label="' + esc(t('close')) + '">' + ICONS.close + '</button></div>' +
       '<p class="muted small">' + esc(t('selectMoveTarget')) + '</p>' +
       '<div class="crisis-choices">' + (rows || '<div class="muted small">—</div>') + '</div></div>';
+    this.modalClosable = true;
     this.elModal.classList.remove('hidden');
     document.getElementById('mod-x').onclick = function () { self.elModal.classList.add('hidden'); };
     this.elModal.querySelectorAll('[data-mv]').forEach(function (b) {
@@ -919,10 +957,9 @@ window.FL = window.FL || {};
       b.onclick = function () {
         var ac = self.sim.getAircraft(b.getAttribute('data-slb'));
         if (!ac) return;
-        var tp = AIRCRAFT_MAP[ac.typeId];
-        var estCash = Math.round(tp.listPrice * Math.max(0.24, 0.72 - (ac.ageYears || 0) * 0.036) * (ac.condition / 100));
-        var estLease = Math.round(tp.monthlyLease * 1.05);
-        if (!confirm(t('saleLeasebackConfirm', { reg: ac.reg, cash: fmtCompactMoney(estCash), lease: fmtCompactMoney(estLease) }))) return;
+        var est = self.sim.getSaleLeasebackEstimate(ac.id);
+        if (!est) return;
+        if (!confirm(t('saleLeasebackConfirm', { reg: ac.reg, cash: fmtCompactMoney(est.cashGain), lease: fmtCompactMoney(est.leaseMonthly) }))) return;
         var res = self.sim.saleLeaseback(ac.id);
         if (res && res.ok) {
           if (window.FL.Audio) window.FL.Audio.playChime();
@@ -1032,10 +1069,11 @@ window.FL = window.FL || {};
 
     self.elModal.innerHTML =
       '<div class="modal-card ' + (isFreighter ? 'wide-modal' : 'cabin-modal') + '">' +
-        '<div class="modal-head"><h3>' + esc(isFreighter ? t('cargoDeckTitle') : t('cabinConfig')) + ': ' + esc(tp.name) + ' <span class="tag blue mono">' + esc(ac.reg) + '</span>' + (isFreighter ? ' <span class="tag cargo">' + esc(t('freighterBadge')) + '</span>' : '') + (route ? ' <span class="tag green mono">' + route.from + ' ↔ ' + route.to + ' (' + Math.round(route.distKm) + ' km)</span>' : '') + '</h3><button class="icon-btn" id="mod-x">' + ICONS.close + '</button></div>' +
+        '<div class="modal-head"><h3>' + esc(isFreighter ? t('cargoDeckTitle') : t('cabinConfig')) + ': ' + esc(tp.name) + ' <span class="tag blue mono">' + esc(ac.reg) + '</span>' + (isFreighter ? ' <span class="tag cargo">' + esc(t('freighterBadge')) + '</span>' : '') + (route ? ' <span class="tag green mono">' + route.from + ' ↔ ' + route.to + ' (' + Math.round(route.distKm) + ' km)</span>' : '') + '</h3><button class="icon-btn" id="mod-x" title="' + esc(t('close')) + '" aria-label="' + esc(t('close')) + '">' + ICONS.close + '</button></div>' +
         banner + (route ? '<div id="cb-assign-host"></div>' : '') + bodyHtml +
         '<div class="modal-foot">' + (route || !isFreighter ? '<button class="btn ghost" id="cb-cancel">' + esc(t('close')) + '</button>' : '') + '<button class="btn primary" id="cb-save">' + esc(saveBtnLabel) + '</button></div>' +
       '</div>';
+    self.modalClosable = true;
     self.elModal.classList.remove('hidden');
 
     var elAssignHost = document.getElementById('cb-assign-host');
@@ -1101,7 +1139,7 @@ window.FL = window.FL || {};
               '<i class="ub-old" style="width:' + Math.min(100, (usedOtherH / 24) * 100).toFixed(1) + '%"></i>' +
               '<i class="ub-new" style="width:' + Math.min(100, (newRouteH / 24) * 100).toFixed(1) + '%"></i>' +
             '</div>' +
-            '<div class="lf-row small mono"><span>' + esc(t('utilAfterAssign')) + ': <b>' + (usedOtherH + newRouteH).toFixed(1) + 'h / 24h</b></span><span class="' + (usedOtherH + newRouteH > 23.6 ? 'neg' : 'pos') + '">' + esc(t('idleRemainLbl')) + ': <b>' + idleRemainH.toFixed(1) + 'h</b></span></div>' +
+            '<div class="lf-row small mono"><span>' + esc(t('utilAfterAssign')) + ': <b>' + (usedOtherH + newRouteH).toFixed(1) + 'h / 24h</b></span><span class="' + (usedOtherH + newRouteH > (selFreq < 1 ? 23.8 : 23.6) ? 'neg' : 'pos') + '">' + esc(t('idleRemainLbl')) + ': <b>' + idleRemainH.toFixed(1) + 'h</b></span></div>' +
             '<div class="ta-chips mono">' +
               '<span class="tag">' + esc(t('turnaroundTitle')) + ': <b>' + taBreak.totalMin + 'm</b></span>' +
               '<span class="tag">' + esc(t('taClean')) + ' ' + taBreak.deboardCleanMin + 'm</span>' +
@@ -1282,11 +1320,11 @@ window.FL = window.FL || {};
           return;
         }
       }
-      var curRefitCost = (isFreighter || !ac.configured) ? 0 : H.computeRefitCost(tp, ac.cabin, draft);
       if (!isFreighter) {
-        if (curRefitCost > 0 && self.sim.state.airline.cash < curRefitCost) { self.toast(t('notEnoughCash'), 'warn'); return; }
-        if (!self.sim.updateCabin(acId, draft)) { self.toast(t('minOneSeatWarn'), 'warn'); return; }
-        if (curRefitCost > 0) self.sim.state.airline.cash -= curRefitCost;
+        if (!self.sim.updateCabin(acId, draft, true)) {
+          self.toast(t(self.sim._lastCabinError || 'minOneSeatWarn'), 'warn');
+          return;
+        }
       }
       self.elModal.classList.add('hidden');
       if (route) {
@@ -1326,7 +1364,7 @@ window.FL = window.FL || {};
     var crewRoster = s.fleet.map(function (ac) {
       var cp = H.computeAircraftCrewPlan(ac, self.sim);
       if (cp.setsNeeded === 0) return '';
-      return '<div class="ops-subrow mono"><span><b>' + esc(ac.reg) + '</b></span><span>' + cp.setsNeeded + '× ' + esc(t('crewSetsLbl')) + '</span><span>' + cp.dutyPerSetH + 'h / ' + cp.restRequiredH + 'h rest</span>' + (cp.reliefNeeded ? '<span class="tag blue">E1→E' + cp.setsNeeded + '</span>' : '') + '</div>';
+      return '<div class="ops-subrow mono"><span><b>' + esc(ac.reg) + '</b></span><span>' + cp.setsNeeded + '× ' + esc(t('crewSetsLbl')) + '</span><span>' + cp.dutyPerSetH + 'h / ' + cp.restRequiredH + 'h ' + esc(t('restLbl')) + '</span>' + (cp.reliefNeeded ? '<span class="tag blue">E1→E' + cp.setsNeeded + '</span>' : '') + '</div>';
     }).join('');
 
     var maintHtml = s.fleet.filter(function (ac) { return ac.ownership !== 'wet'; }).map(function (ac) {
@@ -1358,7 +1396,7 @@ window.FL = window.FL || {};
         '<div class="ops-st-head"><b class="mono">' + code + '</b>' +
           '<span class="muted small mono">' + (noGates ? esc(t('gateNoJetbridge')) : (t('gatesLbl') + ' ' + tr.contactGatesUsed + '/' + tr.contactGatesTotal + ' (' + tr.gateOccupancyPct + '%)')) + '</span>' +
         '</div>' +
-        '<div class="ops-row"><span class="muted small">Ground</span><div class="seg-switch compact">' +
+        '<div class="ops-row"><span class="muted small">' + esc(t('groundLbl')) + '</span><div class="seg-switch compact">' +
           '<button class="' + (cur === 'economy' ? 'active' : '') + '" data-gh="' + code + '|economy">' + esc(t('ghEconomy')) + '</button>' +
           '<button class="' + (cur === 'standard' ? 'active' : '') + '" data-gh="' + code + '|standard">' + esc(t('ghStandard')) + '</button>' +
           '<button class="' + (cur === 'self' ? 'active' : '') + '" data-gh="' + code + '|self">' + esc(t('ghSelf')) + '</button>' +
@@ -1528,7 +1566,6 @@ window.FL = window.FL || {};
   // ===================== MARKET TAB =====================
   UI.prototype.renderMarketTab = function () {
     var s = this.sim.state, self = this;
-    var ENGINE_OPTIONS = window.FL.ENGINE_OPTIONS || {};
     var orders = s.aircraftOrders || [];
     var html = '<div class="seg-switch full">' + ['lease', 'wet', 'used', 'new'].map(function (k) { return '<button class="' + (this.marketTab === k ? 'active' : '') + '" data-mt="' + k + '">' + esc(t(k === 'lease' ? 'tabLease' : (k === 'wet' ? 'tabWet' : (k === 'used' ? 'tabUsed' : 'tabNew')))) + '</button>'; }, this).join('') + '</div>';
 
@@ -1550,92 +1587,148 @@ window.FL = window.FL || {};
       }, this).join('') + '</div>';
     }
 
-    if (this.marketTab === 'used') {
-      s.usedMarket.forEach(function (u) {
-        var tp = AIRCRAFT_MAP[u.typeId];
-        var eng = self.sim.getEngineSpec ? self.sim.getEngineSpec(tp.id, u.engineId) : null;
-        var ph = window.FL.AircraftArt ? '<div class="ac-profile-thumb">' + window.FL.AircraftArt.renderProfile(tp.id, null, { height: 48 }) + '</div>' : '';
-        html += '<div class="card market-card"><div class="card-head"><div><div class="route-title">' + esc(tp.name) + (tp.isFreighter ? ' <span class="tag cargo">' + esc(t('freighterBadge')) + '</span>' : '') + '</div><div class="sub">' + esc(t('age')) + ': ' + u.ageYears.toFixed(1) + 'y · ' + u.condition + '%' + (eng ? ' · ' + esc(eng.name) : '') + (u.fromBankrupt ? ' · <span class="tag low">' + esc(u.fromBankrupt) + '</span>' : '') + '</div></div><div class="right-col"><div class="profit-badge mono">' + fmtCompactMoney(u.price) + '</div></div></div>' + ph + '<div class="card-foot"><button class="btn xs ghost" data-pr="' + tp.id + '">' + esc(t('previewRange')) + '</button><button class="btn xs ok ml-auto" data-bu="' + u.id + '">' + esc(t('buyNow')) + '</button></div></div>';
-      });
-    } else {
-      AIRCRAFT_TYPES.filter(function (tp) { return self.marketCat === 'all' || tp.category === self.marketCat; }).forEach(function (tp) {
-        var isDry = self.marketTab === 'lease', isWet = self.marketTab === 'wet', isNew = self.marketTab === 'new';
-        var engList = ENGINE_OPTIONS[tp.category] || [];
-        var selEngId = self.marketEngines[tp.id] || (engList[0] ? engList[0].id : null);
-        var engObj = engList.find(function (e) { return e.id === selEngId; }) || engList[0] || { id: null, name: 'Standard', fuelMult: 1, maintMult: 1, priceDelta: 0 };
-        var selQty = self.marketOrderQty[tp.id] || 1;
-        var quote = (isNew && self.sim.getOrderQuote) ? self.sim.getOrderQuote(tp.id, selQty, engObj.id) : null;
+    html += '<div class="chip-row mt-6">' +
+      [
+        { id: 'all', label: t('mfrAll') },
+        { id: 'Airbus', label: 'Airbus' },
+        { id: 'Boeing', label: 'Boeing' },
+        { id: 'other', label: t('mfrOther') }
+      ].map(function (m) {
+        return '<button class="chip-btn' + (this.marketMfr === m.id ? ' active' : '') + '" data-mmfr="' + m.id + '">' + esc(m.label) + '</button>';
+      }, this).join('') +
+      '</div>' +
+      '<div class="ap-picker mt-6" style="display:flex;align-items:center;gap:8px">' +
+        '<input id="mkt-search" type="text" value="' + esc(this.marketSearch || '') + '" placeholder="' + esc(t('marketSearchPh')) + '" autocomplete="off" style="flex:1"/>' +
+        '<span id="mkt-count" class="muted small mono" style="white-space:nowrap"></span>' +
+      '</div>' +
+      '<div id="mkt-cards-host"></div>';
 
-        var price = isWet
-          ? fmtCompactMoney(tp.wetLeaseWeekly) + t('perWeek')
-          : (isDry
-              ? fmtCompactMoney(Math.max(50000, Math.round(tp.monthlyLease + Math.round((engObj.priceDelta || 0) * 0.0045)))) + t('perMonth')
-              : fmtCompactMoney(quote ? quote.totalPrice : Math.round(tp.listPrice + (engObj.priceDelta || 0))));
-
-        var engHtml = '';
-        if (engList.length) {
-          var fDelta = Math.round((engObj.fuelMult - 1) * 100);
-          var mDelta = Math.round((engObj.maintMult - 1) * 100);
-          engHtml =
-            '<div class="engine-select-row">' +
-              '<span class="muted">' + esc(t('engineLabel')) + '</span>' +
-              '<select data-eng="' + tp.id + '" style="flex:1">' + engList.map(function (e) { return '<option value="' + e.id + '"' + (e.id === engObj.id ? ' selected' : '') + '>' + esc(e.name) + '</option>'; }).join('') + '</select>' +
-            '</div>' +
-            '<div class="engine-meta mono">' +
-              '<span>' + esc(t('engineFuel')) + ': <b class="' + (fDelta < 0 ? 'pos' : (fDelta > 0 ? 'neg' : '')) + '">' + (fDelta > 0 ? '+' : '') + fDelta + '%</b></span>' +
-              '<span>' + esc(t('engineMaint')) + ': <b class="' + (mDelta < 0 ? 'pos' : (mDelta > 0 ? 'neg' : '')) + '">' + (mDelta > 0 ? '+' : '') + mDelta + '%</b></span>' +
-            '</div>';
-        }
-
-        var orderHtml = '';
-        if (isNew && quote) {
-          orderHtml =
-            '<div class="engine-select-row" style="justify-content:space-between">' +
-              '<span class="muted">' + esc(t('orderQtyLbl')) + '</span>' +
-              '<div class="row-gap">' + [1, 3, 5, 10].map(function (q) { return '<button type="button" class="chip-btn' + (selQty === q ? ' active' : '') + '" data-oqty="' + tp.id + '|' + q + '">' + q + '×</button>'; }).join('') + '</div>' +
-            '</div>' +
-            '<div class="engine-meta mono">' +
-              (quote.discount > 0 ? '<span class="tag green">' + esc(t('orderBulkDisc', { pct: Math.round(quote.discount * 100) })) + '</span>' : '') +
-              '<span>' + esc(t('orderDepositLbl')) + ': <b>' + fmtCompactMoney(quote.deposit) + '</b></span>' +
-              '<span>' + esc(t('orderDeliveryDays', { d: quote.leadDays })) + '</span>' +
-            '</div>';
-        }
-
-        var btns = isWet
-          ? '<button class="btn xs ok" data-wl="' + tp.id + '|4">4w</button><button class="btn xs ok" data-wl="' + tp.id + '|8">8w</button><button class="btn xs ok" data-wl="' + tp.id + '|12">12w</button>'
-          : (isDry
-              ? '<button class="btn xs ok ml-auto" data-dl="' + tp.id + '">' + esc(t('leaseNow')) + '</button>'
-              : '<button class="btn xs ok ml-auto" data-ord="' + tp.id + '">' + esc(t('orderAircraftBtn')) + ' (' + selQty + '×)</button>');
-        var ph = window.FL.AircraftArt ? '<div class="ac-profile-thumb">' + window.FL.AircraftArt.renderProfile(tp.id, null, { height: 48 }) + '</div>' : '';
-        var specHtml = tp.isFreighter
-          ? '<div class="spec-grid mono"><span>' + esc(t('cargoPayloadLbl')) + ': <b>' + tp.cargoTon + 't</b></span><span>' + esc(t('range')) + ': <b>' + fmtNum(tp.rangeKm) + ' km</b></span><span>' + tp.fuelBurnPerKm + ' L/km</span></div>'
-          : '<div class="spec-grid mono"><span>' + esc(t('seats')) + ': <b>' + tp.maxSeats + '</b></span><span>' + esc(t('range')) + ': <b>' + fmtNum(tp.rangeKm) + ' km</b></span><span>' + tp.fuelBurnPerKm + ' L/km</span></div>';
-
-        html += '<div class="card market-card"><div class="card-head"><div><div class="route-title">' + esc(tp.name) + (tp.isFreighter ? ' <span class="tag cargo">' + esc(t('freighterBadge')) + '</span>' : ' <span class="tag mono">' + esc((tp.cabinLayout && tp.cabinLayout.layoutLabel) || '') + '</span>') + '</div><div class="sub">' + tp.manufacturer + ' · ' + esc(t('minRunway')) + ': ' + tp.minRunwayM + 'm</div></div><div class="right-col"><div class="profit-badge mono">' + price + '</div></div></div>' + ph + specHtml + engHtml + orderHtml + '<div class="card-foot"><button class="btn xs ghost" data-pr="' + tp.id + '">' + esc(t('previewRange')) + '</button><div class="ml-auto row-gap">' + btns + '</div></div></div>';
-      });
-    }
     this.elDrawerBody.innerHTML = html;
+
+    var hostEl = document.getElementById('mkt-cards-host');
+    var countEl = document.getElementById('mkt-count');
+
+    function matchesFilters(tp) {
+      if (!tp) return false;
+      if (self.marketTab !== 'used' && self.marketCat !== 'all' && tp.category !== self.marketCat) return false;
+      if (self.marketMfr === 'Airbus' && tp.manufacturer !== 'Airbus') return false;
+      if (self.marketMfr === 'Boeing' && tp.manufacturer !== 'Boeing') return false;
+      if (self.marketMfr === 'other' && (tp.manufacturer === 'Airbus' || tp.manufacturer === 'Boeing')) return false;
+      var q = (self.marketSearch || '').trim().toLowerCase();
+      if (q) {
+        var hay = (tp.name + ' ' + tp.manufacturer + ' ' + tp.id).toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    }
+
+    function renderMarketCards() {
+      if (!hostEl) return;
+      var cardsHtml = '';
+      var matchedCount = 0;
+
+      if (self.marketTab === 'used') {
+        var filteredUsed = (s.usedMarket || []).filter(function (u) { return matchesFilters(AIRCRAFT_MAP[u.typeId]); });
+        matchedCount = filteredUsed.length;
+        filteredUsed.forEach(function (u) {
+          var tp = AIRCRAFT_MAP[u.typeId];
+          var eng = self.sim.getEngineSpec ? self.sim.getEngineSpec(tp.id, u.engineId) : null;
+          var ph = window.FL.AircraftArt ? '<div class="ac-profile-thumb">' + window.FL.AircraftArt.renderProfile(tp.id, null, { height: 48 }) + '</div>' : '';
+          cardsHtml += '<div class="card market-card"><div class="card-head"><div><div class="route-title">' + esc(tp.name) + (tp.isFreighter ? ' <span class="tag cargo">' + esc(t('freighterBadge')) + '</span>' : '') + '</div><div class="sub">' + esc(t('age')) + ': ' + u.ageYears.toFixed(1) + 'y · ' + u.condition + '%' + (eng ? ' · ' + esc(eng.name) : '') + (u.fromBankrupt ? ' · <span class="tag low">' + esc(u.fromBankrupt) + '</span>' : '') + '</div></div><div class="right-col"><div class="profit-badge mono">' + fmtCompactMoney(u.price) + '</div></div></div>' + ph + '<div class="card-foot"><button class="btn xs ghost" data-pr="' + tp.id + '">' + esc(t('previewRange')) + '</button><button class="btn xs ok ml-auto" data-bu="' + u.id + '">' + esc(t('buyNow')) + '</button></div></div>';
+        });
+      } else {
+        var filteredTypes = AIRCRAFT_TYPES.filter(matchesFilters);
+        matchedCount = filteredTypes.length;
+        filteredTypes.forEach(function (tp) {
+          var isDry = self.marketTab === 'lease', isWet = self.marketTab === 'wet', isNew = self.marketTab === 'new';
+          var engList = window.FL.getEngineOptionsForType ? window.FL.getEngineOptionsForType(tp) : [];
+          var selEngId = self.marketEngines[tp.id] || (engList[0] ? engList[0].id : null);
+          var engObj = engList.find(function (e) { return e.id === selEngId; }) || engList[0] || { id: null, name: 'Standard', fuelMult: 1, maintMult: 1, priceDelta: 0 };
+          var selQty = self.marketOrderQty[tp.id] || 1;
+          var quote = (isNew && self.sim.getOrderQuote) ? self.sim.getOrderQuote(tp.id, selQty, engObj.id) : null;
+          var wetWeekly = Math.max(20000, Math.round(tp.wetLeaseWeekly + Math.round((engObj.priceDelta || 0) * 0.0011)));
+
+          var price = isWet
+            ? fmtCompactMoney(wetWeekly) + t('perWeek')
+            : (isDry
+                ? fmtCompactMoney(Math.max(50000, Math.round(tp.monthlyLease + Math.round((engObj.priceDelta || 0) * 0.0045)))) + t('perMonth')
+                : fmtCompactMoney(quote ? quote.totalPrice : Math.round(tp.listPrice + (engObj.priceDelta || 0))));
+
+          var engHtml = '';
+          if (engList.length) {
+            var fDelta = Math.round((engObj.fuelMult - 1) * 100);
+            var mDelta = Math.round((engObj.maintMult - 1) * 100);
+            engHtml =
+              '<div class="engine-select-row">' +
+                '<span class="muted">' + esc(t('engineLabel')) + '</span>' +
+                '<select data-eng="' + tp.id + '" style="flex:1">' + engList.map(function (e) { return '<option value="' + e.id + '"' + (e.id === engObj.id ? ' selected' : '') + '>' + esc(e.name) + '</option>'; }).join('') + '</select>' +
+              '</div>' +
+              '<div class="engine-meta mono">' +
+                '<span>' + esc(t('engineFuel')) + ': <b class="' + (fDelta < 0 ? 'pos' : (fDelta > 0 ? 'neg' : '')) + '">' + (fDelta > 0 ? '+' : '') + fDelta + '%</b></span>' +
+                '<span>' + esc(t('engineMaint')) + ': <b class="' + (mDelta < 0 ? 'pos' : (mDelta > 0 ? 'neg' : '')) + '">' + (mDelta > 0 ? '+' : '') + mDelta + '%</b></span>' +
+              '</div>';
+          }
+
+          var orderHtml = '';
+          if (isNew && quote) {
+            orderHtml =
+              '<div class="engine-select-row" style="justify-content:space-between">' +
+                '<span class="muted">' + esc(t('orderQtyLbl')) + '</span>' +
+                '<div class="row-gap">' + [1, 3, 5, 10].map(function (q) { return '<button type="button" class="chip-btn' + (selQty === q ? ' active' : '') + '" data-oqty="' + tp.id + '|' + q + '">' + q + '×</button>'; }).join('') + '</div>' +
+              '</div>' +
+              '<div class="engine-meta mono">' +
+                (quote.discount > 0 ? '<span class="tag green">' + esc(t('orderBulkDisc', { pct: Math.round(quote.discount * 100) })) + '</span>' : '') +
+                '<span>' + esc(t('orderDepositLbl')) + ': <b>' + fmtCompactMoney(quote.deposit) + '</b></span>' +
+                '<span>' + esc(t('orderDeliveryDays', { d: quote.leadDays })) + '</span>' +
+              '</div>';
+          }
+
+          var ws = esc(t('weekShort'));
+          var btns = isWet
+            ? '<button class="btn xs ok" data-wl="' + tp.id + '|4">4' + ws + '</button><button class="btn xs ok" data-wl="' + tp.id + '|8">8' + ws + '</button><button class="btn xs ok" data-wl="' + tp.id + '|12">12' + ws + '</button>'
+            : (isDry
+                ? '<button class="btn xs ok ml-auto" data-dl="' + tp.id + '">' + esc(t('leaseNow')) + '</button>'
+                : '<button class="btn xs ok ml-auto" data-ord="' + tp.id + '">' + esc(t('orderAircraftBtn')) + ' (' + selQty + '×)</button>');
+          var ph = window.FL.AircraftArt ? '<div class="ac-profile-thumb">' + window.FL.AircraftArt.renderProfile(tp.id, null, { height: 48 }) + '</div>' : '';
+          var specHtml = tp.isFreighter
+            ? '<div class="spec-grid mono"><span>' + esc(t('cargoPayloadLbl')) + ': <b>' + tp.cargoTon + 't</b></span><span>' + esc(t('range')) + ': <b>' + fmtNum(tp.rangeKm) + ' km</b></span><span>' + tp.fuelBurnPerKm + ' L/km</span></div>'
+            : '<div class="spec-grid mono"><span>' + esc(t('seats')) + ': <b>' + tp.maxSeats + '</b></span><span>' + esc(t('range')) + ': <b>' + fmtNum(tp.rangeKm) + ' km</b></span><span>' + tp.fuelBurnPerKm + ' L/km</span></div>';
+
+          cardsHtml += '<div class="card market-card"><div class="card-head"><div><div class="route-title">' + esc(tp.name) + (tp.isFreighter ? ' <span class="tag cargo">' + esc(t('freighterBadge')) + '</span>' : ' <span class="tag mono">' + esc((tp.cabinLayout && tp.cabinLayout.layoutLabel) || '') + '</span>') + '</div><div class="sub">' + tp.manufacturer + ' · ' + esc(t('minRunway')) + ': ' + tp.minRunwayM + 'm</div></div><div class="right-col"><div class="profit-badge mono">' + price + '</div></div></div>' + ph + specHtml + engHtml + orderHtml + '<div class="card-foot"><button class="btn xs ghost" data-pr="' + tp.id + '">' + esc(t('previewRange')) + '</button><div class="ml-auto row-gap">' + btns + '</div></div></div>';
+        });
+      }
+
+      if (countEl) countEl.textContent = t('marketModelsCount', { n: matchedCount });
+      hostEl.innerHTML = cardsHtml || '<div class="empty-state">' + esc(t('noMarketMatches')) + '</div>';
+
+      hostEl.querySelectorAll('[data-eng]').forEach(function (sel) { sel.onchange = function () { self.marketEngines[sel.getAttribute('data-eng')] = sel.value; renderMarketCards(); }; });
+      hostEl.querySelectorAll('[data-oqty]').forEach(function (b) { b.onclick = function () { var p = b.getAttribute('data-oqty').split('|'); self.marketOrderQty[p[0]] = +p[1]; renderMarketCards(); }; });
+      hostEl.querySelectorAll('[data-pr]').forEach(function (b) { b.onclick = function () { var tp = AIRCRAFT_MAP[b.getAttribute('data-pr')], code = self.inspectedAirport || s.airline.hubCode; self.map.layers.range = true; self.map.rangePreview = { code: code, rangeKm: tp.rangeKm, label: tp.name }; self.map.focusAirport(code, tp.rangeKm > 9000 ? 1.5 : 2.5); self.renderTopHud(); }; });
+      hostEl.querySelectorAll('[data-dl]').forEach(function (b) { b.onclick = function () { var id = b.getAttribute('data-dl'), r = self.sim.leaseAircraft(id, self.marketEngines[id]); if (r.ok) { if (window.FL.Audio) window.FL.Audio.playChime(); self.toast(t('acquiredToast', { name: r.type.name, reg: r.aircraft.reg }), 'ok'); self.renderAll(); } else self.toast(t((r && r.reason) || 'notEnoughCash'), 'warn'); }; });
+      hostEl.querySelectorAll('[data-wl]').forEach(function (b) { b.onclick = function () { var p = b.getAttribute('data-wl').split('|'); var r = self.sim.wetLeaseAircraft(p[0], +p[1], self.marketEngines[p[0]]); if (r.ok) { if (window.FL.Audio) window.FL.Audio.playChime(); self.toast(t('acquiredToast', { name: r.type.name, reg: r.aircraft.reg }), 'ok'); self.renderAll(); } else self.toast(t((r && r.reason) || 'notEnoughCash'), 'warn'); }; });
+      hostEl.querySelectorAll('[data-ord]').forEach(function (b) {
+        b.onclick = function () {
+          var id = b.getAttribute('data-ord'), qty = self.marketOrderQty[id] || 1, engId = self.marketEngines[id];
+          var r = self.sim.orderNewAircraft(id, qty, engId);
+          if (r && r.ok) {
+            if (window.FL.Audio) window.FL.Audio.playChime();
+            self.toast(t('orderPlacedToast', { qty: qty, name: r.type.name, deposit: fmtCompactMoney(r.deposit) }), 'ok');
+            self.renderAll();
+          } else {
+            self.toast(t((r && r.reason) || 'notEnoughCash'), 'warn');
+          }
+        };
+      });
+      hostEl.querySelectorAll('[data-bu]').forEach(function (b) { b.onclick = function () { var r = self.sim.buyUsedAircraft(b.getAttribute('data-bu')); if (r.ok) { if (window.FL.Audio) window.FL.Audio.playChime(); self.toast(t('acquiredToast', { name: r.type.name, reg: r.aircraft.reg }), 'ok'); self.renderAll(); } else self.toast(t('notEnoughCash'), 'warn'); }; });
+    }
+
     this.elDrawerBody.querySelectorAll('[data-mt]').forEach(function (b) { b.onclick = function () { self.marketTab = b.getAttribute('data-mt'); self.renderMarketTab(); }; });
     this.elDrawerBody.querySelectorAll('[data-mc]').forEach(function (b) { b.onclick = function () { self.marketCat = b.getAttribute('data-mc'); self.renderMarketTab(); }; });
-    this.elDrawerBody.querySelectorAll('[data-eng]').forEach(function (sel) { sel.onchange = function () { self.marketEngines[sel.getAttribute('data-eng')] = sel.value; self.renderMarketTab(); }; });
-    this.elDrawerBody.querySelectorAll('[data-oqty]').forEach(function (b) { b.onclick = function () { var p = b.getAttribute('data-oqty').split('|'); self.marketOrderQty[p[0]] = +p[1]; self.renderMarketTab(); }; });
-    this.elDrawerBody.querySelectorAll('[data-pr]').forEach(function (b) { b.onclick = function () { var tp = AIRCRAFT_MAP[b.getAttribute('data-pr')], code = self.inspectedAirport || s.airline.hubCode; self.map.layers.range = true; self.map.rangePreview = { code: code, rangeKm: tp.rangeKm, label: tp.name }; self.map.focusAirport(code, tp.rangeKm > 9000 ? 1.5 : 2.5); self.renderTopHud(); }; });
-    this.elDrawerBody.querySelectorAll('[data-dl]').forEach(function (b) { b.onclick = function () { var id = b.getAttribute('data-dl'), r = self.sim.leaseAircraft(id, self.marketEngines[id]); if (r.ok) { if (window.FL.Audio) window.FL.Audio.playChime(); self.toast(t('acquiredToast', { name: r.type.name, reg: r.aircraft.reg }), 'ok'); self.renderAll(); } else self.toast(t('notEnoughCash'), 'warn'); }; });
-    this.elDrawerBody.querySelectorAll('[data-wl]').forEach(function (b) { b.onclick = function () { var p = b.getAttribute('data-wl').split('|'); var r = self.sim.wetLeaseAircraft(p[0], +p[1], self.marketEngines[p[0]]); if (r.ok) { if (window.FL.Audio) window.FL.Audio.playChime(); self.toast(t('acquiredToast', { name: r.type.name, reg: r.aircraft.reg }), 'ok'); self.renderAll(); } }; });
-    this.elDrawerBody.querySelectorAll('[data-ord]').forEach(function (b) {
-      b.onclick = function () {
-        var id = b.getAttribute('data-ord'), qty = self.marketOrderQty[id] || 1, engId = self.marketEngines[id];
-        var r = self.sim.orderNewAircraft(id, qty, engId);
-        if (r && r.ok) {
-          if (window.FL.Audio) window.FL.Audio.playChime();
-          self.toast(t('orderPlacedToast', { qty: qty, name: r.type.name, deposit: fmtCompactMoney(r.deposit) }), 'ok');
-          self.renderAll();
-        } else {
-          self.toast(t((r && r.reason) || 'notEnoughCash'), 'warn');
-        }
-      };
-    });
-    this.elDrawerBody.querySelectorAll('[data-bu]').forEach(function (b) { b.onclick = function () { var r = self.sim.buyUsedAircraft(b.getAttribute('data-bu')); if (r.ok) { if (window.FL.Audio) window.FL.Audio.playChime(); self.toast(t('acquiredToast', { name: r.type.name, reg: r.aircraft.reg }), 'ok'); self.renderAll(); } else self.toast(t('notEnoughCash'), 'warn'); }; });
+    this.elDrawerBody.querySelectorAll('[data-mmfr]').forEach(function (b) { b.onclick = function () { self.marketMfr = b.getAttribute('data-mmfr'); self.renderMarketTab(); }; });
+    var searchIn = document.getElementById('mkt-search');
+    if (searchIn) searchIn.oninput = function (e) { self.marketSearch = e.target.value; renderMarketCards(); };
+
+    renderMarketCards();
   };
 
   // ===================== FINANCE TAB (with Macro Index & 3-Mode Chart) =====================
@@ -1672,16 +1765,16 @@ window.FL = window.FL || {};
         '<button class="' + (fm === 'ops' ? 'active' : '') + '" data-fm="ops">' + esc(t('chartModeOps')) + '</button>' +
         '<button class="' + (fm === 'seg' ? 'active' : '') + '" data-fm="seg">' + esc(t('chartModeSeg')) + '</button>' +
       '</div></div><canvas id="finance-chart" width="360" height="154" class="fin-canvas"></canvas></div>' +
-      '<div class="card"><div class="card-head"><div class="card-title">' + esc(t('loansTitle')) + '</div><span class="tag blue mono">' + esc(t('creditRatingLbl')) + ': ' + esc(s.airline.creditRating || 'A') + '</span></div>' +
+      '<div class="card"><div class="card-head"><div class="card-title">' + esc(t('loansTitle')) + ' (' + (s.loans ? s.loans.length : 0) + '/3)</div><span class="tag blue mono">' + esc(t('creditRatingLbl')) + ': ' + esc(s.airline.creditRating || 'A') + ' · ' + esc(t('creditLimitLbl')) + ': ' + fmtCompactMoney(self.sim.getCreditLimit()) + '</span></div>' +
         '<div class="loan-btns">' +
-          '<button class="btn xs primary" data-ln="2000000|90">$2M / 90d</button>' +
-          '<button class="btn xs primary" data-ln="5000000|180">$5M / 180d</button>' +
-          '<button class="btn xs primary" data-ln="15000000|360">$15M / 360d</button>' +
+          '<button class="btn xs primary" data-ln="2000000|90">$2M / 90' + esc(t('dayShort')) + '</button>' +
+          '<button class="btn xs primary" data-ln="5000000|180">$5M / 180' + esc(t('dayShort')) + '</button>' +
+          '<button class="btn xs primary" data-ln="15000000|360">$15M / 360' + esc(t('dayShort')) + '</button>' +
         '</div>' +
         '<div class="mt-6">' + ((s.loans && s.loans.length) ? s.loans.map(function (ln) {
           return '<div class="asg-row mono"><span>' + esc(t('loanRemaining')) + ': <b>' + fmtCompactMoney(ln.remaining) + '</b> · ' + esc(t('loanDailyPay')) + ' ' + fmtCompactMoney(ln.dailyPayment) + ' · ' + esc(t('loanDaysLeft', { d: ln.daysLeft })) + '</span><button class="btn xs ghost" data-po="' + ln.id + '">' + esc(t('payOff')) + '</button></div>';
         }).join('') : '<div class="muted small">' + esc(t('noLoans')) + '</div>') + '</div></div>' +
-      '<div class="card"><div class="card-title">' + esc(t('hedgeTitle')) + '</div><div class="loan-btns"><button class="btn xs primary" data-hg="25|8">25% / 8w</button><button class="btn xs primary" data-hg="50|12">50% / 12w</button><button class="btn xs primary" data-hg="30|24">30% / 24w</button></div><div class="mt-6">' + (s.fuelHedges.length ? s.fuelHedges.map(function (h) { return '<div class="asg-row mono"><span><b>' + h.pct + '%</b> @ $' + h.lockedPrice.toFixed(2) + '/L</span><span class="muted">' + h.daysLeft + 'd</span></div>'; }).join('') : '<div class="muted small">' + esc(t('hedgeNone')) + '</div>') + '</div></div>' +
+      '<div class="card"><div class="card-title">' + esc(t('hedgeTitle')) + '</div><div class="loan-btns"><button class="btn xs primary" data-hg="25|8">25% / 8' + esc(t('weekShort')) + '</button><button class="btn xs primary" data-hg="50|12">50% / 12' + esc(t('weekShort')) + '</button><button class="btn xs primary" data-hg="30|24">30% / 24' + esc(t('weekShort')) + '</button></div><div class="mt-6">' + (s.fuelHedges.length ? s.fuelHedges.map(function (h) { return '<div class="asg-row mono"><span><b>' + h.pct + '%</b> @ $' + h.lockedPrice.toFixed(2) + '/L</span><span class="muted">' + h.daysLeft + esc(t('dayShort')) + '</span></div>'; }).join('') : '<div class="muted small">' + esc(t('hedgeNone')) + '</div>') + '</div></div>' +
       '<div class="card"><div class="card-title">' + esc(t('fxTitle')) + '</div><div class="fx-grid">' + CURRENCIES.slice(0, 6).map(function (c) { var r = s.fxRates[c.code] || c.base, p = s.fxPrev[c.code] || r; return '<div class="fx-pill mono"><b>' + c.code + '</b><span class="' + (r > p ? 'pos' : (r < p ? 'neg' : '')) + '">' + r.toFixed(r > 20 ? 1 : 2) + '</span></div>'; }).join('') + '</div></div>' +
       '<div class="card"><div class="card-title">' + esc(t('autoTitle')) + '</div><label class="toggle-row"><input type="checkbox" id="au-mnt"' + (auto.autoMaint ? ' checked' : '') + '/><span>' + esc(t('autoMaint')) + '</span></label><label class="toggle-row"><input type="checkbox" id="au-prc"' + (auto.autoPricing ? ' checked' : '') + '/><span>' + esc(t('autoPricing')) + '</span></label><label class="toggle-row"><input type="checkbox" id="au-hdg"' + (auto.autoHedge ? ' checked' : '') + '/><span>' + esc(t('autoHedge')) + '</span></label><label class="toggle-row"><input type="checkbox" id="au-crw"' + ((s.crew && s.crew.autoHire && auto.autoCrew) ? ' checked' : '') + '/><span>' + esc(t('autoCrew')) + '</span></label></div>';
 
@@ -1690,10 +1783,14 @@ window.FL = window.FL || {};
     this.elDrawerBody.querySelectorAll('[data-ln]').forEach(function (b) {
       b.onclick = function () {
         var p = b.getAttribute('data-ln').split('|');
-        self.sim.takeLoan(+p[0], +p[1]);
-        if (window.FL.Audio) window.FL.Audio.playChime();
-        self.toast(t('loanTaken', { amount: fmtCompactMoney(+p[0]) }), 'ok');
-        self.renderAll();
+        var res = self.sim.takeLoan(+p[0], +p[1]);
+        if (res && res.ok) {
+          if (window.FL.Audio) window.FL.Audio.playChime();
+          self.toast(t('loanTaken', { amount: fmtCompactMoney(+p[0]) }), 'ok');
+          self.renderAll();
+        } else {
+          self.toast(t((res && res.reason) || 'loanLimitReached'), 'warn');
+        }
       };
     });
     this.elDrawerBody.querySelectorAll('[data-po]').forEach(function (b) {
@@ -1793,9 +1890,7 @@ window.FL = window.FL || {};
         '</div>' +
       '</div>';
 
-    var modelOpts = AIRCRAFT_TYPES.map(function (tp) {
-      return '<option value="' + tp.id + '"' + (tp.id === self.previewModel ? ' selected' : '') + '>' + esc(tp.name) + '</option>';
-    }).join('');
+    var modelOpts = buildGroupedAircraftOptions(self.previewModel, false);
     var livSvg = window.FL.AircraftArt
       ? window.FL.AircraftArt.renderProfile(this.previewModel, { primary: liv.primary, secondary: liv.secondary, pattern: liv.pattern, iata: s.airline.iata }, { height: 94, blueprint: true, className: 'livery-svg' })
       : renderLiverySVG(liv, s.airline.iata);
@@ -1813,7 +1908,7 @@ window.FL = window.FL || {};
       '<div class="card"><div class="card-title">' + esc(t('liveryTitle')) + ' — <span class="amber-txt mono">★ ' + s.airline.rating.toFixed(1) + ' / 5.0</span></div>' +
         '<label class="field"><span>' + esc(t('previewModel')) + '</span><select id="lv-model">' + modelOpts + '</select></label>' +
         livSvg +
-        '<div class="field"><span>' + esc(t('primaryColor')) + '</span><div class="color-row">' + palette.map(function (c) { return '<button class="color-dot' + (liv.primary === c ? ' active' : '') + '" data-lp="' + c + '" style="background:' + c + '"></button>'; }).join('') + '</div></div>' +
+        '<div class="field"><span>' + esc(t('primaryColor')) + '</span><div class="color-row">' + palette.map(function (c) { return '<button class="color-dot' + (liv.primary === c ? ' active' : '') + '" data-lp="' + c + '" title="' + esc(t('colorSwatchLbl', { c: c })) + '" aria-label="' + esc(t('colorSwatchLbl', { c: c })) + '" style="background:' + c + '"></button>'; }).join('') + '</div></div>' +
         '<div class="chip-row">' + LIVERY_PATTERNS.map(function (pt) { return '<button class="chip-btn' + (liv.pattern === pt.id ? ' active' : '') + '" data-lpat="' + pt.id + '">' + esc(window.FL.getLang() === 'en' ? pt.en : pt.tr) + '</button>'; }).join('') + '</div>' +
         '<div class="diff-row"><button class="diff-btn' + (s.airline.ifeTier === 0 ? ' active' : '') + '" data-ife="0">' + esc(t('ife0')) + '</button><button class="diff-btn' + (s.airline.ifeTier === 1 ? ' active' : '') + '" data-ife="1">' + esc(t('ife1')) + '</button><button class="diff-btn' + (s.airline.ifeTier === 2 ? ' active' : '') + '" data-ife="2">' + esc(t('ife2')) + '</button></div></div>' +
       ffpCardHtml +
@@ -1861,7 +1956,7 @@ window.FL = window.FL || {};
     this.elDrawerBody.querySelectorAll('[data-lp]').forEach(function (b) { b.onclick = function () { liv.primary = b.getAttribute('data-lp'); s.airline.color = liv.primary; self.sim.save(); self.renderAll(); }; });
     this.elDrawerBody.querySelectorAll('[data-lpat]').forEach(function (b) { b.onclick = function () { liv.pattern = b.getAttribute('data-lpat'); self.sim.computeAirlineRating(); self.sim.save(); self.renderAll(); }; });
     this.elDrawerBody.querySelectorAll('[data-ife]').forEach(function (b) { b.onclick = function () { s.airline.ifeTier = +b.getAttribute('data-ife'); self.sim.computeAirlineRating(); self.sim.save(); self.renderAll(); }; });
-    this.elDrawerBody.querySelectorAll('[data-lg]').forEach(function (b) { b.onclick = function () { var p = b.getAttribute('data-lg').split('|'), r = self.sim.upgradeLounge(p[0], p[1]); if (r.ok) { self.toast(t('loungeBought', { code: p[0] }), 'ok'); self.renderAll(); } else self.toast(t('notEnoughCash'), 'warn'); }; });
+    this.elDrawerBody.querySelectorAll('[data-lg]').forEach(function (b) { b.onclick = function () { var p = b.getAttribute('data-lg').split('|'), r = self.sim.upgradeLounge(p[0], p[1]); if (r.ok) { self.toast(t('loungeBought', { code: p[0] }), 'ok'); self.renderAll(); } else self.toast(t((r && r.reason) || 'notEnoughCash'), 'warn'); }; });
     this.elDrawerBody.querySelectorAll('[data-hi]').forEach(function (b) {
       b.onclick = function () {
         var id = b.getAttribute('data-hi');
@@ -1931,14 +2026,14 @@ window.FL = window.FL || {};
         return '<tr><td class="mono">W' + w.week + '</td><td class="mono">' + fmtCompactMoney(w.rev) + '</td><td class="mono">' + fmtCompactMoney(w.cost || 0) + '</td><td class="mono ' + (w.profit >= 0 ? 'pos' : 'neg') + '">' + fmtCompactMoney(w.profit) + '</td><td class="mono">' + w.avgLF + '%</td><td class="mono">' + w.otp + '%</td><td class="mono">' + Math.round((w.macroIndex || 1.0) * 100) + '</td><td class="mono">' + fmtCompactMoney(w.cash) + '</td></tr>';
       }).join('');
       var en = window.FL.getLang() === 'en';
-      var digestHtml = digestEvents.slice(0, 5).map(function (ev) { return '<div class="sd-item"><b class="mono">G' + ev.day + '</b> ' + esc(en ? ev.en : ev.tr) + '</div>'; }).join('');
+      var digestHtml = digestEvents.slice(0, 5).map(function (ev) { return '<div class="sd-item"><b class="mono">' + esc(t('dayShortPrefix')) + ev.day + '</b> ' + esc(en ? ev.en : ev.tr) + '</div>'; }).join('');
 
       self.elModal.innerHTML =
         '<div class="modal-card skip-modal">' +
-          '<div class="modal-head"><h3>' + esc(t('skipTitle')) + '</h3><button class="icon-btn" id="wk-x"' + (running ? ' disabled' : '') + '>' + ICONS.close + '</button></div>' +
+          '<div class="modal-head"><h3>' + esc(t('skipTitle')) + '</h3><button class="icon-btn" id="wk-x" title="' + esc(t('close')) + '" aria-label="' + esc(t('close')) + '"' + (running ? ' disabled' : '') + '>' + ICONS.close + '</button></div>' +
           '<p class="muted small">' + esc(t('skipDesc')) + '</p>' +
           '<div class="skip-controls"><label class="slider-one"><span>' + esc(t('skipWeeksLabel')) + ': <b class="mono" id="wk-sl-val">' + weeksToSkip + '</b></span><input id="wk-sl" type="range" min="1" max="24" value="' + weeksToSkip + '"' + (running ? ' disabled' : '') + '/></label>' +
-          '<div class="chip-row">' + [1, 4, 8, 12, 24].map(function (n) { return '<button class="chip-btn' + (weeksToSkip === n ? ' active' : '') + '" data-wk="' + n + '"' + (running ? ' disabled' : '') + '>' + n + 'w</button>'; }).join('') + '</div>' +
+          '<div class="chip-row">' + [1, 4, 8, 12, 24].map(function (n) { return '<button class="chip-btn' + (weeksToSkip === n ? ' active' : '') + '" data-wk="' + n + '"' + (running ? ' disabled' : '') + '>' + n + esc(t('weekShort')) + '</button>'; }).join('') + '</div>' +
           '<label class="toggle-row"><input type="checkbox" id="wk-cr"' + (pauseOnCrisis ? ' checked' : '') + (running ? ' disabled' : '') + '/><span>' + esc(t('skipPauseCrisis')) + '</span></label></div>' +
           (curDay > 0 || running ? '<div class="bar-track"><div class="bar-fill good" style="width:' + pct + '%"></div></div><div class="sub mono">' + esc(doneMsg || t('skipPhaseDay', { cur: curWk, tot: weeksToSkip, d: curDay, td: totalDays })) + '</div>' : '') +
           (rows.length ? '<div class="skip-kpi-grid mono">' +
@@ -1957,11 +2052,12 @@ window.FL = window.FL || {};
           (rows.length ? '<div class="wk-table-wrap"><table class="wk-table"><thead><tr><th>' + esc(t('colWeek')) + '</th><th>' + esc(t('colRev')) + '</th><th>' + esc(t('colCost')) + '</th><th>' + esc(t('colProfit')) + '</th><th>' + esc(t('colLf')) + '</th><th>' + esc(t('colOtp')) + '</th><th>' + esc(t('colMacro')) + '</th><th>' + esc(t('colCash')) + '</th></tr></thead><tbody>' + rowsHtml + '</tbody></table></div>' : '') +
           '<div class="modal-foot">' + (running ? '<button class="btn danger-ghost" id="wk-stop">' + esc(t('skipCancel')) + '</button>' : '<button class="btn ghost" id="wk-close">' + esc(t('skipClose')) + '</button><button class="btn primary" id="wk-go">' + esc(t('skipStart')) + '</button>') + '</div>' +
         '</div>';
+      self.modalClosable = !running;
       self.elModal.classList.remove('hidden');
       if (rows.length) drawSkipCharts();
 
-      var bx = document.getElementById('wk-x'); if (bx) bx.onclick = function () { self.elModal.classList.add('hidden'); self.renderAll(); };
-      var bc = document.getElementById('wk-close'); if (bc) bc.onclick = function () { self.elModal.classList.add('hidden'); self.renderAll(); };
+      var bx = document.getElementById('wk-x'); if (bx) bx.onclick = function () { self.modalClosable = true; self.elModal.classList.add('hidden'); self.renderAll(); };
+      var bc = document.getElementById('wk-close'); if (bc) bc.onclick = function () { self.modalClosable = true; self.elModal.classList.add('hidden'); self.renderAll(); };
       var bs = document.getElementById('wk-stop'); if (bs) bs.onclick = function () { cancelReq = true; };
       var sl = document.getElementById('wk-sl'); if (sl) sl.oninput = function () {
         weeksToSkip = +sl.value;
@@ -2000,7 +2096,7 @@ window.FL = window.FL || {};
             if (wkDays > 0) finishWeek(false);
             running = false; self.sim.state.clock.paused = true; self.sim.save();
             render(Math.max(1, wkIdx), dayDone, totalDays, t('skipCancelled'));
-            self.renderTopHud(); return;
+            self.renderTopHud(); self.renderTicker(); self.renderDrawer(); return;
           }
           var dr = self.sim.simulateDeepDay(pauseOnCrisis);
           dayDone += 1; wkDays += 1;
@@ -2024,7 +2120,7 @@ window.FL = window.FL || {};
           if (dayDone >= totalDays) {
             running = false; self.sim.state.clock.paused = true; self.sim.save();
             render(weeksToSkip, dayDone, totalDays, t('skipDone'));
-            self.renderTopHud(); self.renderTicker();
+            self.renderTopHud(); self.renderTicker(); self.renderDrawer();
             return;
           }
           render(Math.min(weeksToSkip, wkIdx + 1), dayDone, totalDays, null);
@@ -2044,18 +2140,21 @@ window.FL = window.FL || {};
     }
     var self = this, en = window.FL.getLang() === 'en';
     this.elModal.innerHTML = '<div class="modal-card crisis-card"><div class="crisis-head"><div class="crisis-ico">' + ICONS.warn + '</div><div><div class="crisis-tag">' + esc(t('crisisTitle')) + '</div><h3>' + esc(en ? cr.enTitle : cr.trTitle) + '</h3></div></div><p class="crisis-desc">' + esc(en ? cr.enDesc : cr.trDesc) + '</p><div class="crisis-choices">' + cr.choices.map(function (c) { return '<button class="btn full choice-btn" data-ch="' + c.id + '">' + esc(en ? c.en : c.tr) + '</button>'; }).join('') + '</div></div>';
+    this.modalClosable = false;
     this.elModal.classList.remove('hidden');
-    this.elModal.querySelectorAll('[data-ch]').forEach(function (b) { b.onclick = function () { self.sim.resolveCrisis(b.getAttribute('data-ch')); self.elModal.classList.add('hidden'); self.renderAll(); }; });
+    this.elModal.querySelectorAll('[data-ch]').forEach(function (b) { b.onclick = function () { self.modalClosable = true; self.sim.resolveCrisis(b.getAttribute('data-ch')); self.elModal.classList.add('hidden'); self.renderAll(); }; });
   };
 
   UI.prototype.openNewsModal = function () {
     var self = this, en = window.FL.getLang() === 'en', logs = this.sim.state.newsLog || [];
-    this.elModal.innerHTML = '<div class="modal-card"><div class="modal-head"><h3>' + esc(t('newsArchiveTitle')) + '</h3><button class="icon-btn" id="nw-x">' + ICONS.close + '</button></div><div class="news-list">' + logs.map(function (n) { return '<div class="news-item"><b class="mono">' + esc(t('dayLabel')) + ' ' + n.day + '</b> ' + esc(en ? n.en : n.tr) + '</div>'; }).join('') + '</div></div>';
+    this.elModal.innerHTML = '<div class="modal-card"><div class="modal-head"><h3>' + esc(t('newsArchiveTitle')) + '</h3><button class="icon-btn" id="nw-x" title="' + esc(t('close')) + '" aria-label="' + esc(t('close')) + '">' + ICONS.close + '</button></div><div class="news-list">' + logs.map(function (n) { return '<div class="news-item"><b class="mono">' + esc(t('dayLabel')) + ' ' + n.day + '</b> ' + esc(en ? n.en : n.tr) + '</div>'; }).join('') + '</div></div>';
+    this.modalClosable = true;
     this.elModal.classList.remove('hidden'); document.getElementById('nw-x').onclick = function () { self.elModal.classList.add('hidden'); };
   };
 
   UI.prototype.showFlightCard = function (fl) {
     if (!fl || !this.elFlightCard) return;
+    if (window.innerWidth <= 768 && this.drawerOpen) { this.drawerOpen = false; this.renderRail(); this.renderDrawer(); }
     this.inspectedAirport = null;
     this.elAirportCard.classList.add('hidden');
     this.trackedFlightId = fl.id;
@@ -2069,7 +2168,7 @@ window.FL = window.FL || {};
     this.elFlightCard.innerHTML =
       '<div class="ac-head"><div><div class="ac-code"><span class="mono">' + esc(fl.callsign) + '</span> <span class="tag ' + stCls + '">' + esc(t(fl.statusKey)) + '</span></div>' +
       '<div class="sub mono">' + esc(fl.reg) + ' · ' + esc(fl.typeName) + '</div></div>' +
-      '<button class="icon-btn xs" id="fc-close">' + ICONS.close + '</button></div>' +
+      '<button class="icon-btn xs" id="fc-close" title="' + esc(t('close')) + '" aria-label="' + esc(t('close')) + '">' + ICONS.close + '</button></div>' +
       prof +
       '<div class="fc-route mono"><b>' + fl.from + '</b><span class="fc-dash"></span><span class="muted small">' + fmtDist(fl.distKm) + '</span><span class="fc-dash"></span><b>' + fl.to + '</b></div>' +
       '<div class="bar-track"><div class="bar-fill mid" style="width:' + Math.min(100, fl.progress) + '%"></div></div>' +
@@ -2108,12 +2207,13 @@ window.FL = window.FL || {};
     }).join('') : '<tr><td colspan="6" class="muted" style="text-align:center;padding:18px">' + esc(t('fidsEmpty')) + '</td></tr>';
     this.elModal.innerHTML =
       '<div class="modal-card fids-modal">' +
-        '<div class="modal-head"><h3>' + ICONS.board + ' ' + esc(t('fidsTitle')) + '</h3><button class="icon-btn" id="fd-x">' + ICONS.close + '</button></div>' +
+        '<div class="modal-head"><h3>' + ICONS.board + ' ' + esc(t('fidsTitle')) + '</h3><button class="icon-btn" id="fd-x" title="' + esc(t('close')) + '" aria-label="' + esc(t('close')) + '">' + ICONS.close + '</button></div>' +
         '<div class="wk-table-wrap fids-wrap"><table class="wk-table fids-table"><thead><tr>' +
           '<th>' + esc(t('fidsColFlight')) + '</th><th>' + esc(t('fidsColRoute')) + '</th><th>' + esc(t('fidsColAircraft')) + '</th><th>' + esc(t('fidsColGate')) + '</th><th>' + esc(t('fidsColLoad')) + '</th><th>' + esc(t('fidsColStatus')) + '</th>' +
         '</tr></thead><tbody>' + body + '</tbody></table></div>' +
         '<div class="modal-foot"><button class="btn primary" id="fd-close">' + esc(t('close')) + '</button></div>' +
       '</div>';
+    this.modalClosable = true;
     this.elModal.classList.remove('hidden');
     document.getElementById('fd-x').onclick = function () { self.elModal.classList.add('hidden'); };
     document.getElementById('fd-close').onclick = function () { self.elModal.classList.add('hidden'); };
@@ -2131,6 +2231,7 @@ window.FL = window.FL || {};
   };
 
   UI.prototype.showAirportCard = function (code) {
+    if (window.innerWidth <= 768 && this.drawerOpen) { this.drawerOpen = false; this.renderRail(); this.renderDrawer(); }
     this.inspectedAirport = code;
     this.trackedFlightId = null;
     if (this.elFlightCard) this.elFlightCard.classList.add('hidden');
@@ -2156,6 +2257,12 @@ window.FL = window.FL || {};
           '</div>' +
         '</div>'
       : '';
+    var loungeFoot = '';
+    if (served) {
+      if (lg.loungeTier === 0) loungeFoot = '<button class="btn xs ghost ml-auto" id="ac-lg">Lounge ($1.2M)</button>';
+      else if (lg.loungeTier === 1) loungeFoot = '<button class="btn xs ghost ml-auto" id="ac-lg">VIP Lounge ($2.1M)</button>';
+      else loungeFoot = '<span class="tag green ml-auto">VIP Lounge</span>';
+    }
     this.elAirportCard.innerHTML =
       '<div class="ac-head"><div>' +
         '<div class="ac-code"><span class="mono">' + ap.code + '</span> <span>' + esc(ap.city) + ' (' + ap.country + ')</span></div>' +
@@ -2165,7 +2272,7 @@ window.FL = window.FL || {};
           (ap.curfew ? '<span class="tag amber">' + esc(t('curfewBadge')) + '</span>' : '') +
         '</div>' +
         '<div class="sub">' + esc(t('runway')) + ': ' + ap.runwayM + 'm · ' + esc(t('congestion')) + ': ' + tr.slotCongestionPct + '%</div>' +
-      '</div><button class="icon-btn xs" id="ac-close">' + ICONS.close + '</button></div>' +
+      '</div><button class="icon-btn xs" id="ac-close" title="' + esc(t('close')) + '" aria-label="' + esc(t('close')) + '">' + ICONS.close + '</button></div>' +
       '<div class="ap-infra-grid mono">' +
         '<div><span>' + esc(t('carriersLbl')) + '</span><b>' + tr.carriersServing + '</b></div>' +
         '<div><span>' + esc(t('dailyFlightsLbl')) + '</span><b>' + tr.totalDailyDeps + '</b></div>' +
@@ -2174,12 +2281,12 @@ window.FL = window.FL || {};
       '</div>' +
       gateCtrl +
       '<div class="ac-markets">' + top.map(function (m) { return '<div class="ac-mkt" data-op="' + code + '|' + m.code + '"><span><b class="mono">' + m.code + '</b> ' + esc(m.city) + '</span><span class="mono"><b>' + fmtNum(m.demand) + '</b>' + esc(t('perDayShort')) + ' <span class="tag ' + (m.served ? 'green' : 'amber') + '">' + esc(m.served ? t('served') : t('unserved')) + '</span></span></div>'; }).join('') + '</div>' +
-      '<div class="ac-foot"><button class="btn xs primary" id="ac-from">' + esc(t('openFromHere')) + '</button>' + (code !== hub ? '<button class="btn xs ok" id="ac-to">' + hub + ' ↔ ' + code + '</button>' : '') + (lg.loungeTier === 0 ? '<button class="btn xs ghost ml-auto" id="ac-lg">Lounge</button>' : '<span class="tag green ml-auto">Lounge</span>') + '</div>';
+      '<div class="ac-foot"><button class="btn xs primary" id="ac-from">' + esc(t('openFromHere')) + '</button>' + (code !== hub ? '<button class="btn xs ok" id="ac-to">' + hub + ' ↔ ' + code + '</button>' : '') + loungeFoot + '</div>';
     this.elAirportCard.classList.remove('hidden');
     document.getElementById('ac-close').onclick = function () { self.inspectedAirport = null; self.map.selectedAirport = null; self.elAirportCard.classList.add('hidden'); self.renderMapOverlays(); };
     document.getElementById('ac-from').onclick = function () { self.activeTab = 'routes'; self.drawerOpen = true; self.routeBuilder.open = true; self.routeBuilder.from = code; self.routeBuilder.to = top[0] ? top[0].code : 'LHR'; self.renderRail(); self.renderDrawer(); };
     var bt = document.getElementById('ac-to'); if (bt) bt.onclick = function () { self.activeTab = 'routes'; self.drawerOpen = true; self.routeBuilder.open = true; self.routeBuilder.from = hub; self.routeBuilder.to = code; self.renderRail(); self.renderDrawer(); };
-    var bl = document.getElementById('ac-lg'); if (bl) bl.onclick = function () { var r = self.sim.upgradeLounge(code, 'lounge'); if (r.ok) { self.toast(t('loungeBought', { code: code }), 'ok'); self.renderAll(); } else self.toast(t('notEnoughCash'), 'warn'); };
+    var bl = document.getElementById('ac-lg'); if (bl) bl.onclick = function () { var r = self.sim.upgradeLounge(code, 'lounge'); if (r.ok) { self.toast(t('loungeBought', { code: code }), 'ok'); self.renderAll(); } else self.toast(t((r && r.reason) || 'notEnoughCash'), 'warn'); };
     var bgc = document.getElementById('ac-gt-c'); if (bgc) bgc.onclick = function () { var r = self.sim.setStationGateMode(code, 'contact'); if (!r.ok) self.toast(t(r.reason || 'notEnoughCash'), 'warn'); else if (r.cost > 0) self.toast(code + ' ' + t('gateContact') + ' (-' + fmtCompactMoney(r.cost) + ')', 'ok'); self.renderAirportCard(code); self.renderTopHud(); if (self.activeTab === 'ops') self.renderOpsTab(); };
     var bgr = document.getElementById('ac-gt-r'); if (bgr) bgr.onclick = function () { self.sim.setStationGateMode(code, 'remote'); self.renderAirportCard(code); if (self.activeTab === 'ops') self.renderOpsTab(); };
     this.elAirportCard.querySelectorAll('[data-op]').forEach(function (row) { row.onclick = function () { var p = row.getAttribute('data-op').split('|'); self.activeTab = 'routes'; self.drawerOpen = true; self.routeBuilder.open = true; self.routeBuilder.from = p[0]; self.routeBuilder.to = p[1]; self.renderRail(); self.renderDrawer(); }; });
@@ -2190,7 +2297,7 @@ window.FL = window.FL || {};
     var s1 = s.routes.length > 0, s2 = s.fleet.some(function (ac) { return ac.assignments.length > 0; }), s3 = !s.clock.paused || s.clock.day > 1;
     if (s1 && s2 && s3) { this.elQuickStart.classList.add('hidden'); return; }
     var self = this;
-    this.elQuickStart.innerHTML = '<div class="qs-head"><b>' + esc(t('quickStartTitle')) + '</b><button class="icon-btn xs" id="qs-x">' + ICONS.close + '</button></div><div class="qs-step' + (s1 ? ' done' : '') + '">' + esc(t('qs1')) + '</div><div class="qs-step' + (s2 ? ' done' : '') + '">' + esc(t('qs2')) + '</div><div class="qs-step' + (s3 ? ' done' : '') + '">' + esc(t('qs3')) + '</div>';
+    this.elQuickStart.innerHTML = '<div class="qs-head"><b>' + esc(t('quickStartTitle')) + '</b><button class="icon-btn xs" id="qs-x" title="' + esc(t('close')) + '" aria-label="' + esc(t('close')) + '">' + ICONS.close + '</button></div><div class="qs-step' + (s1 ? ' done' : '') + '">' + esc(t('qs1')) + '</div><div class="qs-step' + (s2 ? ' done' : '') + '">' + esc(t('qs2')) + '</div><div class="qs-step' + (s3 ? ' done' : '') + '">' + esc(t('qs3')) + '</div>';
     this.elQuickStart.classList.remove('hidden');
     document.getElementById('qs-x').onclick = function () { s.quickStartDismissed = true; self.sim.save(); self.elQuickStart.classList.add('hidden'); };
   };
