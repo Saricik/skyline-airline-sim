@@ -1,0 +1,434 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { FastForward, Play, Square, X } from 'lucide-react';
+import { fmtCompactMoney, fmtNum } from '../../i18n/i18n';
+import { useSimStore, useT } from '../../store/useSimStore';
+import type { SkipProgressPayload, StructuredNewsPayload } from '../../worker/protocol';
+
+export interface SkipWeeksModalProps {
+  onClose: () => void;
+  onLockChange?: (locked: boolean) => void;
+}
+
+type WeekRow = SkipProgressPayload['lastWeekSummary'];
+
+function CashTrendChart({ rows }: { rows: WeekRow[] }) {
+  const w = 360;
+  const h = 132;
+  const padL = 8;
+  const padR = 8;
+  const padT = 18;
+  const padB = 18;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+
+  const minC = Math.min(...rows.map((r) => r.cash));
+  const maxC = Math.max(...rows.map((r) => r.cash));
+  const span = Math.max(100000, maxC - minC);
+
+  const pts = rows.map((r, i) => {
+    const x = rows.length > 1 ? padL + (i / (rows.length - 1)) * plotW : w / 2;
+    const y = padT + plotH - ((r.cash - minC) / span) * plotH;
+    return { x, y, cash: r.cash, week: r.week };
+  });
+
+  const lineD = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+  const areaD =
+    pts.length > 1
+      ? `${lineD} L ${pts[pts.length - 1].x.toFixed(1)} ${(padT + plotH).toFixed(1)} L ${pts[0].x.toFixed(1)} ${(padT + plotH).toFixed(1)} Z`
+      : '';
+
+  const last = rows[rows.length - 1];
+
+  return (
+    <svg
+      viewBox={`0 0 ${w} ${h}`}
+      className="fin-canvas"
+      style={{ width: '100%', height: 132, background: 'var(--bg-subtle)' }}
+      role="img"
+      aria-label="Weekly cash trend chart"
+    >
+      <text x={10} y={12} fill="var(--accent)" fontSize={9.5} fontWeight={700} fontFamily="Consolas, monospace">
+        CASH {fmtCompactMoney(last.cash)}
+      </text>
+      <text x={w - 10} y={12} textAnchor="end" fill="var(--text-muted)" fontSize={8.5} fontFamily="Consolas, monospace">
+        {fmtCompactMoney(minC)} – {fmtCompactMoney(maxC)}
+      </text>
+      {areaD && <path d={areaD} fill="var(--accent-soft)" />}
+      {pts.length > 1 && (
+        <path d={lineD} fill="none" stroke="var(--accent)" strokeWidth={2} strokeLinejoin="round" />
+      )}
+      {pts.map((p) => (
+        <circle key={p.week} cx={p.x} cy={p.y} r={2.4} fill="var(--accent)" />
+      ))}
+    </svg>
+  );
+}
+
+function ProfitTrendChart({ rows }: { rows: WeekRow[] }) {
+  const w = 360;
+  const h = 132;
+  const padL = 8;
+  const padR = 8;
+  const padT = 18;
+  const padB = 14;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  const zeroY = padT + plotH * 0.65;
+
+  const maxAbs = Math.max(
+    10000,
+    ...rows.map((r) => Math.max(Math.abs(r.rev), Math.abs(r.profit))),
+  );
+  const scalePos = (plotH * 0.6) / maxAbs;
+  const scaleNeg = (plotH * 0.3) / maxAbs;
+  const step = plotW / Math.max(1, rows.length);
+  const bw = Math.max(3, Math.min(14, step * 0.36));
+
+  return (
+    <svg
+      viewBox={`0 0 ${w} ${h}`}
+      className="fin-canvas"
+      style={{ width: '100%', height: 132, background: 'var(--bg-subtle)' }}
+      role="img"
+      aria-label="Weekly revenue and profit chart"
+    >
+      <text x={10} y={12} fill="var(--accent)" fontSize={9.2} fontWeight={700} fontFamily="Consolas, monospace">
+        REV
+      </text>
+      <text x={42} y={12} fill="var(--green)" fontSize={9.2} fontWeight={700} fontFamily="Consolas, monospace">
+        PROFIT
+      </text>
+      <line x1={padL} y1={zeroY} x2={w - padR} y2={zeroY} stroke="var(--border-strong)" strokeWidth={1} />
+      {rows.map((r, i) => {
+        const x = padL + i * step + step * 0.14;
+        const revH = Math.max(1, r.rev * scalePos);
+        const isPos = r.profit >= 0;
+        const profH = Math.max(1.5, Math.abs(r.profit) * (isPos ? scalePos : scaleNeg));
+        return (
+          <g key={r.week}>
+            <rect
+              x={x}
+              y={zeroY - revH}
+              width={bw}
+              height={revH}
+              fill="var(--accent)"
+              opacity={0.35}
+              rx={1}
+            />
+            <rect
+              x={x + bw + 1.5}
+              y={isPos ? zeroY - profH : zeroY}
+              width={bw}
+              height={profH}
+              fill={isPos ? 'var(--green)' : 'var(--red)'}
+              rx={1}
+            />
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+export function SkipWeeksModal({ onClose, onLockChange }: SkipWeeksModalProps) {
+  const t = useT();
+  const lang = useSimStore((s) => s.lang);
+  const gameState = useSimStore((s) => s.gameState);
+  const globalRank = useSimStore((s) => s.globalRank);
+  const skipProgress = useSimStore((s) => s.skipProgress);
+  const skipWeeks = useSimStore((s) => s.skipWeeks);
+  const togglePause = useSimStore((s) => s.togglePause);
+  const clearSkipProgress = useSimStore((s) => s.clearSkipProgress);
+
+  const [weeksToSkip, setWeeksToSkip] = useState<number>(4);
+  const [pauseOnCrisis, setPauseOnCrisis] = useState<boolean>(true);
+  const [running, setRunning] = useState<boolean>(false);
+  const [cancelled, setCancelled] = useState<boolean>(false);
+  const [rows, setRows] = useState<WeekRow[]>([]);
+  const [digest, setDigest] = useState<StructuredNewsPayload[]>([]);
+  const startCashRef = useRef<number>(gameState?.airline.cash ?? 0);
+  const startRankRef = useRef<number>(globalRank || 1);
+  const lastWeekSeenRef = useRef<number>(-1);
+
+  useEffect(() => {
+    onLockChange?.(running);
+  }, [running, onLockChange]);
+
+  useEffect(() => {
+    return () => {
+      onLockChange?.(false);
+    };
+  }, [onLockChange]);
+
+  // Stream SKIP_PROGRESS strictly ONCE per simulated week (no per-day DOM teardown!)
+  useEffect(() => {
+    if (!skipProgress) return;
+    const summary = skipProgress.lastWeekSummary;
+    if (summary && summary.week !== lastWeekSeenRef.current) {
+      lastWeekSeenRef.current = summary.week;
+      setRows((prev) => {
+        if (prev.some((r) => r.week === summary.week)) return prev;
+        return [...prev, summary];
+      });
+      if (summary.events?.length) {
+        setDigest((prev) => [...summary.events, ...prev].slice(0, 10));
+      }
+    }
+    if (skipProgress.done || skipProgress.crisisHit) {
+      setRunning(false);
+      if (skipProgress.crisisHit) {
+        onClose();
+      }
+    }
+  }, [skipProgress, onClose]);
+
+  const totals = useMemo(() => {
+    let rev = 0;
+    let profit = 0;
+    let pax = 0;
+    let lfSum = 0;
+    let otpSum = 0;
+    for (const r of rows) {
+      rev += r.rev;
+      profit += r.profit;
+      pax += r.pax || 0;
+      lfSum += r.avgLF;
+      otpSum += r.otp;
+    }
+    return {
+      rev,
+      profit,
+      pax,
+      avgLF: rows.length ? Math.round(lfSum / rows.length) : 0,
+      avgOTP: rows.length ? Math.round(otpSum / rows.length) : 0,
+    };
+  }, [rows]);
+
+  const handleStart = () => {
+    clearSkipProgress();
+    setRows([]);
+    setDigest([]);
+    setCancelled(false);
+    lastWeekSeenRef.current = -1;
+    startCashRef.current = gameState?.airline.cash ?? 0;
+    startRankRef.current = globalRank || 1;
+    setRunning(true);
+    skipWeeks(weeksToSkip, pauseOnCrisis);
+  };
+
+  const handleCancel = () => {
+    setCancelled(true);
+    setRunning(false);
+    togglePause(true);
+  };
+
+  const handleClose = () => {
+    clearSkipProgress();
+    onClose();
+  };
+
+  const currentCash = rows.length ? rows[rows.length - 1].cash : (gameState?.airline.cash ?? 0);
+  const cashDelta = currentCash - startCashRef.current;
+  const endRank = rows.length ? rows[rows.length - 1].rank : (globalRank || 1);
+  const completedWeeks = skipProgress?.completedWeeks ?? rows.length;
+  const totalWeeks = skipProgress?.totalWeeks ?? weeksToSkip;
+  const progressPct = totalWeeks > 0 ? Math.min(100, Math.round((completedWeeks / totalWeeks) * 100)) : 0;
+
+  return (
+    <div className="modal-card skip-modal">
+      <div className="modal-head">
+        <h3 style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+          <FastForward size={16} />
+          <span>{t('skipTitle')}</span>
+        </h3>
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={handleClose}
+          disabled={running}
+          title={t('close')}
+          aria-label={t('close')}
+        >
+          <X size={15} />
+        </button>
+      </div>
+
+      <p className="muted small">{t('skipDesc')}</p>
+
+      <div className="skip-controls">
+        <label className="slider-one">
+          <span>
+            {t('skipWeeksLabel')}: <b className="mono">{weeksToSkip}</b>
+          </span>
+          <input
+            type="range"
+            min={1}
+            max={24}
+            value={weeksToSkip}
+            disabled={running}
+            onChange={(e) => setWeeksToSkip(Number(e.target.value))}
+          />
+        </label>
+        <div className="chip-row">
+          {[1, 4, 8, 12, 24].map((n) => (
+            <button
+              key={n}
+              type="button"
+              className={`chip-btn${weeksToSkip === n ? ' active' : ''}`}
+              disabled={running}
+              onClick={() => setWeeksToSkip(n)}
+            >
+              {n}
+              {t('weekShort')}
+            </button>
+          ))}
+        </div>
+        <label className="toggle-row">
+          <input
+            type="checkbox"
+            checked={pauseOnCrisis}
+            disabled={running}
+            onChange={(e) => setPauseOnCrisis(e.target.checked)}
+          />
+          <span>{t('skipPauseCrisis')}</span>
+        </label>
+      </div>
+
+      {(running || rows.length > 0 || cancelled) && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <div className="bar-track">
+            <div className="bar-fill good" style={{ width: `${progressPct}%` }} />
+          </div>
+          <div className="sub mono">
+            {cancelled
+              ? t('skipCancelled')
+              : skipProgress?.done
+                ? t('skipDone')
+                : t('skipRunning', { cur: Math.min(totalWeeks, completedWeeks + (running ? 1 : 0)), tot: totalWeeks })}
+          </div>
+        </div>
+      )}
+
+      {rows.length > 0 && (
+        <>
+          <div className="skip-kpi-grid mono">
+            <div className="kpi">
+              <span className="lbl">{t('skipTotalRev')}</span>
+              <b>{fmtCompactMoney(totals.rev)}</b>
+            </div>
+            <div className="kpi">
+              <span className="lbl">{t('skipTotalProfit')}</span>
+              <b className={totals.profit >= 0 ? 'pos' : 'neg'}>
+                {totals.profit >= 0 ? '+' : ''}
+                {fmtCompactMoney(totals.profit)}
+              </b>
+            </div>
+            <div className="kpi">
+              <span className="lbl">{t('skipTotalPax')}</span>
+              <b>{fmtNum(totals.pax)}</b>
+            </div>
+            <div className="kpi">
+              <span className="lbl">{t('skipAvgLfOtp')}</span>
+              <b>
+                {totals.avgLF}% / {totals.avgOTP}%
+              </b>
+            </div>
+            <div className="kpi">
+              <span className="lbl">{t('skipCashDelta')}</span>
+              <b className={cashDelta >= 0 ? 'pos' : 'neg'}>
+                {cashDelta >= 0 ? '+' : ''}
+                {fmtCompactMoney(cashDelta)}
+              </b>
+            </div>
+            <div className="kpi">
+              <span className="lbl">{t('skipRankDelta')}</span>
+              <b>
+                #{startRankRef.current} → #{endRank}
+              </b>
+            </div>
+          </div>
+
+          <div className="skip-charts-grid">
+            <div className="sc-box">
+              <div className="card-title">{lang === 'tr' ? 'Haftalık Kâr & Gelir' : 'Weekly Revenue & Profit'}</div>
+              <ProfitTrendChart rows={rows} />
+            </div>
+            <div className="sc-box">
+              <div className="card-title">{lang === 'tr' ? 'Nakit Akışı Trendi' : 'Cash Balance Trend'}</div>
+              <CashTrendChart rows={rows} />
+            </div>
+          </div>
+
+          {digest.length > 0 && (
+            <div className="skip-digest">
+              <div className="card-title">{t('skipDigestTitle')}</div>
+              {digest.slice(0, 6).map((ev, idx) => (
+                <div className="sd-item" key={`${ev.day}_${idx}`}>
+                  <b className="mono">
+                    {t('dayShortPrefix')}
+                    {ev.day}
+                  </b>{' '}
+                  {lang === 'en' ? ev.en || ev.tr || ev.key : ev.tr || ev.en || ev.key}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="wk-table-wrap">
+            <table className="wk-table">
+              <thead>
+                <tr>
+                  <th>{t('colWeek')}</th>
+                  <th>{t('colRev')}</th>
+                  <th>{t('colCost')}</th>
+                  <th>{t('colProfit')}</th>
+                  <th>{t('colLf')}</th>
+                  <th>{t('colOtp')}</th>
+                  <th>{t('colMacro')}</th>
+                  <th>{t('colCash')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((w) => (
+                  <tr key={w.week}>
+                    <td className="mono">W{w.week}</td>
+                    <td className="mono">{fmtCompactMoney(w.rev)}</td>
+                    <td className="mono">{fmtCompactMoney(w.cost || 0)}</td>
+                    <td className={`mono ${w.profit >= 0 ? 'pos' : 'neg'}`}>
+                      {fmtCompactMoney(w.profit)}
+                    </td>
+                    <td className="mono">{w.avgLF}%</td>
+                    <td className="mono">{w.otp}%</td>
+                    <td className="mono">{Math.round((w.macroIndex || 1) * 100)}</td>
+                    <td className="mono">{fmtCompactMoney(w.cash)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
+      <div className="modal-foot">
+        {running ? (
+          <button type="button" className="btn danger-ghost" onClick={handleCancel}>
+            <Square size={12} />
+            {t('skipCancel')}
+          </button>
+        ) : (
+          <>
+            <button type="button" className="btn ghost" onClick={handleClose}>
+              {t('skipClose')}
+            </button>
+            <button type="button" className="btn primary" onClick={handleStart}>
+              <Play size={12} />
+              {t('skipStart')}
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default SkipWeeksModal;

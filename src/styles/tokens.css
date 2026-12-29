@@ -1,0 +1,98 @@
+/* ==========================================================================
+   SkyLine Design Tokens — Swiss Aviation Cartography & PC Strategy Palette
+   Light Atlas (default) + Dark Slate, plus responsive & mobile safe-area tokens
+   ========================================================================== */
+
+:root,
+[data-theme="light"] {
+  --bg-deep: #c5d7e7;
+  --bg-bar: #ffffff;
+  --bg-panel: #f7f9fb;
+  --bg-card: #ffffff;
+  --bg-subtle: #edf1f5;
+  --bg-hover: #e6ecf2;
+  --border: #d2dbe5;
+  --border-strong: #9fb2c7;
+  --text: #142030;
+  --text-muted: #5a6a7d;
+  --accent: #1d4f91;
+  --accent-hover: #163d72;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(29, 79, 145, 0.10);
+  --green: #1c7c54;
+  --green-soft: rgba(28, 124, 84, 0.10);
+  --amber: #b4690e;
+  --amber-soft: rgba(180, 105, 14, 0.11);
+  --red: #b83232;
+  --red-soft: rgba(184, 50, 50, 0.10);
+  --shadow: 0 2px 10px rgba(20, 32, 48, 0.10);
+  --shadow-lg: 0 12px 36px rgba(20, 32, 48, 0.18);
+  --backdrop: rgba(20, 32, 48, 0.42);
+  --scroll-track: #eef2f6;
+  --scroll-thumb: #b7c4d3;
+  --tag-high-bg: rgba(194, 59, 43, 0.12);
+  --tag-high-border: rgba(194, 59, 43, 0.45);
+  --tag-high-fg: #b83232;
+  --tag-mid-bg: rgba(217, 119, 6, 0.12);
+  --tag-mid-border: rgba(217, 119, 6, 0.45);
+  --tag-mid-fg: #b45309;
+  --tag-low-bg: rgba(43, 122, 155, 0.12);
+  --tag-low-border: rgba(43, 122, 155, 0.42);
+  --tag-low-fg: #1e607b;
+  --dot-ap-high: #c23b2b;
+  --dot-ap-mid: #d97706;
+  --dot-ap-low: #2b7a9b;
+  --hud-h: 46px;
+  --ticker-h: 26px;
+  --rail-w: 62px;
+  --drawer-w: 382px;
+  --bottom-bar-h: 56px;
+  --touch-target: 44px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --sheet-peek: 22dvh;
+  --sheet-half: 52dvh;
+  --sheet-full: 88dvh;
+}
+
+[data-theme="dark"] {
+  --bg-deep: #111821;
+  --bg-bar: #161c24;
+  --bg-panel: #1a212b;
+  --bg-card: #202834;
+  --bg-subtle: #252e3c;
+  --bg-hover: #2c3646;
+  --border: #313c4b;
+  --border-strong: #4a596d;
+  --text: #e6ecf2;
+  --text-muted: #93a1b2;
+  --accent: #5b9bd5;
+  --accent-hover: #73ade0;
+  --accent-fg: #0e141b;
+  --accent-soft: rgba(91, 155, 213, 0.14);
+  --green: #3d9970;
+  --green-soft: rgba(61, 153, 112, 0.15);
+  --amber: #c98a32;
+  --amber-soft: rgba(201, 84, 50, 0.16);
+  --red: #c95454;
+  --red-soft: rgba(201, 84, 84, 0.16);
+  --shadow: 0 2px 12px rgba(0, 0, 0, 0.32);
+  --shadow-lg: 0 16px 42px rgba(0, 0, 0, 0.55);
+  --backdrop: rgba(6, 10, 15, 0.62);
+  --scroll-track: #161c24;
+  --scroll-thumb: #3b4758;
+  --tag-high-bg: rgba(224, 90, 71, 0.16);
+  --tag-high-border: rgba(224, 90, 71, 0.45);
+  --tag-high-fg: #f08474;
+  --tag-mid-bg: rgba(229, 154, 36, 0.16);
+  --tag-mid-border: rgba(229, 154, 36, 0.45);
+  --tag-mid-fg: #f2b756;
+  --tag-low-bg: rgba(74, 163, 199, 0.16);
+  --tag-low-border: rgba(74, 163, 199, 0.45);
+  --tag-low-fg: #78c3e0;
+  --dot-ap-high: #e05a47;
+  --dot-ap-mid: #e59a24;
+  --dot-ap-low: #4aa3c7;
+}
