@@ -57,6 +57,12 @@ export interface AirportRef {
   landingFee: number;
   slotFee: number;
   taxPerPax: number;
+  /** Optional Phase 2 airport elevation in meters (used for hot-and-high takeoff perf) */
+  elevM?: number;
+  /** Optional Phase 2 IATA slot level (1 = open, 2 = facilitated, 3 = coordinated) */
+  slotLevel?: SlotLevel;
+  /** Optional Phase 2 flag for island/water-separated airports with no HSR competition */
+  isIsland?: boolean;
 }
 
 export interface CabinLayoutSpec {
@@ -98,6 +104,16 @@ export interface AircraftTypeRef {
   inProductionFrom?: number;
   inProductionTo?: number | null;
   familyId?: string;
+  ccqGroup?: string;
+  silhouetteType?: string;
+  engineCount?: 1 | 2 | 3 | 4;
+  mtowKg?: number;
+  oewKg?: number;
+  maxFuelKg?: number;
+  maxPayloadKg?: number;
+  steepApproach?: boolean;
+  doubleDeck?: boolean;
+  p2fTargetId?: string;
 }
 
 export interface EngineSpecRef {
@@ -107,6 +123,8 @@ export interface EngineSpecRef {
   maintMult: number;
   noisePenalty: number;
   priceDelta: number;
+  thrustMult?: number;
+  hotHighRating?: number;
 }
 
 export interface WaveDef {
@@ -133,7 +151,11 @@ export interface DirectorDef {
 
 export interface CabinConfig {
   eco: number;
+  /** Optional Phase 2 Premium Economy seat count (1.35 cabin units/seat) */
+  premEco?: number;
   biz: number;
+  /** Optional Phase 2 Euro-Business seat count (1.5 cabin units/seat, 1-day curtain refit) */
+  euroBiz?: boolean;
   first: number;
   lavatories: number;
   comfort: 'lcc' | 'std' | 'premium' | string;
@@ -293,6 +315,8 @@ export interface RouteDayStats {
   marketShare: number;
   otpPct: number;
   avgDelayMin: number;
+  /** Optional Phase 2 passenger leakage & capture attribution */
+  leakage?: MarketLeakageBreakdown;
 }
 
 export interface Route {
@@ -302,12 +326,20 @@ export interface Route {
   distKm: number;
   fares: RouteFares;
   lastDayStats: RouteDayStats;
+  /** Optional Phase 2 booking-curve RM policy */
+  rmPolicy?: RmPolicy;
+  /** Optional Phase 2 overbooking percentage (0 | 2 | 5) */
+  overbookingPct?: OverbookingPct;
+  /** Optional Phase 2 cargo rate multiplier */
+  cargoRateMult?: number;
 }
 
 export interface Assignment {
   routeId: string;
   freqPerDay: number;
   wave: WaveId;
+  /** Optional Phase 2 departure hour override (0-23) */
+  depHour?: number;
 }
 
 export interface Aircraft {
@@ -326,6 +358,8 @@ export interface Aircraft {
   flightHours: number;
   fhSinceA: number;
   fhSinceC: number;
+  /** Optional Phase 2 flight hours since structural D-Check (due every 22,000 FH) */
+  fhSinceD?: number;
   groundedDays: number;
   cabin: CabinConfig;
   configured: boolean;
@@ -334,6 +368,17 @@ export interface Aircraft {
   lastCrewMode: CrewMode | string;
   lastDelayMin: number;
   weeklyMaintDay: number;
+  /** Optional Phase 2 dry lease contract term & expiration */
+  leaseTermMonths?: DryLeaseTermMonths;
+  leaseDaysLeft?: number;
+  leaseStartDay?: number;
+  leaseAutoRenew?: boolean;
+  /** Optional Phase 2 sub-fleet group membership */
+  fleetGroupId?: string;
+  /** Optional Phase 2 multi-leg closed rotations */
+  rotations?: RotationChain[];
+  /** Optional Phase 2 pending P2F freighter conversion */
+  p2fPending?: { targetTypeId: string; daysLeft: number; costPaid: number } | null;
 }
 
 export interface AircraftOrder {
@@ -689,6 +734,24 @@ export interface GameState {
   quickStartDismissed: boolean;
   totalPaxAllTime: number;
   _deepDays?: number;
+  /** Optional Phase 2 IATA hourly slot portfolios keyed by airport code */
+  slotPortfolios?: Record<string, SlotPortfolio>;
+  /** Optional Phase 2 terminal/contact-gate co-investments keyed by airport code */
+  terminalCoInvestments?: Record<string, TerminalCoInvestment>;
+  /** Optional Phase 2 sub-fleet groups and policy templates */
+  fleetGroups?: FleetGroup[];
+  /** Optional Phase 2 MRO hangar bases keyed by airport code */
+  mroHangars?: Record<string, MroHangar>;
+  /** Optional Phase 2 active secondary operating bases */
+  secondaryBases?: string[];
+  /** Optional Phase 2 corporate bonds issued at AA/AAA ratings */
+  bonds?: CorporateBond[];
+  /** Optional Phase 2 OEM manufacturer cumulative order counts */
+  oemOrdersByMfr?: Record<string, number>;
+  /** Optional Phase 2 stored equity/retained earnings anchor for exact BS */
+  initialEquity?: number;
+  /** Optional Phase 2 cumulative retained earnings / capital contributions */
+  retainedEarnings?: number;
 }
 
 export interface DemandBreakdown {
@@ -958,3 +1021,266 @@ export interface AssignmentRef {
   freqPerDay: number;
   wave: WaveId;
 }
+
+// ===================== PHASE 2 DOMAIN INTERFACES =====================
+
+export type SlotLevel = 1 | 2 | 3;
+export type RmPolicy = 'yield' | 'balanced' | 'load';
+export type OverbookingPct = 0 | 2 | 5;
+export type DryLeaseTermMonths = 6 | 12 | 24 | 48;
+export type RotationPattern = 'triangle' | 'tag_on' | 'w_pattern' | 'custom';
+
+export interface TakeoffPerformanceResult {
+  requiredRunwayM: number;
+  availableRunwayM: number;
+  airportElevM: number;
+  densityAltM: number;
+  mtowKg: number;
+  oewKg: number;
+  tripFuelKg: number;
+  requestedPayloadKg: number;
+  maxTakeoffPayloadKg: number;
+  payloadCapPct: number;
+  maxPaxCapped: number;
+  allowed: boolean;
+  reason?: 'runwayTooShort' | 'rangeExceeded' | 'hotHighLimited' | 'steepApproachRequired';
+}
+
+export interface P2FConversionQuote {
+  ok: boolean;
+  reason?: 'alreadyFreighter' | 'noConversionProgram' | 'notOwned' | 'alreadyPending';
+  sourceTypeId: string;
+  targetTypeId: string | null;
+  cost: number;
+  downtimeDays: number;
+}
+
+export interface OemStanding {
+  manufacturer: string;
+  fleetCount: number;
+  cumulativeOrders: number;
+  volumeDiscountPct: number;
+  priorityLeadDaysBonus: number;
+  optionRights: number;
+  tier: 'standard' | 'preferred' | 'strategic' | 'launch_partner';
+}
+
+export interface HsrCorridorDef {
+  from: string;
+  to: string;
+  railMinutes: number;
+  railFareUsd: number;
+  railFreqPerDay: number;
+}
+
+export interface CatchmentOffer {
+  kind: 'player_direct' | 'player_1stop' | 'rival_direct' | 'rival_1stop' | 'hsr' | 'ground';
+  airportFrom: string;
+  airportTo: string;
+  fareUsd: number;
+  accessMin: number;
+  flightOrRailMin: number;
+  connWaitMin: number;
+  comfort: number;
+  loyaltyBonus: number;
+  utility: number;
+  share: number;
+}
+
+export interface MarketLeakageBreakdown {
+  captured: {
+    directLocal: number;
+    ownHubFeed: number;
+    allianceFeed: number;
+    contractBlock: number;
+  };
+  leaked: {
+    nonstopRivals: number;
+    oneStopRivalHubs: number;
+    siblingCatchment: number;
+    highSpeedRail: number;
+    pricedOutOrSpilled: number;
+  };
+  totalAddressableMarket: number;
+}
+
+export interface SlotPortfolio {
+  airportCode: string;
+  slotLevel: SlotLevel;
+  /** Number of owned/leased weekly slot pairs per UTC hour (length 24) */
+  ownedHourly: number[];
+  /** Number of scheduled flights actually operated per UTC hour in current week (length 24) */
+  usedHourly: number[];
+  /** Total weekly slots leased (sum of ownedHourly) */
+  leasedCostPerSlot: number;
+  /** Whether airport is currently meeting the 80/20 use-it-or-lose-it rule */
+  compliant8020: boolean;
+  /** Weekly utilization ratio (0..1) */
+  weeklyUtilization: number;
+  /** Hours flagged below 80% usage risking revocation */
+  atRiskHours: number[];
+}
+
+export interface TerminalCoInvestment {
+  airportCode: string;
+  extraContactGates: number;
+  totalInvested: number;
+  builtDay: number;
+}
+
+export interface HourlyBankCongestion {
+  hourlyMovements: Uint16Array;
+  hourlyCapacity: number;
+  hourlyOccupancyPct: number[];
+  hourlyDelayProb: number[];
+  peakHour: number;
+  peakOccupancyPct: number;
+}
+
+export interface RotationLeg {
+  from: string;
+  to: string;
+  routeId?: string;
+  distKm: number;
+  depHour?: number;
+  wave?: WaveId;
+}
+
+export interface RotationChain {
+  id: string;
+  name: string;
+  pattern: RotationPattern;
+  homeBase: string;
+  legs: RotationLeg[];
+  freqPerDay: number;
+  wave: WaveId;
+}
+
+export interface RotationValidationResult {
+  valid: boolean;
+  pattern: RotationPattern;
+  isClosedLoop: boolean;
+  totalDistKm: number;
+  totalBlockHours: number;
+  totalTurnaroundMin: number;
+  totalCycleHours: number;
+  maxAllowedHours: number;
+  errors: string[];
+}
+
+export interface FleetGroup {
+  id: string;
+  name: string;
+  typeId: string;
+  cabinTemplate?: CabinConfig;
+  rmPolicy: RmPolicy;
+  overbookingPct: OverbookingPct;
+  retireAtAgeYears?: number;
+  autoReplace?: boolean;
+}
+
+export interface FleetCommonalityResult {
+  familyCounts: Record<string, number>;
+  uniqueFamilies: number;
+  dominantFamily: string | null;
+  fragmentedSubFleets: string[];
+  /** Maintenance & spares cost multiplier (0.88 = -12% savings, up to 1.18 = +18% overhead) */
+  maintCostMult: number;
+  /** Reserve crew buffer ratio (0.08..0.22) */
+  reserveCrewRatio: number;
+  sparesDiscountPct: number;
+}
+
+export interface MroHangar {
+  airportCode: string;
+  narrowBays: number;
+  wideBays: number;
+  totalInvested: number;
+  dailyOpCost: number;
+  builtDay: number;
+}
+
+export interface LeaseBuyoutQuote {
+  ok: boolean;
+  reason?: 'notLeased' | 'notFound';
+  aircraftId: string;
+  termMonths: DryLeaseTermMonths;
+  daysRemaining: number;
+  buyoutPrice: number;
+  earlyReturnPenalty: number;
+  monthlyLease: number;
+}
+
+export interface LeaseExpiryAlert {
+  aircraftId: string;
+  reg: string;
+  typeId: string;
+  daysLeft: number;
+  monthlyLease: number;
+  termMonths: DryLeaseTermMonths;
+}
+
+export interface CorporateBond {
+  id: string;
+  principal: number;
+  couponApr: number;
+  dailyInterest: number;
+  daysLeft: number;
+  totalDays: number;
+  issuedRating: CreditRating | string;
+}
+
+export interface IncomeStatement {
+  periodDays: number;
+  label: string;
+  revenue: {
+    passenger: number;
+    cargo: number;
+    ancillary: number;
+    ffp: number;
+    hedgeFx: number;
+    total: number;
+  };
+  opex: {
+    fuel: number;
+    airportAtc: number;
+    crewMaint: number;
+    deicingDelay: number;
+    amenity: number;
+    overhead: number;
+    leaseRentals: number;
+    totalCashOpex: number;
+  };
+  ebitdar: number;
+  ebitda: number;
+  depreciation: number;
+  ebit: number;
+  interestExpense: number;
+  netIncome: number;
+}
+
+export interface BalanceSheet {
+  assets: {
+    cash: number;
+    fleetBookValue: number;
+    oemDeposits: number;
+    hangarTerminalAssets: number;
+    totalAssets: number;
+  };
+  liabilities: {
+    loans: number;
+    corporateBonds: number;
+    leaseObligationsPV: number;
+    totalLiabilities: number;
+  };
+  equity: {
+    totalEquity: number;
+  };
+  balanced: boolean;
+}
+
+export interface FinancialStatements {
+  incomeStatement: IncomeStatement;
+  balanceSheet: BalanceSheet;
+}
+

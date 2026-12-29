@@ -5,14 +5,18 @@ import {
   Clock,
   Layers,
   Save,
+  Snowflake,
   Trash2,
   Wrench,
   X,
 } from 'lucide-react';
-import { AIRCRAFT_MAP, AIRPORT_MAP } from '../../data';
+import { AIRCRAFT_MAP, AIRPORT_MAP, ENGINE_MAP } from '../../data';
 import { renderSeatMap } from '../../art/aircraftArt';
+import type { CabinConfig as ArtCabinConfig } from '../../data/types';
 import {
   CABIN_OPTS,
+  EURO_BIZ_UNITS,
+  PREM_ECO_UNITS,
   cabinUsedUnits,
   computeRefitCost,
   computeRefitGroundedDays,
@@ -23,7 +27,9 @@ import {
   lavatoryUnitsDelta,
   normalizeCabin,
 } from '../../sim/cabin';
+import { getColdChainKitQuote } from '../../sim/cargo';
 import { computeAircraftCrewPlan } from '../../sim/crew';
+import { computeTakeoffPerformance } from '../../sim/performance';
 import {
   computeTurnaroundBreakdown,
   getRouteGateMode,
@@ -53,8 +59,10 @@ type CabinMode = 'inspect' | 'auto_distance' | 'preserve_old';
 function toCabinPayload(c: CabinConfig): CabinPayload {
   return {
     eco: c.eco,
+    premEco: c.premEco ?? 0,
     biz: c.biz,
     first: c.first,
+    euroBiz: !!c.euroBiz,
     lavatories: c.lavatories,
     comfort: c.comfort,
     pitch: c.pitch,
@@ -111,6 +119,9 @@ export function CabinModal({ payload, onClose }: CabinModalProps) {
   const lang = useSimStore((s) => s.lang);
   const gameState = useSimStore((s) => s.gameState);
   const routePreview = useSimStore((s) => s.routePreview);
+  const worldIntel = useSimStore((s) => s.worldIntel);
+  const requestWorldIntel = useSimStore((s) => s.requestWorldIntel);
+  const installColdChainKit = useSimStore((s) => s.installColdChainKit);
   const updateCabin = useSimStore((s) => s.updateCabin);
   const assignAircraft = useSimStore((s) => s.assignAircraft);
   const moveAircraftRoute = useSimStore((s) => s.moveAircraftRoute);
@@ -237,16 +248,44 @@ export function CabinModal({ payload, onClose }: CabinModalProps) {
   const lavMax = tp ? Math.min(14, Math.max(4, (tp.defaultLavs || 2) + 4)) : 6;
   const lavVal = draft.lavatories ?? tp?.defaultLavs ?? 2;
 
-  const ecoMax = Math.max(draft.eco, Math.floor(availU - draft.biz * 2.2 - draft.first * 4.0));
-  const bizMax = Math.max(draft.biz, Math.floor((availU - draft.eco - draft.first * 4.0) / 2.2));
-  const firstMax = Math.max(draft.first, Math.floor((availU - draft.eco - draft.biz * 2.2) / 4.0));
+  const canEuroBiz = !!tp && !isFreighter && tp.category !== 'wide';
+  const bizW = canEuroBiz && draft.euroBiz ? EURO_BIZ_UNITS : 2.2;
+  const premEcoVal = draft.premEco ?? 0;
 
-  // Refit cost AND Point-of-Decision hangar downtime (2–5 days)
+  const ecoMax = Math.max(
+    draft.eco,
+    Math.floor(availU - premEcoVal * PREM_ECO_UNITS - draft.biz * bizW - draft.first * 4.0),
+  );
+  const premEcoMax = Math.max(
+    premEcoVal,
+    Math.floor((availU - draft.eco - draft.biz * bizW - draft.first * 4.0) / PREM_ECO_UNITS),
+  );
+  const bizMax = Math.max(
+    draft.biz,
+    Math.floor((availU - draft.eco - premEcoVal * PREM_ECO_UNITS - draft.first * 4.0) / bizW),
+  );
+  const firstMax = Math.max(
+    draft.first,
+    Math.floor((availU - draft.eco - premEcoVal * PREM_ECO_UNITS - draft.biz * bizW) / 4.0),
+  );
+
+  // Refit cost AND Point-of-Decision hangar downtime (1d Euro-Biz curtain move, 2–5d hardware refit)
   const isInitialSetup = !ac?.configured;
   const refitCost =
     !tp || isFreighter || isInitialSetup ? 0 : computeRefitCost(tp, ac?.cabin, draft);
   const groundedDays =
     !tp || isFreighter || isInitialSetup ? 0 : computeRefitGroundedDays(tp, ac?.cabin, draft);
+
+  // Takeoff Runway / Hot-and-High Payload Cap Point-of-Decision check
+  const takeoffPerf = useMemo(() => {
+    if (!tp || !ac) return null;
+    const airportCode = route ? route.from : ac.baseCode || gameState?.airline.hubCode || 'IST';
+    const ap = AIRPORT_MAP[airportCode];
+    if (!ap) return null;
+    const eng = ENGINE_MAP[ac.engineId] ?? null;
+    const sectorKm = route ? route.distKm : Math.min(tp.rangeKm * 0.65, 2200);
+    return computeTakeoffPerformance(tp, eng, ap, sectorKm);
+  }, [tp, ac, route, gameState?.airline.hubCode]);
 
   const taBreak = useMemo(() => {
     if (!tp || !gameState) return null;
@@ -273,7 +312,15 @@ export function CabinModal({ payload, onClose }: CabinModalProps) {
 
   const seatMapHtml = useMemo(() => {
     if (!ac) return '';
-    return renderSeatMap(ac.typeId, draft, { lang });
+    const artCab: ArtCabinConfig = {
+      eco: draft.eco,
+      premEco: draft.premEco ?? 0,
+      biz: draft.biz,
+      first: draft.first,
+      euroBiz: draft.euroBiz ? draft.biz : 0,
+      lavatories: draft.lavatories,
+    };
+    return renderSeatMap(ac.typeId, artCab, { lang });
   }, [ac, draft, lang]);
 
   const userTemplates: CabinTemplate[] = useMemo(() => {
@@ -349,10 +396,10 @@ export function CabinModal({ payload, onClose }: CabinModalProps) {
   const usedOtherH = route ? Math.max(0, totalH - newRouteH) : 0;
   const idleRemainH = Math.max(0, Math.round((24 - usedOtherH - newRouteH) * 10) / 10);
 
-  const handleSeatChange = (field: 'eco' | 'biz' | 'first', raw: number) => {
+  const handleSeatChange = (field: 'eco' | 'premEco' | 'biz' | 'first', raw: number) => {
     setDraft((prev) => {
       const next: CabinConfig = { ...prev, [field]: Math.max(0, Math.floor(raw)), templateName: '' };
-      if (next.eco + next.biz + next.first < 1) {
+      if (next.eco + (next.premEco ?? 0) + next.biz + next.first < 1) {
         next[field] = 1;
         toast(t('minOneSeatWarn'), 'warn');
       }
@@ -462,6 +509,11 @@ export function CabinModal({ payload, onClose }: CabinModalProps) {
             {isFreighter ? t('cargoDeckTitle') : t('cabinConfig')}: {tp.name}
           </span>
           <span className="tag blue mono">{ac.reg}</span>
+          {tp.cabinLayout?.doubleDeck && (
+            <span className="tag amber mono">
+              {tp.cabinLayout.doubleDeck === 'hump' ? '747 HUMP' : 'DUAL-DECK'}
+            </span>
+          )}
           {isFreighter && <span className="tag cargo">{t('freighterBadge')}</span>}
           {route && (
             <span className="tag green mono">
@@ -492,7 +544,43 @@ export function CabinModal({ payload, onClose }: CabinModalProps) {
         </div>
       )}
 
-      {/* Point-of-Decision Refit Downtime Banner (2–5 day hangar grounding) */}
+      {/* Point-of-Decision Takeoff Runway / Hot-and-High Payload Cap Badge */}
+      {takeoffPerf && (!takeoffPerf.allowed || takeoffPerf.payloadCapPct < 98 || takeoffPerf.densityAltM > 900) && (
+        <div
+          className={takeoffPerf.allowed ? 'warn-strip small' : 'warn-strip'}
+          data-testid="takeoff-perf-badge"
+          style={{
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            borderColor: takeoffPerf.allowed ? 'var(--amber)' : 'var(--red)',
+            color: takeoffPerf.allowed ? 'var(--amber)' : 'var(--red)',
+            background: takeoffPerf.allowed ? 'var(--amber-soft)' : 'var(--red-soft)',
+          }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <AlertTriangle size={14} style={{ flexShrink: 0 }} />
+            <span>
+              {!takeoffPerf.allowed
+                ? lang === 'tr'
+                  ? `Kalkış / Pist Kısıtı: ${takeoffPerf.reason || 'runwayTooShort'}`
+                  : `Takeoff Limit: ${takeoffPerf.reason || 'runwayTooShort'}`
+                : lang === 'tr'
+                  ? `Yüksek İrtifa / Pist Yük Sınırı (${takeoffPerf.airportElevM}m / DA ${takeoffPerf.densityAltM}m)`
+                  : `Runway / Hot-and-High Payload Cap (${takeoffPerf.airportElevM}m / DA ${takeoffPerf.densityAltM}m)`}
+            </span>
+          </span>
+          <span className="row-gap mono">
+            <span className="tag">
+              RWY {takeoffPerf.requiredRunwayM}/{takeoffPerf.availableRunwayM}m
+            </span>
+            <span className={`tag ${takeoffPerf.payloadCapPct < 85 ? 'low' : 'amber'}`}>
+              {takeoffPerf.payloadCapPct}% MAX{!isFreighter ? ` (${takeoffPerf.maxPaxCapped} pax)` : ''}
+            </span>
+          </span>
+        </div>
+      )}
+
+      {/* Point-of-Decision Refit Downtime Banner (1d Euro-Biz curtain, 2–5d hardware refit) */}
       {!isFreighter && groundedDays > 0 && (
         <div
           className="warn-strip"
@@ -536,6 +624,63 @@ export function CabinModal({ payload, onClose }: CabinModalProps) {
           <span className="tag green mono">0d</span>
         </div>
       )}
+
+      {/* Phase 3.4 Cold-Chain Climate-Controlled ULD Kit Refit Toggle */}
+      {(() => {
+        const kitQuote = getColdChainKitQuote(tp.category === 'wide');
+        const coldChainIds = Array.isArray(worldIntel?.intel?.coldChainAircraftIds)
+          ? (worldIntel.intel.coldChainAircraftIds as string[])
+          : [];
+        const hasColdKit = coldChainIds.includes(ac.id);
+        return (
+          <div
+            className="lf-row"
+            data-testid="cold-chain-kit-card"
+            style={{
+              background: hasColdKit ? 'var(--green-soft)' : 'var(--bg-subtle)',
+              border: `1px solid ${hasColdKit ? 'var(--green)' : 'var(--border)'}`,
+              borderRadius: 5,
+              padding: '6px 10px',
+              flexWrap: 'wrap',
+              gap: 6,
+            }}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.2 }}>
+              <Snowflake size={14} style={{ color: hasColdKit ? 'var(--green)' : 'var(--accent)', flexShrink: 0 }} />
+              <span>
+                <b>{lang === 'tr' ? 'Soğuk Zincir ULD Kiti' : 'Cold-Chain ULD Kit'}</b>{' '}
+                <span className="muted mono small">
+                  ({fmtCompactMoney(kitQuote.cost)} · {kitQuote.downtimeDays}d · +{kitQuote.weightPenaltyKg}kg)
+                </span>
+              </span>
+            </span>
+            {hasColdKit ? (
+              <span className="tag green mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <Check size={11} />
+                {lang === 'tr' ? 'KURULU' : 'INSTALLED'}
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="btn xs primary"
+                onClick={() => {
+                  if (!worldIntel?.intel) requestWorldIntel();
+                  installColdChainKit(ac.id);
+                  toast(
+                    lang === 'tr'
+                      ? `${ac.reg}: Soğuk Zincir ULD kiti kurulumu başlatıldı (${kitQuote.downtimeDays}g).`
+                      : `${ac.reg}: Cold-Chain ULD Kit refit started (${kitQuote.downtimeDays}d downtime).`,
+                    'ok',
+                  );
+                }}
+              >
+                <Snowflake size={11} />
+                {lang === 'tr' ? 'Kiti Kur' : 'Install Kit'} ({fmtCompactMoney(kitQuote.cost)})
+              </button>
+            )}
+          </div>
+        );
+      })()}
 
       {route && taBreak && crewPlan && (
         <div className="assign-freq-box">
@@ -818,7 +963,24 @@ export function CabinModal({ payload, onClose }: CabinModalProps) {
                 />
               </label>
               <label>
-                <span>{t('seatsBiz')}</span>
+                <span>
+                  {lang === 'tr' ? 'Prem. Eko' : 'Prem. Eco'}{' '}
+                  <small className="muted mono">(1.35u)</small>
+                </span>
+                <b className="mono">{premEcoVal}</b>
+                <input
+                  type="range"
+                  min={0}
+                  max={premEcoMax}
+                  value={premEcoVal}
+                  onChange={(e) => handleSeatChange('premEco', Number(e.target.value))}
+                />
+              </label>
+              <label>
+                <span>
+                  {t('seatsBiz')}{' '}
+                  <small className="muted mono">({canEuroBiz && draft.euroBiz ? '1.5u' : '2.2u'})</small>
+                </span>
                 <b className="mono">{draft.biz}</b>
                 <input
                   type="range"
@@ -840,6 +1002,38 @@ export function CabinModal({ payload, onClose }: CabinModalProps) {
                 />
               </label>
             </div>
+
+            {canEuroBiz && (
+              <label
+                className="toggle-row"
+                style={{
+                  background: 'var(--bg-subtle)',
+                  border: '1px solid var(--border)',
+                  borderRadius: 4,
+                  padding: '6px 8px',
+                  justifyContent: 'space-between',
+                }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <input
+                    type="checkbox"
+                    checked={!!draft.euroBiz}
+                    onChange={(e) => handleOptionChange('euroBiz', e.target.checked)}
+                  />
+                  <span>
+                    <b>Euro-Business</b>{' '}
+                    <span className="muted small">
+                      {lang === 'tr'
+                        ? '(Orta koltuk boş, hareketli perde · 1.5u)'
+                        : '(Blocked-middle movable curtain · 1.5u)'}
+                    </span>
+                  </span>
+                </span>
+                <span className="tag blue mono">
+                  {lang === 'tr' ? '1g perde' : '1d refit'}
+                </span>
+              </label>
+            )}
 
             <div className="lav-row">
               <span>

@@ -5,7 +5,17 @@
  * ZERO react, react-dom, DOM, or window.FL dependencies.
  */
 import { haversineKm } from '../sim/geo';
-import type { Airport, RivalScaleSpec, RivalTemplate, RoutePair } from './types';
+import type {
+  Airport,
+  EcosystemCarrier,
+  EcosystemRouteSpec,
+  EcosystemSeedOptions,
+  EcosystemSeedResult,
+  RegionCode,
+  RivalScaleSpec,
+  RivalTemplate,
+  RoutePair,
+} from './types';
 import { hashStr } from './worldData';
 
 export const RIVALS: readonly RivalTemplate[] = [
@@ -395,4 +405,560 @@ export function seedRivalNetworks(
   }
 
   return seeded;
+}
+
+// =====================================================================
+// Phase 2 Step 2.2: 3-Tier Global Carrier Ecosystem (380–550+ Carriers,
+// 30,000+ Routes, 100% Coverage Across All 5,233 Airports)
+// =====================================================================
+
+interface CargoRivalDef {
+  id: string;
+  name: string;
+  iata: string;
+  color: string;
+  hub: string;
+  focusBases: readonly string[];
+  target: number;
+  fleet: number;
+  cash: number;
+}
+
+export const GLOBAL_CARGO_CARRIERS: readonly CargoRivalDef[] = [
+  { id: 'cargo_fdx', name: 'FedEx Global Cargo',    iata: 'FX', color: '#4d148c', hub: 'MEM', focusBases: ['IND', 'ANC', 'CDG', 'CAN'], target: 145, fleet: 120, cash: 95000000 },
+  { id: 'cargo_ups', name: 'UPS Air Express',       iata: '5X', color: '#713f12', hub: 'SDF', focusBases: ['ONT', 'CGN', 'SZX', 'ANC'], target: 135, fleet: 112, cash: 92000000 },
+  { id: 'cargo_dhl', name: 'DHL Aero Express',      iata: 'QY', color: '#ca8a04', hub: 'LEJ', focusBases: ['CVG', 'HKG', 'EMA', 'BAH'], target: 130, fleet: 108, cash: 90000000 },
+  { id: 'cargo_cvx', name: 'Cargolux Meridian',     iata: 'CV', color: '#dc2626', hub: 'LUX', focusBases: ['CGO', 'ORD', 'ANC', 'DXB'], target: 100, fleet: 42,  cash: 72000000 },
+  { id: 'cargo_atl', name: 'Atlas Heavy Air',       iata: '5Y', color: '#1e3a8a', hub: 'MIA', focusBases: ['ORD', 'ANC', 'ICN', 'AMS'], target: 110, fleet: 68,  cash: 76000000 },
+  { id: 'cargo_tkc', name: 'Bosphorus Cargo',       iata: 'TK', color: '#991b1b', hub: 'IST', focusBases: ['FRA', 'PVG', 'NBO', 'MIA'], target: 115, fleet: 54,  cash: 68000000 },
+  { id: 'cargo_qrc', name: 'Al Maha Cargo',         iata: 'QR', color: '#881337', hub: 'DOH', focusBases: ['LUX', 'HKG', 'ORD', 'JNB'], target: 98,  fleet: 44,  cash: 74000000 },
+  { id: 'cargo_ekc', name: 'Horizon SkyCargo',      iata: 'EK', color: '#b45309', hub: 'DXB', focusBases: ['AMS', 'HKG', 'SYD', 'GRU'], target: 96,  fleet: 40,  cash: 72000000 },
+  { id: 'cargo_nca', name: 'Nippon Cargo Lines',    iata: 'KZ', color: '#0369a1', hub: 'NRT', focusBases: ['ANC', 'ORD', 'AMS', 'PVG'], target: 85,  fleet: 28,  cash: 64000000 },
+  { id: 'cargo_cxc', name: 'Victoria Cargo',        iata: 'CX', color: '#0f766e', hub: 'HKG', focusBases: ['ANC', 'ORD', 'DXB', 'FRA'], target: 92,  fleet: 34,  cash: 68000000 },
+  { id: 'cargo_swy', name: 'Silk Way Freight',      iata: '7L', color: '#0284c7', hub: 'GYD', focusBases: ['FRA', 'IST', 'ICN', 'PVG'], target: 84,  fleet: 26,  cash: 52000000 },
+  { id: 'cargo_klc', name: 'NordCargo Express',     iata: 'K4', color: '#1d4f91', hub: 'AMS', focusBases: ['MIA', 'NBO', 'PVG', 'JNB'], target: 90,  fleet: 36,  cash: 58000000 },
+];
+
+const ECO_PALETTE = [
+  '#1d4f91', '#0f766e', '#b83232', '#b4690e', '#4338ca', '#166534',
+  '#9f1239', '#0369a1', '#6d28d9', '#334155', '#c2410c', '#0c4a6e',
+  '#1e40af', '#7f1d1d', '#4d7c0f', '#92400e',
+] as const;
+
+const REGIONAL_SUFFIXES = [
+  'Regional', 'Express', 'Connect', 'Hopper', 'Airlink', 'Commuter', 'Wings', 'Shuttle',
+] as const;
+
+const BUSH_PREFIXES = [
+  'Frontier', 'Coastal', 'Island', 'Highland', 'Bush', 'Nordic', 'Valley', 'Archipelago', 'Horizon', 'Sky',
+] as const;
+
+const ALLIANCE_IDS = ['starline', 'onesky', 'aeroteam'] as const;
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function pickPaxAircraft(distKm: number, minRwM: number, strategy: string): string {
+  if (minRwM < 800) return 'dhc6';
+  if (minRwM < 950) return distKm < 900 ? 'atr42_6s' : 'c408';
+  if (minRwM < 1180) return distKm < 1100 ? 'dh8_q200' : 'c408';
+  if (minRwM < 1400) return distKm < 1300 ? 'atr72' : 'rj85';
+  if (minRwM < 1650) return distKm < 1500 ? 'dh8_q400ng' : 'a220_100';
+  if (distKm < 900) return strategy === 'ulcc' ? 'b38m' : (minRwM < 1950 ? 'e175' : 'a320neo');
+  if (distKm < 2600) return strategy === 'ulcc' ? 'b38m200' : 'a320neo';
+  if (distKm < 5500) return strategy === 'ulcc' ? 'a321neo_hd' : 'a321lr';
+  if (distKm < 8200) return strategy === 'hub_connector' ? 'b789' : 'a321xlr';
+  if (distKm < 13000) return strategy === 'hub_connector' ? 'a359' : 'b789';
+  return 'b77w';
+}
+
+function pickCargoAircraft(distKm: number, minRwM: number): string {
+  if (minRwM < 950) return 'c208f';
+  if (minRwM < 1200) return 'c408f';
+  if (minRwM < 1600) return 'atr72f';
+  if (distKm < 2800) return 'b738f';
+  if (distKm < 5500) return 'b763f';
+  if (distKm < 8200) return 'b777f';
+  return 'b748f';
+}
+
+function pickCommuterAircraft(minRwM: number): string {
+  if (minRwM < 620) return 'bn2';
+  if (minRwM < 820) return 'dhc6';
+  if (minRwM < 980) return 'c408';
+  if (minRwM < 1180) return 'atr42_6s';
+  if (minRwM < 1420) return 'atr72';
+  return 'dh8_q400ng';
+}
+
+function buildFreq(distKm: number, hubPax: number, destPax: number, tier: 1 | 2 | 3): number {
+  const combined = Math.sqrt(Math.max(0.2, hubPax * destPax));
+  if (tier === 3) return distKm < 450 && combined > 0.5 ? 2 : 1;
+  if (tier === 2) {
+    if (distKm < 800 && combined > 4) return 4;
+    if (distKm < 1400 && combined > 2) return 2;
+    return 1;
+  }
+  // Tier 1 trunks carry realistic daily shuttle frequencies (2x–12x/day)
+  if (distKm < 1000 && combined > 28) return 12;
+  if (distKm < 1200 && combined > 18) return 8;
+  if (distKm < 1800 && combined > 10) return 5;
+  if (distKm < 3200 && combined > 6) return 3;
+  if (distKm < 7000 && combined > 4) return 2;
+  return 1;
+}
+
+/**
+ * Generates the full Phase 2 3-Tier Global Carrier Ecosystem (380–550+ airlines,
+ * 30,000+ routes, 100% coverage of all 5,233 airports with ZERO ghost airports).
+ * Runs strictly on demand at new-game creation — zero work on module import!
+ */
+export function seedGlobalEcosystem(
+  airports: readonly Airport[],
+  options: EcosystemSeedOptions = {},
+): EcosystemSeedResult {
+  const tier1Limit = Math.max(0, Math.min(RIVALS.length, Math.floor(options.tier1Count ?? RIVALS.length)));
+  const includeTier2 = options.includeTier2 ?? true;
+  const includeTier3 = options.includeTier3 ?? true;
+  const rng = mulberry32(options.seed ?? 20260401);
+
+  if (airports.length === 0) {
+    return {
+      carriers: [],
+      tier1Count: 0,
+      tier2Count: 0,
+      tier3Count: 0,
+      totalRoutes: 0,
+      coveredAirportCount: 0,
+      uncoveredAirportCodes: [],
+    };
+  }
+
+  const airportMap = new Map<string, Airport>();
+  const byCountry = new Map<string, Airport[]>();
+  const byRegion = new Map<RegionCode, Airport[]>();
+  const grid = new Map<string, Airport[]>();
+  const CELL = 6; // 6-degree spatial buckets for O(1) nearest-hub lookup
+
+  for (let i = 0; i < airports.length; i++) {
+    const a = airports[i];
+    airportMap.set(a.code, a);
+    let cl = byCountry.get(a.country);
+    if (!cl) { cl = []; byCountry.set(a.country, cl); }
+    cl.push(a);
+    let rl = byRegion.get(a.region);
+    if (!rl) { rl = []; byRegion.set(a.region, rl); }
+    rl.push(a);
+    const gx = Math.floor((a.lon + 180) / CELL);
+    const gy = Math.floor((a.lat + 90) / CELL);
+    const gk = `${gx}_${gy}`;
+    let gl = grid.get(gk);
+    if (!gl) { gl = []; grid.set(gk, gl); }
+    gl.push(a);
+  }
+
+  // Pre-sort airports globally & per country by traffic descending
+  const sortedGlobal = airports
+    .slice()
+    .sort((a, b) => (b.annualPaxM - a.annualPaxM) || (b.pop * b.gdp - a.pop * a.gdp));
+  const topGlobal = sortedGlobal.slice(0, 420);
+  const topMid = sortedGlobal.slice(0, 950);
+
+  for (const [, list] of byCountry) {
+    list.sort((a, b) => (b.annualPaxM - a.annualPaxM) || (b.trafficTier - a.trafficTier));
+  }
+  for (const [, list] of byRegion) {
+    list.sort((a, b) => (b.annualPaxM - a.annualPaxM) || (b.trafficTier - a.trafficTier));
+  }
+
+  const covered = new Set<string>();
+  const carriers: EcosystemCarrier[] = [];
+  let totalRoutes = 0;
+
+  const pushRoute = (
+    c: EcosystemCarrier,
+    seen: Set<string>,
+    from: string,
+    to: string,
+    freq: number,
+    aircraftTypeId: string,
+    isCargo = false,
+  ): boolean => {
+    if (!from || !to || from === to) return false;
+    const pk = from < to ? `${from}_${to}` : `${to}_${from}`;
+    if (seen.has(pk)) return false;
+    seen.add(pk);
+    c.routes.push({ from, to, freq, aircraftTypeId, ...(isCargo ? { isCargo: true } : {}) });
+    covered.add(from);
+    covered.add(to);
+    totalRoutes += 1;
+    return true;
+  };
+
+  // ==================== TIER 1: GLOBAL MAJORS + CARGO INTEGRATORS ====================
+  let tier1Actual = 0;
+  for (let idx = 0; idx < tier1Limit; idx++) {
+    const src = RIVALS[idx];
+    const sc = RIVAL_SCALE[src.id];
+    const hubCode = airportMap.has(src.hub) ? src.hub : topGlobal[idx % topGlobal.length].code;
+    const hubAp = airportMap.get(hubCode)!;
+    const baseTarget = sc ? sc.target : 12;
+    // Scale Tier-1 majors authentically into 150–780 route networks
+    const scaledTarget = baseTarget >= 45
+      ? Math.min(780, Math.round(baseTarget * 9.0))
+      : baseTarget >= 20
+        ? Math.min(500, Math.round(baseTarget * 11.0))
+        : Math.min(280, Math.max(150, Math.round(baseTarget * 13.5)));
+
+    const focusBases = (sc?.focusBases ?? []).filter((code) => airportMap.has(code));
+    const carrier: EcosystemCarrier = {
+      id: src.id,
+      name: src.name,
+      iata: src.iata,
+      color: src.color,
+      hub: hubCode,
+      country: hubAp.country,
+      region: hubAp.region,
+      tier: 1,
+      strategy: src.strategy,
+      priceIndex: src.priceIndex,
+      quality: src.quality,
+      fleetCount: Math.max(24, Math.round((sc ? sc.fleet : src.startFleet) * 2.4)),
+      startCash: (sc ? sc.cash : src.startCash) * 2,
+      ...(focusBases.length ? { focusBases } : {}),
+      allianceId: src.strategy === 'ulcc' ? null : ALLIANCE_IDS[idx % ALLIANCE_IDS.length],
+      routes: [],
+    };
+    const seen = new Set<string>();
+
+    // Seed handcrafted flagship routes first with realistic trunk frequencies
+    for (const [f, t] of src.routes) {
+      const a = airportMap.get(f);
+      const b = airportMap.get(t);
+      if (!a || !b) continue;
+      const dist = haversineKm(a.lat, a.lon, b.lat, b.lon);
+      const minRw = Math.min(a.runwayM, b.runwayM);
+      const freq = buildFreq(dist, a.annualPaxM, b.annualPaxM, 1);
+      pushRoute(carrier, seen, f, t, freq, pickPaxAircraft(dist, minRw, src.strategy));
+    }
+
+    const bases = [hubCode, ...focusBases];
+    const isShort = src.strategy === 'ulcc' || src.strategy === 'regional';
+    const maxDist = isShort ? 4200 : 14800;
+    const minDist = isShort ? 180 : 250;
+
+    for (let bi = 0; bi < bases.length && carrier.routes.length < scaledTarget; bi++) {
+      const bCode = bases[bi];
+      const bAp = airportMap.get(bCode);
+      if (!bAp) continue;
+      const domList = (byCountry.get(bAp.country) ?? []).slice(0, 260);
+      const regList = (byRegion.get(bAp.region) ?? []).slice(0, 620);
+      const quota = bi === 0
+        ? (bases.length === 1 ? scaledTarget : Math.ceil(scaledTarget * 0.62))
+        : Math.ceil(scaledTarget * 0.28);
+
+      let added = 0;
+      const tryPool = (pool: readonly Airport[]) => {
+        for (let pi = 0; pi < pool.length && carrier.routes.length < scaledTarget && (bi === bases.length - 1 || added < quota); pi++) {
+          const ap = pool[pi];
+          if (ap.code === bCode) continue;
+          const dist = haversineKm(bAp.lat, bAp.lon, ap.lat, ap.lon);
+          if (dist < minDist || dist > maxDist) continue;
+          const pk = bCode < ap.code ? `${bCode}_${ap.code}` : `${ap.code}_${bCode}`;
+          if (seen.has(pk)) continue;
+          const minRw = Math.min(bAp.runwayM, ap.runwayM);
+          if (minRw < 1250 && isShort && rng() > 0.35) continue;
+          if (minRw < 1100) continue;
+          const freq = buildFreq(dist, bAp.annualPaxM, ap.annualPaxM, 1);
+          if (pushRoute(carrier, seen, bCode, ap.code, freq, pickPaxAircraft(dist, minRw, src.strategy))) {
+            added += 1;
+          }
+        }
+      };
+
+      // Prioritize domestic trunk/regional airports, then same-region, then global top hubs
+      tryPool(domList);
+      tryPool(regList);
+      tryPool(isShort ? topMid : topGlobal);
+    }
+
+    // If short-haul carrier still has room under its scaled target, add secondary base links across region
+    if (carrier.routes.length < scaledTarget) {
+      const regPool = byRegion.get(hubAp.region) ?? topMid;
+      for (let pi = 0; pi < regPool.length && carrier.routes.length < scaledTarget; pi++) {
+        const ap = regPool[pi];
+        if (ap.code === hubCode || ap.runwayM < 1200) continue;
+        const dist = haversineKm(hubAp.lat, hubAp.lon, ap.lat, ap.lon);
+        if (dist < 140 || dist > (isShort ? 5200 : 15500)) continue;
+        const freq = buildFreq(dist, hubAp.annualPaxM, ap.annualPaxM, 1);
+        pushRoute(carrier, seen, hubCode, ap.code, freq, pickPaxAircraft(dist, Math.min(hubAp.runwayM, ap.runwayM), src.strategy));
+      }
+    }
+
+    carriers.push(carrier);
+    tier1Actual += 1;
+  }
+
+  // Add 12 dedicated Global Cargo Integrators (when Tier 1 enabled)
+  if (tier1Limit > 0) {
+    for (let ci = 0; ci < GLOBAL_CARGO_CARRIERS.length; ci++) {
+      const def = GLOBAL_CARGO_CARRIERS[ci];
+      const hubCode = airportMap.has(def.hub) ? def.hub : topGlobal[ci % topGlobal.length].code;
+      const hubAp = airportMap.get(hubCode)!;
+      const carrier: EcosystemCarrier = {
+        id: def.id,
+        name: def.name,
+        iata: def.iata,
+        color: def.color,
+        hub: hubCode,
+        country: hubAp.country,
+        region: hubAp.region,
+        tier: 1,
+        strategy: 'cargo',
+        priceIndex: 0.98 + (ci % 4) * 0.02,
+        quality: 0.86,
+        fleetCount: def.fleet,
+        startCash: def.cash,
+        focusBases: def.focusBases.filter((c) => airportMap.has(c)),
+        isCargoOnly: true,
+        allianceId: null,
+        routes: [],
+      };
+      const seen = new Set<string>();
+      const bases = [hubCode, ...(carrier.focusBases ?? [])];
+      for (let bi = 0; bi < bases.length && carrier.routes.length < def.target; bi++) {
+        const bCode = bases[bi];
+        const bAp = airportMap.get(bCode)!;
+        for (let pi = 0; pi < topGlobal.length && carrier.routes.length < def.target; pi++) {
+          const ap = topGlobal[pi];
+          if (ap.code === bCode) continue;
+          const dist = haversineKm(bAp.lat, bAp.lon, ap.lat, ap.lon);
+          if (dist < 300 || dist > 12500) continue;
+          const minRw = Math.min(bAp.runwayM, ap.runwayM);
+          if (minRw < 2000) continue;
+          const freq = dist < 1800 && ap.annualPaxM > 35 ? 2 : 1;
+          pushRoute(carrier, seen, bCode, ap.code, freq, pickCargoAircraft(dist, minRw), true);
+        }
+      }
+      carriers.push(carrier);
+      tier1Actual += 1;
+    }
+  }
+
+  // ==================== TIER 2: COUNTRY-BY-COUNTRY DOMESTIC & REGIONAL FEEDERS ====================
+  let tier2Count = 0;
+  if (includeTier2) {
+    const countries = Array.from(byCountry.entries())
+      .sort((a, b) => b[1].length - a[1].length);
+
+    const MAX_TIER2 = 260;
+    for (let ci = 0; ci < countries.length && tier2Count < MAX_TIER2; ci++) {
+      const [iso, list] = countries[ci];
+      if (list.length < 2) continue;
+
+      const hubCount =
+        list.length >= 250 ? 6 :
+        list.length >= 120 ? 4 :
+        list.length >= 45 ? 3 :
+        list.length >= 16 ? 2 : 1;
+
+      const actualHubs = Math.min(hubCount, MAX_TIER2 - tier2Count);
+      for (let hi = 0; hi < actualHubs; hi++) {
+        const hubAp = list[Math.min(hi, list.length - 1)];
+        const cid = `t2_${iso.toLowerCase()}_${hi + 1}`;
+        const suffix = REGIONAL_SUFFIXES[(hashStr(cid) + hi) % REGIONAL_SUFFIXES.length];
+        const iata = `${iso.slice(0, 1)}${String((hi + 2) % 9)}${iso.slice(1, 2)}`.slice(0, 2).toUpperCase();
+        const isLeisure = hubAp.tourism >= 1.4 && hi > 0;
+        const carrier: EcosystemCarrier = {
+          id: cid,
+          name: `${hubAp.city} ${suffix}`,
+          iata,
+          color: ECO_PALETTE[hashStr(cid) % ECO_PALETTE.length],
+          hub: hubAp.code,
+          country: iso,
+          region: hubAp.region,
+          tier: 2,
+          strategy: isLeisure ? 'ulcc' : 'feeder',
+          priceIndex: isLeisure ? 0.84 : 0.94 + (rng() * 0.14),
+          quality: 0.72 + (rng() * 0.16),
+          fleetCount: 10 + Math.min(48, Math.ceil(list.length / Math.max(1, actualHubs * 2))),
+          startCash: 12000000 + Math.min(28000000, list.length * 180000),
+          allianceId: hi === 0 && hubAp.trafficTier >= 2 ? ALLIANCE_IDS[ci % ALLIANCE_IDS.length] : null,
+          routes: [],
+        };
+        const seen = new Set<string>();
+
+        // Connect hub to its slice of domestic airports (including Tier-1 regional airports!)
+        const perCarrierCap = list.length > 200 ? 96 : list.length > 60 ? 68 : 44;
+        for (let ai = 0; ai < list.length && carrier.routes.length < perCarrierCap; ai++) {
+          if (ai % actualHubs !== hi && ai >= 14) continue;
+          const dest = list[ai];
+          if (dest.code === hubAp.code) continue;
+          const dist = haversineKm(hubAp.lat, hubAp.lon, dest.lat, dest.lon);
+          if (dist < 40 || dist > 4800) continue;
+          const minRw = Math.min(hubAp.runwayM, dest.runwayM);
+          const freq = buildFreq(dist, hubAp.annualPaxM, dest.annualPaxM, 2);
+          pushRoute(carrier, seen, hubAp.code, dest.code, freq, pickPaxAircraft(dist, minRw, carrier.strategy));
+        }
+
+        // Add cross-border regional links for small/island countries
+        if (carrier.routes.length < 18) {
+          const regPool = byRegion.get(hubAp.region) ?? topGlobal;
+          for (let ri = 0; ri < regPool.length && carrier.routes.length < 22; ri++) {
+            const dest = regPool[ri];
+            if (dest.code === hubAp.code || dest.country === iso) continue;
+            const dist = haversineKm(hubAp.lat, hubAp.lon, dest.lat, dest.lon);
+            if (dist < 90 || dist > 2800) continue;
+            const minRw = Math.min(hubAp.runwayM, dest.runwayM);
+            pushRoute(carrier, seen, hubAp.code, dest.code, 1, pickPaxAircraft(dist, minRw, carrier.strategy));
+          }
+        }
+
+        if (carrier.routes.length > 0) {
+          carriers.push(carrier);
+          tier2Count += 1;
+        }
+      }
+    }
+  }
+
+  // ==================== TIER 3: LOCAL COMMUTER, BUSH & PSO MICRO-CARRIERS ====================
+  // Guarantees 100% of ALL 5,233 airports (incl. every <1,200m STOL strip) have >=1 real route!
+  let tier3Count = 0;
+  if (includeTier3) {
+    const uncovered: Airport[] = [];
+    for (let i = 0; i < airports.length; i++) {
+      if (!covered.has(airports[i].code)) uncovered.push(airports[i]);
+    }
+
+    // Fast spatial lookup for nearest larger/covered airport
+    const findNearestHub = (ap: Airport): Airport => {
+      const gx = Math.floor((ap.lon + 180) / CELL);
+      const gy = Math.floor((ap.lat + 90) / CELL);
+      let best: Airport | null = null;
+      let bestD = Infinity;
+
+      for (let rad = 0; rad <= 3 && !best; rad++) {
+        for (let dx = -rad; dx <= rad; dx++) {
+          for (let dy = -rad; dy <= rad; dy++) {
+            if (Math.abs(dx) !== rad && Math.abs(dy) !== rad) continue;
+            const bucket = grid.get(`${gx + dx}_${gy + dy}`);
+            if (!bucket) continue;
+            for (let k = 0; k < bucket.length; k++) {
+              const cand = bucket[k];
+              if (cand.code === ap.code) continue;
+              if (!covered.has(cand.code) && cand.trafficTier <= ap.trafficTier && cand.annualPaxM <= ap.annualPaxM) {
+                continue;
+              }
+              const d = haversineKm(ap.lat, ap.lon, cand.lat, cand.lon);
+              const scoreD = cand.country === ap.country ? d * 0.72 : d;
+              if (scoreD < bestD) {
+                bestD = scoreD;
+                best = cand;
+              }
+            }
+          }
+        }
+      }
+
+      if (best) return best;
+      // Guaranteed fallback: nearest top hub worldwide
+      for (let i = 0; i < Math.min(80, topGlobal.length); i++) {
+        const cand = topGlobal[i];
+        if (cand.code === ap.code) continue;
+        const d = haversineKm(ap.lat, ap.lon, cand.lat, cand.lon);
+        if (d < bestD) { bestD = d; best = cand; }
+      }
+      return best ?? topGlobal[0];
+    };
+
+    // Group uncovered airports into ~100–145 geographic commuter clusters
+    const clusterMap = new Map<string, Airport[]>();
+    for (let i = 0; i < uncovered.length; i++) {
+      const ap = uncovered[i];
+      const latBand = Math.floor(ap.lat / 6);
+      const lonBand = Math.floor(ap.lon / 10);
+      const key = (byCountry.get(ap.country)?.length ?? 0) >= 12
+        ? `${ap.country}_${latBand}_${Math.floor(ap.lon / 14)}`
+        : `${ap.region}_${lonBand}_${latBand}`;
+      let arr = clusterMap.get(key);
+      if (!arr) { arr = []; clusterMap.set(key, arr); }
+      arr.push(ap);
+    }
+
+    const clusters = Array.from(clusterMap.entries());
+    const MAX_TIER3 = 155;
+    // Merge overflow tiny clusters into the first MAX_TIER3 buckets so count stays crisp
+    const merged: Array<{ key: string; list: Airport[] }> = [];
+    for (let i = 0; i < clusters.length; i++) {
+      if (merged.length < MAX_TIER3) {
+        merged.push({ key: clusters[i][0], list: clusters[i][1].slice() });
+      } else {
+        merged[i % MAX_TIER3].list.push(...clusters[i][1]);
+      }
+    }
+
+    for (let i = 0; i < merged.length; i++) {
+      const { key, list } = merged[i];
+      if (!list.length) continue;
+      // Anchor hub for this micro-carrier
+      const anchor = findNearestHub(list[0]);
+      const cid = `t3_${i + 1}_${key.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+      const prefix = BUSH_PREFIXES[hashStr(cid) % BUSH_PREFIXES.length];
+      const carrier: EcosystemCarrier = {
+        id: cid,
+        name: `${prefix} ${anchor.city} Air`,
+        iata: `${anchor.code.slice(0, 1)}${(i % 9) + 1}`,
+        color: ECO_PALETTE[(hashStr(cid) + 3) % ECO_PALETTE.length],
+        hub: anchor.code,
+        country: anchor.country,
+        region: anchor.region,
+        tier: 3,
+        strategy: 'commuter',
+        priceIndex: 1.02 + (rng() * 0.14),
+        quality: 0.66 + (rng() * 0.12),
+        fleetCount: Math.max(3, Math.ceil(list.length / 3)),
+        startCash: 2500000 + list.length * 120000,
+        allianceId: null,
+        routes: [],
+      };
+      const seen = new Set<string>();
+
+      for (let j = 0; j < list.length; j++) {
+        const ap = list[j];
+        const hub = findNearestHub(ap);
+        const dist = haversineKm(ap.lat, ap.lon, hub.lat, hub.lon);
+        const minRw = Math.min(ap.runwayM, hub.runwayM);
+        const freq = buildFreq(dist, hub.annualPaxM, ap.annualPaxM, 3);
+        pushRoute(carrier, seen, ap.code, hub.code, freq, pickCommuterAircraft(minRw));
+      }
+
+      if (carrier.routes.length > 0) {
+        carriers.push(carrier);
+        tier3Count += 1;
+      }
+    }
+  }
+
+  const uncoveredAirportCodes: string[] = [];
+  for (let i = 0; i < airports.length; i++) {
+    if (!covered.has(airports[i].code)) uncoveredAirportCodes.push(airports[i].code);
+  }
+
+  return {
+    carriers,
+    tier1Count: tier1Actual,
+    tier2Count,
+    tier3Count,
+    totalRoutes,
+    coveredAirportCount: covered.size,
+    uncoveredAirportCodes,
+  };
 }

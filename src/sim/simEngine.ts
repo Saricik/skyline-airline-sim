@@ -36,11 +36,75 @@ import {
   DIRECTORS,
   FFP_TIERS,
   GAME_CONSTANTS,
+  getAirportElevationM,
+  getHsrCorridor,
+  HSR_CORRIDORS,
   LOCAL_EVENTS,
   METRO_GROUPS,
   MILESTONES,
   TOP_HUBS,
 } from '../data/worldData';
+import {
+  getHistoricalEra,
+  isAircraftAvailableInYear,
+  type HistoricalEraId,
+} from '../data/eras/eras';
+import {
+  canJoinAlliance,
+  createDefaultAlliances,
+  getAllianceForCarrier,
+  joinAlliance as joinAllianceFn,
+  leaveAlliance as leaveAllianceFn,
+  type AllianceId,
+  type AllianceState,
+} from './alliances';
+import {
+  computeDetouredGreatCircle,
+  DEFAULT_RESTRICTION_ZONES,
+  evaluateAirFreedom,
+  type AirFreedomCheckResult,
+  type AirspaceRestrictionZone,
+  type DetourArcResult,
+} from './airspace';
+import {
+  getColdChainKitQuote,
+  getReferenceCargoTariffs,
+  type CargoTariffsPerKg,
+} from './cargo';
+import {
+  generateCharterOffers,
+  generateCorporateRfps,
+  generatePsoTenders,
+  type CharterBlockOffer,
+  type CorporateRfp,
+  type PsoTender,
+} from './contracts';
+import {
+  createMarketingCampaign,
+  createSubsidiary as createSubsidiaryFn,
+  quoteMarketingCampaign,
+  stepMarketingCampaigns,
+  type AirlineSubsidiary,
+  type MarketingCampaign,
+  type MarketingScope,
+  type SubsidiaryArchetype,
+} from './subsidiaries';
+import {
+  createInitialRegionalEconomy,
+  generateUpcomingMegaEvents,
+  getForecastWithinDays,
+  stepRegionalEconomy,
+  type MacroRegionKey,
+  type ProceduralWorldEvent,
+  type RegionCycleState,
+} from './worldEconomy';
+import {
+  computeBondTerms,
+  computeDryLeaseMonthly,
+  computeFinancialStatements,
+  computeLeaseBuyoutQuote,
+  getLeaseTermSummary,
+} from './accounting';
 import {
   cabinPreset,
   computeRefitCost,
@@ -72,8 +136,48 @@ import {
   type LegDailyStats,
   type SpokeEdge,
 } from './demand';
+import {
+  createGlobalEcosystem,
+  getAirportFids,
+  getAirportRealTraffic,
+  sampleRivalFlightsBuffer,
+  tickEcosystemHybridLod,
+  type GlobalEcosystemRuntime,
+} from './ecosystem';
 import { haversineKm } from './geo';
 import { pairKey, SimIndexes } from './indexes';
+import {
+  computeMarketLeakageBreakdown,
+  getHsrCompetition,
+  getMetroSiblings,
+} from './itinerary';
+import {
+  computeCheckQuote,
+  computeFleetCommonality,
+  computeHangarBuildQuote,
+  D_CHECK_INTERVAL_FH,
+  hasEligibleMroHangar,
+} from './mro';
+import {
+  computeOemStanding,
+  computeTakeoffPerformance,
+  getP2FConversionQuote,
+} from './performance';
+import {
+  applyFleetGroupPolicy,
+  buildTriangleRotation,
+  buildWPatternRotation,
+  createFleetGroup,
+  validateRotation,
+} from './rotations';
+import {
+  computeTerminalCoInvestQuote,
+  createSlotPortfolio,
+  evaluateSlotCompliance8020,
+  getAirportSlotLevel,
+  getHourlyMovementCapacity,
+  getSlotLeasePrice,
+} from './slots';
 import {
   compileSchedule,
   buildFlightTelemetry,
@@ -107,31 +211,46 @@ import type {
   CabinConfig,
   CabinTemplate,
   CompiledSchedule,
+  CorporateBond,
   CorridorEvalInput,
   CorridorEvalResult,
   CrewPlan,
   CrewRequirements,
   DepartureBoardRow,
   Difficulty,
+  DryLeaseTermMonths,
   EngineSpecRef,
   FfpTierId,
+  FinancialStatements,
+  FleetCommonalityResult,
+  FleetGroup,
   FlightTelemetry,
   FuelHedge,
   GameState,
   GateMode,
   GroundHandlingTier,
+  LeaseBuyoutQuote,
   Loan,
+  MarketLeakageBreakdown,
+  MroHangar,
   NewsEntry,
+  OemStanding,
   OpportunityResult,
+  OverbookingPct,
+  P2FConversionQuote,
   PartnershipTier,
   PilotCategory,
   PLStatement,
   Rival,
   RivalOnPair,
+  RmPolicy,
+  RotationChain,
   Route,
   RouteFares,
   RoutePreview,
   SalaryTier,
+  SlotPortfolio,
+  TakeoffPerformanceResult,
   UsedAircraft,
   WaveId,
   WeeklyHistoryEntry as WeeklySummary,
@@ -157,6 +276,11 @@ export interface NewGameOptions {
   difficulty?: Difficulty;
   aiCount?: number;
   startYear?: number;
+  startEra?: HistoricalEraId;
+  openSkiesSandbox?: boolean;
+  ecosystemMode?: 'classic' | 'global';
+  includeTier2?: boolean;
+  includeTier3?: boolean;
 }
 
 export interface AlertItem {
@@ -268,7 +392,27 @@ export class SimEngine {
   public state: GameState | null = null;
   public lastId = 100;
   public readonly indexes = new SimIndexes();
+  public ecosystem: GlobalEcosystemRuntime | null = null;
   public onMilestone?: (unlocked: UnlockedMilestone[]) => void;
+
+  // Phase 3 Living World runtime state
+  public startEra: HistoricalEraId = '2026';
+  public openSkiesSandbox = false;
+  public alliances: AllianceState[] = createDefaultAlliances();
+  public regionalEconomy: Record<MacroRegionKey, RegionCycleState> = createInitialRegionalEconomy();
+  public upcomingEvents: ProceduralWorldEvent[] = [];
+  public psoTenders: PsoTender[] = [];
+  public acceptedPsoIds = new Set<string>();
+  public charterOffers: CharterBlockOffer[] = [];
+  public signedCharterIds = new Set<string>();
+  public corporateRfps: CorporateRfp[] = [];
+  public activeRfpIds = new Set<string>();
+  public marketingCampaigns: MarketingCampaign[] = [];
+  public subsidiaries: AirlineSubsidiary[] = [];
+  public airspaceZones: AirspaceRestrictionZone[] = DEFAULT_RESTRICTION_ZONES.slice();
+  public fifthFreedomPermits = new Set<string>();
+  public cargoTariffsByRoute = new Map<string, CargoTariffsPerKg>();
+  public coldChainAircraftIds = new Set<string>();
 
   private readonly rng: () => number;
   private compiledSchedule: CompiledSchedule | null = null;
@@ -657,6 +801,53 @@ export class SimEngine {
       quickStartDismissed: false,
       totalPaxAllTime: 0,
     };
+
+    this.state.initialEquity = startCash;
+    this.state.retainedEarnings = 0;
+    this.state.slotPortfolios = {};
+    this.state.terminalCoInvestments = {};
+    this.state.fleetGroups = [];
+    this.state.mroHangars = {};
+    this.state.secondaryBases = [];
+    this.state.bonds = [];
+    this.state.oemOrdersByMfr = {};
+
+    // Phase 3 Living World initialization
+    this.startEra = opts.startEra ?? '2026';
+    this.openSkiesSandbox = opts.openSkiesSandbox ?? false;
+    const era = getHistoricalEra(this.startEra);
+    if (opts.startEra && opts.startEra !== '2026') {
+      this.state.clock.year = opts.startYear ?? era.startYear;
+      this.state.airline.cash = Math.round(startCash * era.startingCashMult);
+      this.state.baseFuelPrice = era.fuelPriceBaseline;
+      this.state.fuelPrice = era.fuelPriceBaseline;
+      this.state.macro.demandIndex = era.demandScale;
+    }
+    this.alliances = createDefaultAlliances();
+    this.regionalEconomy = createInitialRegionalEconomy();
+    this.upcomingEvents = generateUpcomingMegaEvents(1, 90, this.rng);
+    this.psoTenders = generatePsoTenders(AIRPORTS_LIST as unknown as AirportRef[], hub, 6, this.rng);
+    this.acceptedPsoIds.clear();
+    this.charterOffers = generateCharterOffers(hub, AIRPORT_MAP, 4, this.rng);
+    this.signedCharterIds.clear();
+    this.corporateRfps = generateCorporateRfps(hub, 3, this.rng);
+    this.activeRfpIds.clear();
+    this.marketingCampaigns = [];
+    this.subsidiaries = [];
+    this.airspaceZones = DEFAULT_RESTRICTION_ZONES.slice();
+    this.fifthFreedomPermits.clear();
+    this.cargoTariffsByRoute.clear();
+    this.coldChainAircraftIds.clear();
+
+    if (opts.ecosystemMode === 'global') {
+      this.ecosystem = createGlobalEcosystem(AIRPORTS_LIST, {
+        tier1Count: Math.max(15, requestedAi),
+        includeTier2: opts.includeTier2 ?? true,
+        includeTier3: opts.includeTier3 ?? true,
+      });
+    } else {
+      this.ecosystem = null;
+    }
 
     this.pendingNews = [];
     this.indexes.rebuild(this.state);
@@ -1328,27 +1519,28 @@ export class SimEngine {
     this.computeAirlineRating();
   }
 
-  public runCheck(acId: string, kind: 'A' | 'C'): { ok: boolean; reason?: string; cost?: number } {
+  public runCheck(acId: string, kind: 'A' | 'C'): { ok: boolean; reason?: string; cost?: number; groundedDays?: number; inHouse?: boolean } {
     const s = this.state;
     const ac = this.indexes.getAircraft(acId);
     if (!s || !ac || ac.ownership === 'wet') return { ok: false, reason: 'alreadyNew' };
     const tp = AIRCRAFT_MAP[ac.typeId];
-    const sc = sizeCategory(tp);
-    const m = sc === 'wide' ? 2.2 : sc === 'narrow' ? 1.0 : 0.65;
-    const cost = Math.round((kind === 'C' ? 240000 : 28000) * m);
-    if (s.airline.cash < cost) return { ok: false, reason: 'notEnoughCash' };
-    s.airline.cash -= cost;
+    if (!tp) return { ok: false, reason: 'notFound' };
+    const inHouse = hasEligibleMroHangar(s, ac, tp) !== null;
+    const commonality = computeFleetCommonality(s, AIRCRAFT_MAP);
+    const quote = computeCheckQuote(ac, tp, kind, inHouse, commonality.maintCostMult);
+    if (s.airline.cash < quote.cost) return { ok: false, reason: 'notEnoughCash' };
+    s.airline.cash -= quote.cost;
     if (kind === 'C') {
       ac.fhSinceC = 0;
       ac.fhSinceA = 0;
       ac.condition = 100;
-      ac.groundedDays = Math.max(ac.groundedDays || 0, 1);
+      ac.groundedDays = Math.max(ac.groundedDays || 0, quote.groundedDays);
       this.markScheduleDirty();
     } else {
       ac.fhSinceA = 0;
-      ac.condition = Math.min(100, ac.condition + 14);
+      ac.condition = Math.min(100, ac.condition + quote.conditionGain);
     }
-    return { ok: true, cost };
+    return { ok: true, cost: quote.cost, groundedDays: quote.groundedDays, inHouse: quote.inHouse };
   }
 
   public runMaintenance(acId: string): { ok: boolean; reason?: string; cost?: number; gain?: number } {
@@ -1549,7 +1741,7 @@ export class SimEngine {
     const tp = AIRCRAFT_MAP_DATA[typeId];
     if (!tp) return false;
     const effYear = year ?? this.state?.clock.year ?? GAME_CONSTANTS.CURRENT_YEAR;
-    return isAircraftInProduction(tp, effYear);
+    return isAircraftAvailableInYear(tp, effYear) && isAircraftInProduction(tp, effYear);
   }
 
   public getOrderQuote(
@@ -1676,8 +1868,9 @@ export class SimEngine {
 
   public leaseAircraft(
     typeId: string,
-    engineId?: string
-  ): { ok: boolean; reason?: string; aircraft?: Aircraft; leaseMonthly?: number } {
+    engineId?: string,
+    termMonths: DryLeaseTermMonths = 12
+  ): { ok: boolean; reason?: string; aircraft?: Aircraft; leaseMonthly?: number; termMonths?: DryLeaseTermMonths } {
     const s = this.state;
     const tp = AIRCRAFT_MAP[typeId];
     if (!s || !tp) return { ok: false, reason: 'notFound' };
@@ -1686,7 +1879,8 @@ export class SimEngine {
     }
     const eng = getEngineSpec(tp, engineId);
     const leaseAdj = Math.round((eng.priceDelta || 0) * 0.0045);
-    const monthlyLease = Math.max(50000, Math.round(tp.monthlyLease + leaseAdj));
+    const baseMonthly = Math.max(50000, Math.round(tp.monthlyLease + leaseAdj));
+    const monthlyLease = computeDryLeaseMonthly(baseMonthly, termMonths);
     if (s.airline.cash < monthlyLease) return { ok: false, reason: 'notEnoughCash' };
     s.airline.cash -= monthlyLease;
 
@@ -1697,6 +1891,9 @@ export class SimEngine {
       engineId: eng.id,
       ownership: 'lease',
       leaseMonthly: monthlyLease,
+      leaseTermMonths: termMonths,
+      leaseStartDay: s.clock.day,
+      leaseDaysLeft: termMonths * 30,
       wetWeekly: 0,
       wetDaysLeft: 0,
       baseCode: s.airline.hubCode,
@@ -1718,7 +1915,7 @@ export class SimEngine {
     this.indexes.addAircraft(ac);
     this.markScheduleDirty();
     this.checkMilestones();
-    return { ok: true, aircraft: ac, leaseMonthly: monthlyLease };
+    return { ok: true, aircraft: ac, leaseMonthly: monthlyLease, termMonths };
   }
 
   public wetLeaseAircraft(
@@ -2891,6 +3088,41 @@ export class SimEngine {
         });
       }
 
+      if (this.ecosystem) {
+        const playerStations = new Set<string>([s.airline.hubCode]);
+        const playerPairs = new Set<string>();
+        for (const r of s.routes) {
+          playerStations.add(r.from);
+          playerStations.add(r.to);
+          playerPairs.add(pairKey(r.from, r.to));
+        }
+        tickEcosystemHybridLod(
+          this.ecosystem,
+          s.fuelPrice,
+          s.macro?.demandIndex || 1.0,
+          playerStations,
+          playerPairs,
+          s.clock.day
+        );
+      }
+
+      // Phase 3 daily Living World stepping
+      this.regionalEconomy = stepRegionalEconomy(this.regionalEconomy, this.rng);
+      if (this.marketingCampaigns.length > 0) {
+        this.marketingCampaigns = stepMarketingCampaigns(this.marketingCampaigns);
+      }
+      if (s.clock.day % 30 === 0) {
+        const refreshed = generateUpcomingMegaEvents(s.clock.day, 90, this.rng);
+        for (const ev of refreshed) {
+          if (!this.upcomingEvents.some((x) => x.id === ev.id)) {
+            this.upcomingEvents.push(ev);
+          }
+        }
+        if (this.upcomingEvents.length > 24) {
+          this.upcomingEvents = this.upcomingEvents.slice(-24);
+        }
+      }
+
       if (s.clock.day - s.lastUsedRefreshDay >= GAME_CONSTANTS.USED_MARKET_REFRESH_DAYS && !opts.skipWeeklyRivals) {
         this.refreshUsedMarket();
         this.tickRivalsAI(false);
@@ -3797,6 +4029,728 @@ export class SimEngine {
     }
     return Array.from(map.values()).sort((a, b) => (b.routeCount !== a.routeCount ? b.routeCount - a.routeCount : b.transferPax - a.transferPax));
   }
+
+  // ===================== PHASE 2: 3-TIER ECOSYSTEM, PHYSICS, SLOTS, MRO & ACCOUNTING =====================
+
+  public enableGlobalEcosystem(opts?: { tier1Count?: number; includeTier2?: boolean; includeTier3?: boolean; seed?: number }): GlobalEcosystemRuntime {
+    this.ecosystem = createGlobalEcosystem(AIRPORTS_LIST, {
+      tier1Count: opts?.tier1Count ?? Math.max(100, this.state?.aiCount ?? 100),
+      includeTier2: opts?.includeTier2 ?? true,
+      includeTier3: opts?.includeTier3 ?? true,
+      seed: opts?.seed,
+    });
+    return this.ecosystem;
+  }
+
+  public sampleRivalFlightBuffer(outBuffer: Float32Array, maxCount = 800): { count: number; minuteOfDay: number; day: number } {
+    if (!this.state || !this.ecosystem) {
+      return { count: 0, minuteOfDay: this.state?.clock.minuteOfDay ?? 360, day: this.state?.clock.day ?? 1 };
+    }
+    const count = sampleRivalFlightsBuffer(this.ecosystem, this.state.clock.minuteOfDay, maxCount, outBuffer);
+    return { count, minuteOfDay: this.state.clock.minuteOfDay, day: this.state.clock.day };
+  }
+
+  public getAirportInspection(airportCode: string) {
+    const s = this.state;
+    const ap = AIRPORT_MAP[airportCode];
+    if (!ap) return null;
+    const playerStat = this.indexes.getPlayerStationStats(airportCode);
+    const extraGates = s?.terminalCoInvestments?.[airportCode]?.extraContactGates ?? 0;
+    const playerServed = !!s && (airportCode === s.airline.hubCode || this.indexes.getAirportRouteCount(airportCode) > 0);
+    const portfolio = s ? this.getSlotPortfolio(airportCode) : null;
+
+    const hsrRoutes: Array<{ dest: string; railMinutes: number; railFareUsd: number; railFreqPerDay: number }> = [];
+    for (const c of HSR_CORRIDORS) {
+      if (c.from === airportCode) {
+        hsrRoutes.push({ dest: c.to, railMinutes: c.railMinutes, railFareUsd: c.railFareUsd, railFreqPerDay: c.railFreqPerDay });
+      } else if (c.to === airportCode) {
+        hsrRoutes.push({ dest: c.from, railMinutes: c.railMinutes, railFareUsd: c.railFareUsd, railFreqPerDay: c.railFreqPerDay });
+      }
+    }
+
+    if (this.ecosystem) {
+      const real = getAirportRealTraffic(this.ecosystem, ap, {
+        playerDeps: playerStat?.dailyDeps ?? 0,
+        playerHourlyDeps: playerStat?.hourlyDeps ?? null,
+        playerServed,
+        playerName: s?.airline.name,
+        playerIata: s?.airline.iata,
+        playerColor: s?.airline.color,
+        playerRouteCount: playerStat?.routeCount ?? 0,
+        extraContactGates: extraGates,
+      });
+      const fids = getAirportFids(
+        this.ecosystem,
+        airportCode,
+        s?.clock.minuteOfDay ?? 480,
+        s,
+        this.getCompiledSchedule(),
+        'all',
+        50
+      );
+      return {
+        airportCode,
+        slotLevel: real.slotLevel,
+        dailyDeps: real.totalDailyDeps,
+        carriersServing: real.carriersServing,
+        contactGatesTotal: real.contactGatesTotal,
+        contactGatesUsed: real.contactGatesUsed,
+        extraPlayerGates: extraGates,
+        remoteStandsTotal: real.remoteStandsTotal,
+        gateOccupancyPct: real.gateOccupancyPct,
+        slotCongestionPct: real.slotCongestionPct,
+        hourlyArrivals: real.hourlyArrivals,
+        hourlyDepartures: real.hourlyDepartures,
+        hourlySlotCap: real.hourlySlotCap,
+        playerSlotsHeld: portfolio?.ownedHourly ?? new Array(24).fill(0),
+        residentCarriers: real.residentCarriers,
+        fids,
+        hasMroHangar: !!(s?.mroHangars?.[airportCode]),
+        hsrRoutes,
+      };
+    }
+
+    // Fallback when global ecosystem mode is not active (classic mode)
+    const tr = this.getAirportTraffic(airportCode);
+    const hourlyDepartures = playerStat ? Array.from(playerStat.hourlyDeps) : new Array(24).fill(0);
+    const hourlyArrivals = hourlyDepartures.map((_, h) => hourlyDepartures[(h + 23) % 24]);
+    return {
+      airportCode,
+      slotLevel: getAirportSlotLevel(ap),
+      dailyDeps: tr.totalDailyDeps,
+      carriersServing: tr.carriersServing,
+      contactGatesTotal: tr.contactGatesTotal + extraGates,
+      contactGatesUsed: tr.contactGatesUsed,
+      extraPlayerGates: extraGates,
+      remoteStandsTotal: tr.remoteStandsTotal,
+      gateOccupancyPct: tr.gateOccupancyPct,
+      slotCongestionPct: tr.slotCongestionPct,
+      hourlyArrivals,
+      hourlyDepartures,
+      hourlySlotCap: getHourlyMovementCapacity(ap, extraGates),
+      playerSlotsHeld: portfolio?.ownedHourly ?? new Array(24).fill(0),
+      residentCarriers: [],
+      fids: this.getDepartureBoard(airportCode).map((r) => ({
+        ...r,
+        carrierIata: s?.airline.iata,
+        carrierName: s?.airline.name,
+        carrierColor: s?.airline.color,
+        carrierTier: 1 as const,
+        direction: 'dep' as const,
+        scheduledTime: '08:00',
+        isPlayer: true,
+        flightIndex: null,
+      })),
+      hasMroHangar: !!(s?.mroHangars?.[airportCode]),
+      hsrRoutes,
+    };
+  }
+
+  public getTakeoffPerformance(
+    typeId: string,
+    airportCode: string,
+    distKm: number,
+    engineId?: string,
+    requestedPayloadKg?: number
+  ): TakeoffPerformanceResult | null {
+    const tp = AIRCRAFT_MAP[typeId];
+    const ap = AIRPORT_MAP[airportCode];
+    if (!tp || !ap) return null;
+    const eng = getEngineSpec(tp, engineId);
+    const elevM = ap.elevM ?? getAirportElevationM(airportCode);
+    return computeTakeoffPerformance(tp, eng, { ...ap, elevM }, distKm, requestedPayloadKg);
+  }
+
+  public getP2FConversionQuote(acId: string): P2FConversionQuote | null {
+    const ac = this.indexes.getAircraft(acId);
+    if (!ac) return null;
+    const tp = AIRCRAFT_MAP[ac.typeId];
+    return getP2FConversionQuote(ac, tp);
+  }
+
+  public convertAircraftP2F(acId: string): { ok: boolean; reason?: string; quote?: P2FConversionQuote; aircraft?: Aircraft } {
+    const s = this.state;
+    const ac = this.indexes.getAircraft(acId);
+    if (!s || !ac) return { ok: false, reason: 'notFound' };
+    const tp = AIRCRAFT_MAP[ac.typeId];
+    const quote = getP2FConversionQuote(ac, tp);
+    if (!quote.ok || !quote.targetTypeId) return { ok: false, reason: quote.reason ?? 'noConversionProgram', quote };
+    if (s.airline.cash < quote.cost) return { ok: false, reason: 'notEnoughCash', quote };
+
+    const targetTp = AIRCRAFT_MAP[quote.targetTypeId];
+    if (!targetTp) return { ok: false, reason: 'noConversionProgram', quote };
+
+    s.airline.cash -= quote.cost;
+    ac.typeId = targetTp.id;
+    ac.cabin = normalizeCabin({}, targetTp);
+    ac.configured = true;
+    ac.groundedDays = Math.max(ac.groundedDays || 0, quote.downtimeDays);
+    this.markScheduleDirty();
+    this.pushNews({
+      day: s.clock.day,
+      category: 'fleet',
+      key: 'newsP2FConverted',
+      params: { reg: ac.reg, target: targetTp.name, days: quote.downtimeDays },
+    });
+    return { ok: true, quote, aircraft: ac };
+  }
+
+  public getOemStanding(manufacturer: string): OemStanding | null {
+    if (!this.state) return null;
+    return computeOemStanding(this.state, manufacturer, AIRCRAFT_MAP);
+  }
+
+  public getHsrCompetitionForPair(fromCode: string, toCode: string) {
+    const a = AIRPORT_MAP[fromCode];
+    const b = AIRPORT_MAP[toCode];
+    if (!a || !b) return null;
+    const distKm = Math.round(haversineKm(a.lat, a.lon, b.lat, b.lon));
+    const explicit = getHsrCorridor(fromCode, toCode);
+    const list = explicit ? [explicit] : HSR_CORRIDORS;
+    return getHsrCompetition(a, b, distKm, list);
+  }
+
+  public getRouteLeakage(routeId: string): MarketLeakageBreakdown | null {
+    const s = this.state;
+    const r = this.indexes.getRoute(routeId);
+    if (!s || !r) return null;
+    const a = AIRPORT_MAP[r.from];
+    const b = AIRPORT_MAP[r.to];
+    if (!a || !b) return null;
+    const st = r.lastDayStats;
+    const base = getBaseDemand(r.from, r.to, AIRPORT_MAP);
+    const evM = this.getEventDemandMult(r.from, r.to);
+    const tam = Math.max(
+      (st.directPax || 0) + (st.connectPax || 0),
+      Math.round(base.total * 2 * evM)
+    );
+    const rivals = this.indexes.getRivalsOnPair(r.from, r.to);
+    const hsr = this.getHsrCompetitionForPair(r.from, r.to);
+    const sibs = getMetroSiblings(r.from, METRO_GROUPS).length + getMetroSiblings(r.to, METRO_GROUPS).length;
+    return computeMarketLeakageBreakdown({
+      totalAddressableMarket: tam,
+      directLocal: st.directPax || 0,
+      ownHubFeed: st.connectPax || 0,
+      rivalDirectWeight: Math.max(0, rivals.length * 0.8),
+      rival1StopWeight: r.distKm > 1200 ? 0.45 : 0.1,
+      siblingWeight: sibs * 0.18,
+      hsrWeight: hsr ? hsr.competitiveness * 1.1 : 0,
+    });
+  }
+
+  public getSlotPortfolio(airportCode: string): SlotPortfolio | null {
+    const s = this.state;
+    const ap = AIRPORT_MAP[airportCode];
+    if (!s || !ap) return null;
+    s.slotPortfolios = s.slotPortfolios || {};
+    let portfolio = s.slotPortfolios[airportCode];
+    if (!portfolio) {
+      portfolio = createSlotPortfolio(ap);
+      s.slotPortfolios[airportCode] = portfolio;
+    }
+    const stat = this.indexes.getPlayerStationStats(airportCode);
+    if (stat) {
+      for (let h = 0; h < 24; h++) {
+        portfolio.usedHourly[h] = stat.hourlyDeps[h] * 7;
+      }
+    }
+    return evaluateSlotCompliance8020(portfolio);
+  }
+
+  public leaseSlots(airportCode: string, hour: number, count = 1): { ok: boolean; reason?: string; cost?: number; portfolio?: SlotPortfolio } {
+    const s = this.state;
+    const ap = AIRPORT_MAP[airportCode];
+    if (!s || !ap) return { ok: false, reason: 'notFound' };
+    const h = Math.max(0, Math.min(23, Math.floor(hour)));
+    const n = Math.max(1, Math.min(24, Math.floor(count)));
+    const cost = getSlotLeasePrice(ap, h) * n;
+    if (s.airline.cash < cost) return { ok: false, reason: 'notEnoughCash', cost };
+    const portfolio = this.getSlotPortfolio(airportCode);
+    if (!portfolio) return { ok: false, reason: 'notFound' };
+    s.airline.cash -= cost;
+    portfolio.ownedHourly[h] += n;
+    return { ok: true, cost, portfolio: evaluateSlotCompliance8020(portfolio) };
+  }
+
+  public releaseSlots(airportCode: string, hour: number, count = 1): { ok: boolean; reason?: string; portfolio?: SlotPortfolio } {
+    const s = this.state;
+    if (!s) return { ok: false, reason: 'noState' };
+    const portfolio = this.getSlotPortfolio(airportCode);
+    if (!portfolio) return { ok: false, reason: 'notFound' };
+    const h = Math.max(0, Math.min(23, Math.floor(hour)));
+    const n = Math.max(1, Math.floor(count));
+    portfolio.ownedHourly[h] = Math.max(0, portfolio.ownedHourly[h] - n);
+    return { ok: true, portfolio: evaluateSlotCompliance8020(portfolio) };
+  }
+
+  public coinvestTerminal(airportCode: string, extraGates: number): { ok: boolean; reason?: string; cost?: number } {
+    const s = this.state;
+    const ap = AIRPORT_MAP[airportCode];
+    if (!s || !ap) return { ok: false, reason: 'notFound' };
+    const quote = computeTerminalCoInvestQuote(ap, extraGates);
+    if (s.airline.cash < quote.cost) return { ok: false, reason: 'notEnoughCash', cost: quote.cost };
+    s.airline.cash -= quote.cost;
+    s.terminalCoInvestments = s.terminalCoInvestments || {};
+    const existing = s.terminalCoInvestments[airportCode];
+    s.terminalCoInvestments[airportCode] = {
+      airportCode,
+      extraContactGates: (existing?.extraContactGates ?? 0) + quote.extraGates,
+      totalInvested: (existing?.totalInvested ?? 0) + quote.cost,
+      builtDay: existing?.builtDay ?? s.clock.day,
+    };
+    return { ok: true, cost: quote.cost };
+  }
+
+  public createFleetGroup(input: {
+    name: string;
+    typeId: string;
+    cabinTemplate?: CabinConfig;
+    rmPolicy?: RmPolicy;
+    overbookingPct?: OverbookingPct;
+    retireAtAgeYears?: number;
+    autoReplace?: boolean;
+  }): FleetGroup | null {
+    const s = this.state;
+    if (!s) return null;
+    s.fleetGroups = s.fleetGroups || [];
+    const group = createFleetGroup({
+      id: this.nextId('fg'),
+      name: input.name,
+      typeId: input.typeId,
+      cabinTemplate: input.cabinTemplate,
+      rmPolicy: input.rmPolicy,
+      overbookingPct: input.overbookingPct,
+      retireAtAgeYears: input.retireAtAgeYears,
+      autoReplace: input.autoReplace,
+    });
+    s.fleetGroups.push(group);
+    return group;
+  }
+
+  public updateFleetGroup(groupId: string, patch: Partial<FleetGroup>): { ok: boolean; group?: FleetGroup } {
+    const s = this.state;
+    const group = s?.fleetGroups?.find((g) => g.id === groupId);
+    if (!s || !group) return { ok: false };
+    Object.assign(group, patch, { id: group.id });
+    for (const ac of s.fleet) {
+      if (ac.fleetGroupId === groupId) applyFleetGroupPolicy(ac, group);
+    }
+    this.markScheduleDirty();
+    return { ok: true, group };
+  }
+
+  public deleteFleetGroup(groupId: string): boolean {
+    const s = this.state;
+    if (!s?.fleetGroups) return false;
+    const before = s.fleetGroups.length;
+    s.fleetGroups = s.fleetGroups.filter((g) => g.id !== groupId);
+    for (const ac of s.fleet) {
+      if (ac.fleetGroupId === groupId) delete ac.fleetGroupId;
+    }
+    return s.fleetGroups.length !== before;
+  }
+
+  public assignAircraftToFleetGroup(acIds: string[], groupId: string | null): { ok: boolean; count: number } {
+    const s = this.state;
+    if (!s) return { ok: false, count: 0 };
+    const group = groupId ? s.fleetGroups?.find((g) => g.id === groupId) : null;
+    if (groupId && !group) return { ok: false, count: 0 };
+    let count = 0;
+    for (const id of acIds) {
+      const ac = this.indexes.getAircraft(id);
+      if (!ac) continue;
+      if (group) {
+        applyFleetGroupPolicy(ac, group);
+      } else {
+        delete ac.fleetGroupId;
+      }
+      count += 1;
+    }
+    this.markScheduleDirty();
+    return { ok: true, count };
+  }
+
+  public assignRotation(
+    acId: string,
+    input: { name?: string; pattern: 'triangle' | 'tag_on' | 'w_pattern' | 'custom'; routeIds: string[]; wave: WaveId; freqPerDay?: number }
+  ): { ok: boolean; reason?: string; rotation?: RotationChain } {
+    const ac = this.indexes.getAircraft(acId);
+    if (!ac) return { ok: false, reason: 'notFound' };
+    const tp = AIRCRAFT_MAP[ac.typeId];
+    if (!tp) return { ok: false, reason: 'notFound' };
+    const routes = input.routeIds.map((id) => this.indexes.getRoute(id)).filter((r): r is Route => !!r);
+    if (routes.length < 2) return { ok: false, reason: 'invalidRotation' };
+
+    const stops = [routes[0].from, routes[0].to, routes[1].to];
+    const chain =
+      input.pattern === 'w_pattern'
+        ? buildWPatternRotation(this.nextId('rot'), input.name || 'W-Pattern', stops[0], stops[1], stops[2], AIRPORT_MAP, input.wave, input.freqPerDay ?? 1)
+        : buildTriangleRotation(this.nextId('rot'), input.name || 'Triangle', stops[0], stops[1], stops[2], AIRPORT_MAP, input.wave, input.freqPerDay ?? 1);
+
+    const validation = validateRotation(chain, tp, ac.cabin, AIRPORT_MAP);
+    if (!validation.valid) {
+      return { ok: false, reason: validation.errors[0] || 'invalidRotation' };
+    }
+    ac.rotations = ac.rotations || [];
+    ac.rotations.push(chain);
+    this.markScheduleDirty();
+    return { ok: true, rotation: chain };
+  }
+
+  public removeRotation(acId: string, rotationId: string): boolean {
+    const ac = this.indexes.getAircraft(acId);
+    if (!ac?.rotations) return false;
+    const before = ac.rotations.length;
+    ac.rotations = ac.rotations.filter((r) => r.id !== rotationId);
+    if (ac.rotations.length !== before) {
+      this.markScheduleDirty();
+      return true;
+    }
+    return false;
+  }
+
+  public getFleetCommonality(): FleetCommonalityResult | null {
+    if (!this.state) return null;
+    return computeFleetCommonality(this.state, AIRCRAFT_MAP);
+  }
+
+  public setAircraftBase(acId: string, baseCode: string): { ok: boolean; reason?: string } {
+    const s = this.state;
+    const ac = this.indexes.getAircraft(acId);
+    if (!s || !ac || !AIRPORT_MAP[baseCode]) return { ok: false, reason: 'notFound' };
+    ac.baseCode = baseCode;
+    s.secondaryBases = s.secondaryBases || [];
+    if (baseCode !== s.airline.hubCode && !s.secondaryBases.includes(baseCode)) {
+      s.secondaryBases.push(baseCode);
+    }
+    return { ok: true };
+  }
+
+  public buildMroHangar(
+    airportCode: string,
+    size: 'narrow' | 'wide',
+    bays = 1
+  ): { ok: boolean; reason?: string; cost?: number; hangar?: MroHangar } {
+    const s = this.state;
+    const ap = AIRPORT_MAP[airportCode];
+    if (!s || !ap) return { ok: false, reason: 'notFound' };
+    const quote = computeHangarBuildQuote(ap, size, bays);
+    if (s.airline.cash < quote.cost) return { ok: false, reason: 'notEnoughCash', cost: quote.cost };
+    s.airline.cash -= quote.cost;
+    s.mroHangars = s.mroHangars || {};
+    const existing = s.mroHangars[airportCode];
+    const hangar: MroHangar = {
+      airportCode,
+      narrowBays: (existing?.narrowBays ?? 0) + (size === 'narrow' ? quote.count : 0),
+      wideBays: (existing?.wideBays ?? 0) + (size === 'wide' ? quote.count : 0),
+      totalInvested: (existing?.totalInvested ?? 0) + quote.cost,
+      dailyOpCost: (existing?.dailyOpCost ?? 0) + quote.dailyOpCost,
+      builtDay: existing?.builtDay ?? s.clock.day,
+    };
+    s.mroHangars[airportCode] = hangar;
+    return { ok: true, cost: quote.cost, hangar };
+  }
+
+  public runDCheck(acId: string): { ok: boolean; reason?: string; cost?: number; groundedDays?: number; inHouse?: boolean } {
+    const s = this.state;
+    const ac = this.indexes.getAircraft(acId);
+    if (!s || !ac || ac.ownership === 'wet') return { ok: false, reason: 'alreadyNew' };
+    const tp = AIRCRAFT_MAP[ac.typeId];
+    if (!tp) return { ok: false, reason: 'notFound' };
+    const inHouse = hasEligibleMroHangar(s, ac, tp) !== null;
+    const commonality = computeFleetCommonality(s, AIRCRAFT_MAP);
+    const quote = computeCheckQuote(ac, tp, 'D', inHouse, commonality.maintCostMult);
+    if (s.airline.cash < quote.cost) return { ok: false, reason: 'notEnoughCash', cost: quote.cost };
+    s.airline.cash -= quote.cost;
+    ac.fhSinceA = 0;
+    ac.fhSinceC = 0;
+    ac.fhSinceD = 0;
+    ac.condition = 100;
+    ac.groundedDays = Math.max(ac.groundedDays || 0, quote.groundedDays);
+    this.markScheduleDirty();
+    return { ok: true, cost: quote.cost, groundedDays: quote.groundedDays, inHouse: quote.inHouse };
+  }
+
+  public getLeaseBuyoutQuote(acId: string): LeaseBuyoutQuote | null {
+    const ac = this.indexes.getAircraft(acId);
+    if (!ac) return null;
+    return computeLeaseBuyoutQuote(ac, AIRCRAFT_MAP[ac.typeId]);
+  }
+
+  public buyoutLease(acId: string): { ok: boolean; reason?: string; quote?: LeaseBuyoutQuote } {
+    const s = this.state;
+    const ac = this.indexes.getAircraft(acId);
+    if (!s || !ac) return { ok: false, reason: 'notFound' };
+    const quote = computeLeaseBuyoutQuote(ac, AIRCRAFT_MAP[ac.typeId]);
+    if (!quote.ok) return { ok: false, reason: quote.reason, quote };
+    if (s.airline.cash < quote.buyoutPrice) return { ok: false, reason: 'notEnoughCash', quote };
+    s.airline.cash -= quote.buyoutPrice;
+    ac.ownership = 'owned';
+    ac.purchasePrice = quote.buyoutPrice;
+    ac.leaseMonthly = 0;
+    delete ac.leaseTermMonths;
+    delete ac.leaseDaysLeft;
+    this.updateCreditRating();
+    return { ok: true, quote };
+  }
+
+  public renewLease(acId: string, termMonths: DryLeaseTermMonths): { ok: boolean; reason?: string; leaseMonthly?: number } {
+    const s = this.state;
+    const ac = this.indexes.getAircraft(acId);
+    if (!s || !ac || ac.ownership !== 'lease') return { ok: false, reason: 'notLeased' };
+    const tp = AIRCRAFT_MAP[ac.typeId];
+    if (!tp) return { ok: false, reason: 'notFound' };
+    const monthly = computeDryLeaseMonthly(tp.monthlyLease, termMonths);
+    ac.leaseMonthly = monthly;
+    ac.leaseTermMonths = termMonths;
+    ac.leaseStartDay = s.clock.day;
+    ac.leaseDaysLeft = termMonths * 30;
+    return { ok: true, leaseMonthly: monthly };
+  }
+
+  public getLeaseTermSummary(typeId: string) {
+    const tp = AIRCRAFT_MAP[typeId];
+    return tp ? getLeaseTermSummary(tp) : null;
+  }
+
+  public issueBond(amount: number, termDays = 365): { ok: boolean; reason?: string; bond?: CorporateBond } {
+    const s = this.state;
+    if (!s) return { ok: false, reason: 'noState' };
+    const res = computeBondTerms(s.airline.creditRating, amount, termDays);
+    if (!res.ok || !res.bond) return { ok: false, reason: res.reason };
+    const bond: CorporateBond = { id: this.nextId('bnd'), ...res.bond };
+    s.bonds = s.bonds || [];
+    s.bonds.push(bond);
+    s.airline.cash += bond.principal;
+    this.updateCreditRating();
+    return { ok: true, bond };
+  }
+
+  public setRouteRmPolicy(routeId: string, rmPolicy: RmPolicy, overbookingPct: OverbookingPct): { ok: boolean; reason?: string } {
+    const r = this.indexes.getRoute(routeId);
+    if (!r) return { ok: false, reason: 'notFound' };
+    r.rmPolicy = rmPolicy;
+    r.overbookingPct = overbookingPct;
+    return { ok: true };
+  }
+
+  public getFinancialStatements(periodDays = 30): FinancialStatements | null {
+    if (!this.state) return null;
+    return computeFinancialStatements(this.state, AIRCRAFT_MAP, periodDays);
+  }
+
+  // ===================== PHASE 3: ALLIANCES, CONTRACTS, SUBSIDIARIES, CARGO & AIRSPACE =====================
+
+  public joinAlliance(allianceId: AllianceId): { ok: boolean; reason?: string; alliances?: AllianceState[] } {
+    const s = this.state;
+    if (!s) return { ok: false, reason: 'noState' };
+    const target = this.alliances.find((a) => a.id === allianceId);
+    if (!target) return { ok: false, reason: 'notFound' };
+    const elig = canJoinAlliance(s.airline.rating, s.airline.otpPct, target);
+    if (!elig.ok) return { ok: false, reason: elig.reason };
+    const res = joinAllianceFn(this.alliances, allianceId, s.airline.rating, s.airline.otpPct, s.clock.day);
+    if (!res.ok) return { ok: false, reason: res.reason };
+    this.alliances = res.alliances;
+    this.pushNews({
+      day: s.clock.day,
+      category: 'rival',
+      key: 'newsJoinedAlliance',
+      params: { alliance: target.name },
+    });
+    return { ok: true, alliances: this.alliances };
+  }
+
+  public leaveAlliance(): { ok: boolean; alliances: AllianceState[] } {
+    this.alliances = leaveAllianceFn(this.alliances);
+    return { ok: true, alliances: this.alliances };
+  }
+
+  public acceptPsoTender(tenderId: string): { ok: boolean; reason?: string; tender?: PsoTender } {
+    const s = this.state;
+    if (!s) return { ok: false, reason: 'noState' };
+    const tender = this.psoTenders.find((t) => t.id === tenderId);
+    if (!tender) return { ok: false, reason: 'notFound' };
+    if (this.acceptedPsoIds.has(tenderId)) return { ok: true, tender };
+    this.acceptedPsoIds.add(tenderId);
+    tender.awardedToPlayer = true;
+    this.pushNews({
+      day: s.clock.day,
+      category: 'ops',
+      key: 'newsPsoAccepted',
+      params: { from: tender.from, to: tender.to, subsidy: tender.subsidyPerFlightUsd },
+    });
+    return { ok: true, tender };
+  }
+
+  public signCharterBlock(offerId: string, seatSharePct?: number): { ok: boolean; reason?: string; offer?: CharterBlockOffer } {
+    const s = this.state;
+    if (!s) return { ok: false, reason: 'noState' };
+    const offer = this.charterOffers.find((o) => o.id === offerId);
+    if (!offer) return { ok: false, reason: 'notFound' };
+    if (seatSharePct !== undefined) {
+      const pct = seatSharePct <= 1 ? Math.round(seatSharePct * 100) : Math.round(seatSharePct);
+      offer.seatAllocationPct = Math.max(20, Math.min(60, pct));
+    }
+    this.signedCharterIds.add(offerId);
+    offer.active = true;
+    return { ok: true, offer };
+  }
+
+  public bidCorporateRfp(rfpId: string): { ok: boolean; reason?: string; rfp?: CorporateRfp } {
+    const s = this.state;
+    if (!s) return { ok: false, reason: 'noState' };
+    const rfp = this.corporateRfps.find((r) => r.id === rfpId);
+    if (!rfp) return { ok: false, reason: 'notFound' };
+    if (s.airline.otpPct < rfp.minOtpPct) return { ok: false, reason: 'otpTooLow' };
+    this.activeRfpIds.add(rfpId);
+    rfp.active = true;
+    return { ok: true, rfp };
+  }
+
+  public launchMarketing(
+    scope: MarketingScope,
+    target: string,
+    durationDays = 30
+  ): { ok: boolean; reason?: string; cost?: number; campaign?: MarketingCampaign } {
+    const s = this.state;
+    if (!s) return { ok: false, reason: 'noState' };
+    const q = quoteMarketingCampaign(scope, durationDays);
+    if (s.airline.cash < q.cost) return { ok: false, reason: 'notEnoughCash', cost: q.cost };
+    s.airline.cash -= q.cost;
+    const campaign = createMarketingCampaign({
+      id: this.nextId('mkt'),
+      scope,
+      target,
+      durationDays: q.durationDays,
+    });
+    this.marketingCampaigns.push(campaign);
+    return { ok: true, cost: q.cost, campaign };
+  }
+
+  public createSubsidiary(params: {
+    name: string;
+    iata: string;
+    hubCode: string;
+    archetype: SubsidiaryArchetype;
+    primaryColor?: string;
+    secondaryColor?: string;
+  }): { ok: boolean; reason?: string; subsidiary?: AirlineSubsidiary } {
+    const s = this.state;
+    const hub = AIRPORT_MAP[params.hubCode];
+    if (!s || !hub) return { ok: false, reason: 'notFound' };
+    const capital = params.archetype === 'ulcc_leisure' ? 8_000_000 : 4_500_000;
+    if (s.airline.cash < capital) return { ok: false, reason: 'notEnoughCash' };
+    s.airline.cash -= capital;
+    const sub = createSubsidiaryFn({
+      id: this.nextId('sub'),
+      name: params.name,
+      iata: params.iata.toUpperCase().slice(0, 2),
+      archetype: params.archetype,
+      aocCountry: hub.country,
+      hubCode: hub.code,
+      livery: {
+        primary: params.primaryColor || s.airline.livery.primary,
+        secondary: params.secondaryColor || s.airline.livery.secondary,
+        pattern: s.airline.livery.pattern,
+      },
+      capitalInjected: capital,
+    });
+    this.subsidiaries.push(sub);
+    return { ok: true, subsidiary: sub };
+  }
+
+  public installColdChainKit(acId: string): { ok: boolean; reason?: string; cost?: number; downtimeDays?: number } {
+    const s = this.state;
+    const ac = this.indexes.getAircraft(acId);
+    if (!s || !ac) return { ok: false, reason: 'notFound' };
+    const tp = AIRCRAFT_MAP[ac.typeId];
+    if (!tp) return { ok: false, reason: 'notFound' };
+    if (this.coldChainAircraftIds.has(acId)) return { ok: true, cost: 0, downtimeDays: 0 };
+    const q = getColdChainKitQuote(sizeCategory(tp) === 'wide');
+    if (s.airline.cash < q.cost) return { ok: false, reason: 'notEnoughCash', cost: q.cost };
+    s.airline.cash -= q.cost;
+    this.coldChainAircraftIds.add(acId);
+    ac.groundedDays = Math.max(ac.groundedDays || 0, q.downtimeDays);
+    this.markScheduleDirty();
+    return { ok: true, cost: q.cost, downtimeDays: q.downtimeDays };
+  }
+
+  public setCargoTariffs(routeId: string, tariffs: CargoTariffsPerKg): { ok: boolean; reason?: string; tariffs?: CargoTariffsPerKg } {
+    const r = this.indexes.getRoute(routeId);
+    if (!r) return { ok: false, reason: 'notFound' };
+    const ref = getReferenceCargoTariffs(r.distKm);
+    const clean: CargoTariffsPerKg = {
+      general: Math.max(0.1, Number.isFinite(tariffs.general) ? tariffs.general : ref.general),
+      express: Math.max(0.15, Number.isFinite(tariffs.express) ? tariffs.express : ref.express),
+      cold_chain: Math.max(0.2, Number.isFinite(tariffs.cold_chain) ? tariffs.cold_chain : ref.cold_chain),
+    };
+    this.cargoTariffsByRoute.set(routeId, clean);
+    return { ok: true, tariffs: clean };
+  }
+
+  public checkAirFreedom(fromCode: string, toCode: string): AirFreedomCheckResult | null {
+    const s = this.state;
+    const fromAp = AIRPORT_MAP[fromCode];
+    const toAp = AIRPORT_MAP[toCode];
+    const homeAp = s ? AIRPORT_MAP[s.airline.hubCode] : null;
+    if (!s || !fromAp || !toAp || !homeAp) return null;
+    return evaluateAirFreedom({
+      homeCountry: homeAp.country,
+      fromAp,
+      toAp,
+      openSkiesSandbox: this.openSkiesSandbox,
+      fifthFreedomPermits: this.fifthFreedomPermits,
+      subsidiaryCountries: this.subsidiaries.map((sub) => sub.aocCountry),
+    });
+  }
+
+  public requestFifthFreedom(fromCode: string, toCode: string): { ok: boolean; reason?: string; cost?: number } {
+    const s = this.state;
+    const fromAp = AIRPORT_MAP[fromCode];
+    const toAp = AIRPORT_MAP[toCode];
+    if (!s || !fromAp || !toAp) return { ok: false, reason: 'notFound' };
+    const chk = this.checkAirFreedom(fromCode, toCode);
+    if (!chk) return { ok: false, reason: 'notFound' };
+    if (chk.allowed) return { ok: true, cost: 0 };
+    const cost = Math.max(0, chk.permitFeeUsd);
+    if (s.airline.cash < cost) return { ok: false, reason: 'notEnoughCash', cost };
+    s.airline.cash -= cost;
+    this.fifthFreedomPermits.add(pairKey(fromAp.country, toAp.country));
+    return { ok: true, cost };
+  }
+
+  public getRouteDetour(fromCode: string, toCode: string, cruiseSpeedKmh = 840): DetourArcResult | null {
+    const fromAp = AIRPORT_MAP[fromCode];
+    const toAp = AIRPORT_MAP[toCode];
+    if (!fromAp || !toAp) return null;
+    return computeDetouredGreatCircle(fromAp, toAp, this.airspaceZones, cruiseSpeedKmh);
+  }
+
+  public getWorldIntel() {
+    const s = this.state;
+    const day = s?.clock.day ?? 1;
+    const playerAlliance = getAllianceForCarrier(this.alliances, 'player', true);
+    return {
+      startEra: this.startEra,
+      openSkiesSandbox: this.openSkiesSandbox,
+      alliances: this.alliances,
+      playerAllianceId: playerAlliance?.id ?? null,
+      regionalEconomy: this.regionalEconomy,
+      forecast90d: getForecastWithinDays(this.upcomingEvents, day, 90),
+      psoTenders: this.psoTenders,
+      acceptedPsoIds: Array.from(this.acceptedPsoIds),
+      charterOffers: this.charterOffers,
+      signedCharterIds: Array.from(this.signedCharterIds),
+      corporateRfps: this.corporateRfps,
+      activeRfpIds: Array.from(this.activeRfpIds),
+      marketingCampaigns: this.marketingCampaigns,
+      subsidiaries: this.subsidiaries,
+      airspaceZones: this.airspaceZones,
+      fifthFreedomPermits: Array.from(this.fifthFreedomPermits),
+      coldChainAircraftIds: Array.from(this.coldChainAircraftIds),
+      cargoTariffs: Object.fromEntries(this.cargoTariffsByRoute.entries()),
+    };
+  }
 }
 
-export { getPilotCategory, FLIGHT_BUFFER_STRIDE };
+export { getPilotCategory, FLIGHT_BUFFER_STRIDE, D_CHECK_INTERVAL_FH };

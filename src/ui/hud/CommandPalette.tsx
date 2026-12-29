@@ -27,6 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import { AIRPORTS, AIRPORT_MAP } from '../../data/worldData';
+import type { Route } from '../../sim/types';
 import { useSimStore, useT } from '../../store/useSimStore';
 import type { SimSpeed } from '../../worker/protocol';
 
@@ -109,10 +110,12 @@ export const GlobalHotkeys: React.FC = () => {
   return null;
 };
 
+const EMPTY_ROUTES: readonly Route[] = [];
+
 export const CommandPalette: React.FC = () => {
   const open = useSimStore((s) => s.commandPaletteOpen);
   const setOpen = useSimStore((s) => s.setCommandPaletteOpen);
-  const routes = useSimStore((s) => s.gameState?.routes ?? []);
+  const routes = useSimStore((s) => s.gameState?.routes) ?? EMPTY_ROUTES;
   const lang = useSimStore((s) => s.lang);
   const t = useT();
 

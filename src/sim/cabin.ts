@@ -60,12 +60,20 @@ export function lavatoryUnitsDelta(
   return Math.round((lav - defLavs) * 1.8 * 10) / 10;
 }
 
+export const PREM_ECO_UNITS = 1.35;
+export const EURO_BIZ_UNITS = 1.5;
+
 export function cabinUsedUnits(
   c: Partial<CabinConfig>,
   type: AircraftTypeRef | null | undefined
 ): number {
   if (type && type.isFreighter) return 0;
-  const base = (c.eco || 0) + (c.biz || 0) * 2.2 + (c.first || 0) * 4.0;
+  const bizW = c.euroBiz ? EURO_BIZ_UNITS : 2.2;
+  const base =
+    (c.eco || 0) +
+    (c.premEco || 0) * PREM_ECO_UNITS +
+    (c.biz || 0) * bizW +
+    (c.first || 0) * 4.0;
   const lavD = type ? lavatoryUnitsDelta(c, type) : 0;
   return Math.max(0, Math.round((base + lavD) * 10) / 10);
 }
@@ -115,18 +123,23 @@ export function normalizeCabin(
       : defLavs;
 
   let eco = Math.max(0, Math.floor(c.eco || 0));
+  let premEco = Math.max(0, Math.floor(c.premEco || 0));
   let biz = Math.max(0, Math.floor(c.biz || 0));
   let first = Math.max(0, Math.floor(c.first || 0));
+  const euroBiz = !!c.euroBiz && (!type || type.category !== 'wide');
+  const bizW = euroBiz ? EURO_BIZ_UNITS : 2.2;
 
   if (type) {
     const cap = effectiveCabinUnits(type, pitch);
     const lavD = lavatoryUnitsDelta({ lavatories }, type);
-    while (eco + biz * 2.2 + first * 4.0 + lavD > cap + 0.05 && eco > 0) eco -= 1;
-    while (eco + biz * 2.2 + first * 4.0 + lavD > cap + 0.05 && biz > 0) biz -= 1;
-    while (eco + biz * 2.2 + first * 4.0 + lavD > cap + 0.05 && first > 0) first -= 1;
+    const used = () => eco + premEco * PREM_ECO_UNITS + biz * bizW + first * 4.0 + lavD;
+    while (used() > cap + 0.05 && eco > 0) eco -= 1;
+    while (used() > cap + 0.05 && premEco > 0) premEco -= 1;
+    while (used() > cap + 0.05 && biz > 0) biz -= 1;
+    while (used() > cap + 0.05 && first > 0) first -= 1;
   }
 
-  if ((!type || !type.isFreighter) && eco + biz + first === 0) eco = 1;
+  if ((!type || !type.isFreighter) && eco + premEco + biz + first === 0) eco = 1;
 
   const comfort =
     pitch === 'spacious' || catering === 'hotmeal' || first > 0
@@ -135,7 +148,7 @@ export function normalizeCabin(
         ? 'lcc'
         : c.comfort || 'std';
 
-  return {
+  const result: CabinConfig = {
     eco,
     biz,
     first,
@@ -149,6 +162,9 @@ export function normalizeCabin(
     baggage,
     templateName: c.templateName || '',
   };
+  if (premEco > 0) result.premEco = premEco;
+  if (euroBiz) result.euroBiz = true;
+  return result;
 }
 
 export function getDistanceTier(distKm: number | undefined): DistanceTier {
@@ -464,6 +480,7 @@ export function computeRefitGroundedDays(
 
   const seatDeltaWeighted =
     Math.abs((newCab.eco || 0) - (oldCab.eco || 0)) +
+    Math.abs((newCab.premEco || 0) - (oldCab.premEco || 0)) * 1.4 +
     Math.abs((newCab.biz || 0) - (oldCab.biz || 0)) * 2.2 +
     Math.abs((newCab.first || 0) - (oldCab.first || 0)) * 3.5;
 
@@ -473,6 +490,20 @@ export function computeRefitGroundedDays(
   const wifiChanged = newCab.wifi !== undefined && newCab.wifi !== oldCab.wifi;
   const ifeChanged = newCab.ife !== undefined && newCab.ife !== oldCab.ife;
   const powerChanged = newCab.power !== undefined && newCab.power !== oldCab.power;
+  const euroBizCurtainOnly =
+    !!oldCab.euroBiz &&
+    !!newCab.euroBiz &&
+    (newCab.premEco || 0) === (oldCab.premEco || 0) &&
+    (newCab.first || 0) === (oldCab.first || 0) &&
+    lavDelta === 0 &&
+    !pitchChanged &&
+    !cateringChanged &&
+    !wifiChanged &&
+    !ifeChanged &&
+    !powerChanged &&
+    seatDeltaWeighted > 0;
+
+  if (euroBizCurtainOnly) return 1;
 
   const hasPhysicalChange =
     seatDeltaWeighted > 0 ||
@@ -481,7 +512,8 @@ export function computeRefitGroundedDays(
     cateringChanged ||
     wifiChanged ||
     ifeChanged ||
-    powerChanged;
+    powerChanged ||
+    !!oldCab.euroBiz !== !!newCab.euroBiz;
 
   if (!hasPhysicalChange) return 0;
 

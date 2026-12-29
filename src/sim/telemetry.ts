@@ -6,6 +6,7 @@
 
 import { interpolateGreatCircle, slerpLatLon } from './geo';
 import type { SimIndexes } from './indexes';
+import { compileRotationLegs } from './rotations';
 import { computeTurnaroundBreakdown, getRouteGateMode, getRouteGroundTier } from './turnaround';
 import type {
   ActiveFlight,
@@ -130,16 +131,20 @@ export function compileSchedule(
       return !!r && !!airports[r.from] && !!airports[r.to];
     });
 
-    if (activeAsgs.length === 0) {
+    const activeRotations = (ac.rotations || []).filter((rot) => rot.legs.length >= 2 && rot.freqPerDay > 0);
+
+    if (activeAsgs.length === 0 && activeRotations.length === 0) {
       acIdx += 1;
       continue;
     }
 
-    const hasHalf = activeAsgs.some((a) => a.freqPerDay < 1);
+    const hasHalf =
+      activeAsgs.some((a) => a.freqPerDay < 1) ||
+      activeRotations.some((rot) => rot.freqPerDay < 1);
     const cycleLen = hasHalf ? 2880 : 1440;
     const seatsTotal = tp.isFreighter
       ? 0
-      : (ac.cabin.eco || 0) + (ac.cabin.biz || 0) + (ac.cabin.first || 0);
+      : (ac.cabin.eco || 0) + (ac.cabin.premEco || 0) + (ac.cabin.biz || 0) + (ac.cabin.first || 0);
     let cursorMin: number | null = null;
     const acLegs: number[] = [];
 
@@ -239,6 +244,64 @@ export function compileSchedule(
         legIndexByFlightId.set(retFlightId, retIdx);
 
         cursorMin += blockMin;
+      }
+    }
+
+    // Compile multi-leg closed rotations (Triangle / Tag-On / W-Pattern)
+    for (let rotIdx = 0; rotIdx < activeRotations.length; rotIdx++) {
+      const rot = activeRotations[rotIdx];
+      const baseOff = WAVE_DEP_MIN[rot.wave] ?? 420;
+      const startMin = cursorMin !== null ? cursorMin : (baseOff + ((acIdx * 29) % 90)) % cycleLen;
+      const rotGroundTier = state.groundHandling?.[rot.homeBase] || 'standard';
+      const rotGateMode = state.stationGates?.[rot.homeBase] || 'contact';
+      const compiledRotLegs = compileRotationLegs(
+        rot,
+        tp,
+        ac.cabin,
+        startMin,
+        airports,
+        rotGroundTier,
+        rotGateMode
+      );
+      for (let li = 0; li < compiledRotLegs.length; li++) {
+        const crl = compiledRotLegs[li];
+        const fromAp = airports[crl.from];
+        const toAp = airports[crl.to];
+        if (!fromAp || !toAp) continue;
+        const wp = getCachedWaypoints(fromAp, toAp, crl.distKm);
+        const cs = `${state.airline.iata}${500 + ((acIdx * 13 + rotIdx * 7 + li) % 460)}`;
+        const flightId = `${ac.id}_${rot.id}_l${li}`;
+        const legIdx = legs.length;
+        legs.push({
+          legIndex: legIdx,
+          flightId,
+          acId: ac.id,
+          acIndex: acIdx,
+          routeId: crl.routeId,
+          callsign: cs,
+          reg: ac.reg,
+          typeId: ac.typeId,
+          typeName: tp.name,
+          from: crl.from,
+          to: crl.to,
+          isReturn: li === compiledRotLegs.length - 1,
+          isFreighter: !!tp.isFreighter,
+          cargoTon: tp.cargoTon || 0,
+          seatsTotal,
+          cruiseAltFt: tp.cruiseAltFt || 37000,
+          speedKmh: tp.speedKmh,
+          distKm: Math.round(crl.distKm),
+          wave: rot.wave,
+          startMin: crl.startMin,
+          legMin: crl.legMin,
+          cycleLen: crl.cycleLen,
+          gate: computeGate(crl.from, cs),
+          waypoints: wp.waypoints,
+          waypointCount: wp.count,
+        });
+        acLegs.push(legIdx);
+        legIndexByFlightId.set(flightId, legIdx);
+        cursorMin = crl.startMin + crl.legMin + crl.taMin;
       }
     }
 

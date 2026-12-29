@@ -39,13 +39,31 @@ interface RangePathDatum {
 
 type RgbaTuple = [number, number, number, number];
 
-const WEATHER_CENTERS: Record<string, [number, number]> = {
-  EU: [50, 12],
-  AS: [32, 95],
-  NA: [42, -95],
-  SA: [-18, -58],
-  AF: [5, 22],
-  OC: [-28, 138],
+const SUB_REGIONAL_FRONTS: Record<string, ReadonlyArray<[number, number, number, number]>> = {
+  EU: [
+    [52, 4, 10, 6],
+    [47, 17, 11, 6.5],
+  ],
+  AS: [
+    [36, 112, 13, 8],
+    [24, 82, 12, 7],
+  ],
+  NA: [
+    [44, -84, 14, 7.5],
+    [37, -108, 12, 6.5],
+  ],
+  SA: [
+    [-12, -52, 12, 7],
+    [-26, -63, 10, 6],
+  ],
+  AF: [
+    [8, 14, 13, 7],
+    [-4, 29, 10, 6],
+  ],
+  OC: [
+    [-25, 144, 12, 6.5],
+    [-33, 128, 9, 5.5],
+  ],
 };
 
 function buildCirclePolygon(
@@ -58,9 +76,11 @@ function buildCirclePolygon(
   const ring: [number, number][] = [];
   for (let i = 0; i <= segs; i++) {
     const a = (i / segs) * Math.PI * 2;
+    // Slight harmonic distortion for organic weather front silhouettes
+    const wobble = 1 + 0.14 * Math.sin(a * 3 + lat * 0.1) + 0.08 * Math.cos(a * 2 + lon * 0.1);
     ring.push([
-      lon + Math.cos(a) * radiusDegLon,
-      Math.max(-85, Math.min(85, lat + Math.sin(a) * radiusDegLat)),
+      lon + Math.cos(a) * radiusDegLon * wobble,
+      Math.max(-85, Math.min(85, lat + Math.sin(a) * radiusDegLat * wobble)),
     ]);
   }
   return ring;
@@ -101,17 +121,22 @@ export function buildOverlayLayers(opts: OverlayLayerOptions): Layer[] {
     }
   }
 
-  // 2. Regional weather front polygons
+  // 2. Sub-regional weather front polygons
   if (showWeather && regionWeather) {
     const weatherPolys: WeatherPolygonDatum[] = [];
-    for (const [reg, [lat, lon]] of Object.entries(WEATHER_CENTERS)) {
+    const segs = lod.tier === 'low' ? 16 : 28;
+    for (const [reg, lobes] of Object.entries(SUB_REGIONAL_FRONTS)) {
       const code = regionWeather[reg];
       if (!code || code === 'clear' || code === 'wind') continue;
-      weatherPolys.push({
-        region: reg,
-        code,
-        polygon: buildCirclePolygon(lon, lat, 18, 12, lod.tier === 'low' ? 16 : 28),
-      });
+      const limit = lod.tier === 'low' ? 1 : lobes.length;
+      for (let i = 0; i < limit; i++) {
+        const [lat, lon, rLon, rLat] = lobes[i];
+        weatherPolys.push({
+          region: `${reg}-${i}`,
+          code,
+          polygon: buildCirclePolygon(lon, lat, rLon, rLat, segs),
+        });
+      }
     }
     if (weatherPolys.length > 0) {
       layers.push(

@@ -27,6 +27,14 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { useClock, useSimStore, useT } from '../../store/useSimStore';
+import {
+  getAmbienceVolume,
+  getSfxVolume,
+  isAmbienceEnabled,
+  setAmbienceEnabled,
+  setAmbienceVolume,
+  setSfxVolume,
+} from '../../audio/soundEngine';
 import { fmtCompactMoney, getMonths, type Lang } from '../../i18n/i18n';
 import type { ClockTickPayload, SimSpeed } from '../../worker/protocol';
 
@@ -138,6 +146,9 @@ export const TopCommandBar: React.FC = () => {
   const t = useT();
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const [sfxVol, setSfxVolState] = useState<number>(() => getSfxVolume());
+  const [ambEnabled, setAmbEnabledState] = useState<boolean>(() => isAmbienceEnabled());
+  const [ambVol, setAmbVolState] = useState<number>(() => getAmbienceVolume());
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -396,6 +407,66 @@ export const TopCommandBar: React.FC = () => {
                   {muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
                   {muted ? t('soundOff') : t('soundOn')}
                 </button>
+
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 4,
+                    padding: '6px 8px',
+                    background: 'var(--bg-subtle)',
+                    borderRadius: 4,
+                    border: '1px solid var(--border)',
+                    fontSize: 10.6,
+                  }}
+                >
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <span style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span>{lang === 'tr' ? 'Efekt (SFX)' : 'SFX Volume'}</span>
+                      <b className="mono">{Math.round(sfxVol * 100)}%</b>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round(sfxVol * 100)}
+                      onChange={(e) => {
+                        const v = Number(e.target.value) / 100;
+                        setSfxVolState(setSfxVolume(v));
+                      }}
+                    />
+                  </label>
+
+                  <label className="toggle-row" style={{ fontSize: 10.6 }}>
+                    <input
+                      type="checkbox"
+                      checked={ambEnabled}
+                      onChange={(e) => {
+                        setAmbEnabledState(setAmbienceEnabled(e.target.checked));
+                      }}
+                    />
+                    <span>{lang === 'tr' ? 'Terminal / Kokpit Ambiyansı' : 'Terminal / Cockpit Ambience'}</span>
+                  </label>
+
+                  {ambEnabled && (
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <span style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span>{lang === 'tr' ? 'Ambiyans' : 'Ambience'}</span>
+                        <b className="mono">{Math.round(ambVol * 100)}%</b>
+                      </span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round(ambVol * 100)}
+                        onChange={(e) => {
+                          const v = Number(e.target.value) / 100;
+                          setAmbVolState(setAmbienceVolume(v));
+                        }}
+                      />
+                    </label>
+                  )}
+                </div>
 
                 <button
                   type="button"

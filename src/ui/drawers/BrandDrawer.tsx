@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Award, Palette, Sparkles, Star } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { Award, Download, Palette, Sparkles, Star, Upload } from 'lucide-react';
 import {
   AIRCRAFT_TYPES,
   AIRPORT_MAP,
@@ -10,6 +10,7 @@ import {
 import { renderProfile } from '../../art/aircraftArt';
 import { fmtCompactMoney, fmtMoney, fmtNum } from '../../i18n/i18n';
 import type { CateringMode, FfpTierId } from '../../sim/types';
+import type { CabinPayload } from '../../worker/protocol';
 import { useSimStore, useT } from '../../store/useSimStore';
 
 const PRIMARY_PALETTE = [
@@ -36,8 +37,9 @@ const SECONDARY_PALETTE = [
 
 /**
  * Brand & Livery Studio drawer:
- * - Exposes BOTH primary AND livery.secondary accent color pickers + motif swatches
+ * - Exposes BOTH primary AND livery.secondary accent color pickers + all motifs (incl. belly_paint, retro_cheatline, ribbon)
  * - Memoized live SVG preview via src/art/aircraftArt.ts
+ * - Shareable Cabin Preset JSON export/import
  * - Frequent Flyer Program (FFP) tiers
  * - Onboard service / IFE & ancillary sliders
  * - Hubs/Lounges & Career Milestones
@@ -51,9 +53,12 @@ export const BrandDrawer: React.FC = () => {
   const updateBrand = useSimStore((s) => s.updateBrand);
   const upgradeFfp = useSimStore((s) => s.upgradeFfp);
   const upgradeStation = useSimStore((s) => s.upgradeStation);
+  const saveCabinTemplate = useSimStore((s) => s.saveCabinTemplate);
+  const toast = useSimStore((s) => s.toast);
 
   const [previewModel, setPreviewModel] = useState<string>('a321neo');
   const [ffpNameInput, setFfpNameInput] = useState<string>('');
+  const importRef = useRef<HTMLInputElement>(null);
 
   const liv = gameState?.airline.livery ?? {
     primary: '#1d4f91',
@@ -114,6 +119,52 @@ export const BrandDrawer: React.FC = () => {
   };
 
   const msMap = gameState.milestones || {};
+  const cabinTemplates = gameState.cabinTemplates || [];
+
+  const handleExportPresets = () => {
+    const payload = {
+      schema: 'skyline-cabin-presets/v1',
+      airline: gameState.airline.name,
+      exportedAt: new Date().toISOString(),
+      presets: cabinTemplates,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${gameState.airline.iata.toLowerCase()}-cabin-presets.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1200);
+    toast(`Exported ${cabinTemplates.length} cabin preset(s)`, 'ok');
+  };
+
+  const handleImportPresets = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as {
+        presets?: Array<{ name?: string; typeId?: string; cabin?: CabinPayload }>;
+      };
+      const arr = Array.isArray(parsed.presets) ? parsed.presets : [];
+      if (arr.length === 0) {
+        toast('No cabin presets found in JSON file.', 'warn');
+        return;
+      }
+      let imported = 0;
+      for (const p of arr) {
+        if (p.name && p.typeId && p.cabin) {
+          saveCabinTemplate(p.name, p.typeId, p.cabin);
+          imported += 1;
+        }
+      }
+      toast(`Imported ${imported} cabin preset(s)!`, 'ok');
+    } catch {
+      toast('Invalid cabin preset JSON file.', 'bad');
+    } finally {
+      if (importRef.current) importRef.current.value = '';
+    }
+  };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -133,17 +184,21 @@ export const BrandDrawer: React.FC = () => {
         <label className="field">
           <span>{t('previewModel')}</span>
           <select value={previewModel} onChange={(e) => setPreviewModel(e.target.value)}>
-            {AIRCRAFT_TYPES.map((tp) => (
-              <option key={tp.id} value={tp.id}>
-                {tp.manufacturer} {tp.name}
-              </option>
-            ))}
+            {AIRCRAFT_TYPES.map((tp) => {
+              const label = tp.name.startsWith(tp.manufacturer)
+                ? tp.name
+                : `${tp.manufacturer} ${tp.name}`;
+              return (
+                <option key={tp.id} value={tp.id}>
+                  {label}
+                </option>
+              );
+            })}
           </select>
         </label>
 
         <div dangerouslySetInnerHTML={{ __html: previewSvg }} />
 
-        {/* Primary color */}
         <div className="field">
           <span>{t('primaryColor')}</span>
           <div className="color-row" style={{ alignItems: 'center' }}>
@@ -167,7 +222,6 @@ export const BrandDrawer: React.FC = () => {
           </div>
         </div>
 
-        {/* Secondary accent color (explicitly exposed!) */}
         <div className="field">
           <span>Secondary Accent Color</span>
           <div className="color-row" style={{ alignItems: 'center' }}>
@@ -191,9 +245,8 @@ export const BrandDrawer: React.FC = () => {
           </div>
         </div>
 
-        {/* Motif pattern swatches */}
         <div className="field">
-          <span>Livery Motif</span>
+          <span>Livery Motif (Classic &amp; Modern)</span>
           <div className="chip-row">
             {LIVERY_PATTERNS.map((pt) => (
               <button
@@ -207,6 +260,50 @@ export const BrandDrawer: React.FC = () => {
             ))}
           </div>
         </div>
+      </div>
+
+      {/* Shareable Cabin Presets JSON */}
+      <div className="card">
+        <div className="card-head">
+          <div className="card-title">Shareable Cabin Presets ({cabinTemplates.length})</div>
+          <div className="row-gap">
+            <button
+              type="button"
+              className="btn xs ghost"
+              onClick={handleExportPresets}
+              disabled={cabinTemplates.length === 0}
+            >
+              <Download size={11} />
+              <span>Export JSON</span>
+            </button>
+            <button
+              type="button"
+              className="btn xs primary"
+              onClick={() => importRef.current?.click()}
+            >
+              <Upload size={11} />
+              <span>Import</span>
+            </button>
+            <input
+              ref={importRef}
+              type="file"
+              accept="application/json,.json"
+              onChange={handleImportPresets}
+              style={{ display: 'none' }}
+            />
+          </div>
+        </div>
+        {cabinTemplates.length === 0 ? (
+          <div className="small muted">Save templates inside the Cabin Studio or import a shared JSON preset pack.</div>
+        ) : (
+          <div className="chip-row">
+            {cabinTemplates.map((tpl) => (
+              <span key={tpl.id} className="tag mono">
+                {tpl.name} ({tpl.typeId})
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Onboard Service & Ancillary Sliders */}

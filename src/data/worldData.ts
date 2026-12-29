@@ -15,11 +15,13 @@ import type {
   DirectorDef,
   FfpTierDef,
   GameConstants,
+  HsrCorridor,
   HubOverride,
   LiveryPatternDef,
   LocalEventDef,
   MilestoneDef,
   RegionCode,
+  SlotLevel,
   TrafficTier,
   WaveDef,
 } from './types';
@@ -474,10 +476,13 @@ export const LOCAL_EVENTS: readonly LocalEventDef[] = [
 ];
 
 export const LIVERY_PATTERNS: readonly LiveryPatternDef[] = [
-  { id: 'stripe',  tr: 'Klasik Çizgi',   en: 'Classic Cheatline' },
-  { id: 'wave',    tr: 'Modern Dalga',   en: 'Modern Wave' },
-  { id: 'chevron', tr: 'Kuyruk Şerit',   en: 'Tail Chevron' },
-  { id: 'minimal', tr: 'Minimalist Euro', en: 'Minimalist Euro' },
+  { id: 'stripe',          tr: 'Klasik Çizgi',      en: 'Classic Cheatline' },
+  { id: 'wave',            tr: 'Modern Dalga',      en: 'Modern Wave' },
+  { id: 'chevron',         tr: 'Kuyruk Şerit',      en: 'Tail Chevron' },
+  { id: 'minimal',         tr: 'Minimalist Euro',   en: 'Minimalist Euro' },
+  { id: 'belly_paint',     tr: 'Alt Gövde Boyalı',  en: 'Painted Belly' },
+  { id: 'retro_cheatline', tr: 'Retro Çift Şerit',  en: 'Retro Cheatline' },
+  { id: 'ribbon',          tr: 'Akıcı Kurdele',     en: 'Sweeping Ribbon' },
 ];
 
 export const BRAND_COLORS: readonly string[] = [
@@ -500,7 +505,7 @@ export const MILESTONES: readonly MilestoneDef[] = [
 
 export const METRO_GROUPS: readonly (readonly string[])[] = [
   ['IST', 'SAW'],
-  ['LHR', 'LGW', 'STN', 'LTN'],
+  ['LHR', 'LGW', 'STN', 'LTN', 'LCY'],
   ['CDG', 'ORY'],
   ['JFK', 'EWR', 'LGA'],
   ['HND', 'NRT'],
@@ -510,6 +515,146 @@ export const METRO_GROUPS: readonly (readonly string[])[] = [
   ['FCO', 'CIA'],
   ['MXP', 'LIN', 'BGY'],
 ];
+
+/**
+ * Real-world High-Speed Rail (HSR) corridors (< 750 km) competing directly with short-haul aviation.
+ */
+export const HSR_CORRIDORS: readonly HsrCorridor[] = [
+  // Europe
+  { from: 'CDG', to: 'BRU', railMinutes: 82,  railFareUsd: 68,  railFreqPerDay: 24, distanceKm: 251, name: 'Eurostar Red (Thalys)' },
+  { from: 'ORY', to: 'BRU', railMinutes: 98,  railFareUsd: 65,  railFreqPerDay: 20, distanceKm: 266, name: 'Eurostar Red (Thalys)' },
+  { from: 'CDG', to: 'LYS', railMinutes: 118, railFareUsd: 72,  railFreqPerDay: 26, distanceKm: 390, name: 'TGV INOUI' },
+  { from: 'CDG', to: 'LHR', railMinutes: 137, railFareUsd: 115, railFreqPerDay: 18, distanceKm: 348, name: 'Eurostar Channel Tunnel' },
+  { from: 'CDG', to: 'AMS', railMinutes: 198, railFareUsd: 95,  railFreqPerDay: 14, distanceKm: 398, name: 'Eurostar Red' },
+  { from: 'CDG', to: 'FRA', railMinutes: 230, railFareUsd: 98,  railFreqPerDay: 10, distanceKm: 448, name: 'TGV / ICE' },
+  { from: 'CDG', to: 'MRS', railMinutes: 185, railFareUsd: 88,  railFreqPerDay: 16, distanceKm: 628, name: 'TGV Méditerranée' },
+  { from: 'CDG', to: 'GVA', railMinutes: 192, railFareUsd: 92,  railFreqPerDay: 10, distanceKm: 405, name: 'TGV Lyria' },
+  { from: 'AMS', to: 'BRU', railMinutes: 110, railFareUsd: 54,  railFreqPerDay: 28, distanceKm: 158, name: 'Eurostar / IC Direct' },
+  { from: 'LHR', to: 'MAN', railMinutes: 128, railFareUsd: 74,  railFreqPerDay: 32, distanceKm: 244, name: 'Avanti West Coast' },
+  { from: 'LHR', to: 'EDI', railMinutes: 265, railFareUsd: 96,  railFreqPerDay: 22, distanceKm: 534, name: 'LNER Azuma' },
+  { from: 'MAD', to: 'BCN', railMinutes: 150, railFareUsd: 58,  railFreqPerDay: 38, distanceKm: 483, name: 'AVE / Iryo / Ouigo' },
+  { from: 'MAD', to: 'SVQ', railMinutes: 155, railFareUsd: 48,  railFreqPerDay: 24, distanceKm: 395, name: 'AVE / Iryo' },
+  { from: 'MAD', to: 'AGP', railMinutes: 165, railFareUsd: 52,  railFreqPerDay: 20, distanceKm: 430, name: 'AVE' },
+  { from: 'MAD', to: 'VLC', railMinutes: 110, railFareUsd: 38,  railFreqPerDay: 26, distanceKm: 285, name: 'AVE / Avlo' },
+  { from: 'FCO', to: 'MXP', railMinutes: 179, railFareUsd: 62,  railFreqPerDay: 36, distanceKm: 511, name: 'Frecciarossa / Italo' },
+  { from: 'FCO', to: 'LIN', railMinutes: 175, railFareUsd: 62,  railFreqPerDay: 36, distanceKm: 474, name: 'Frecciarossa / Italo' },
+  { from: 'FCO', to: 'NAP', railMinutes: 70,  railFareUsd: 34,  railFreqPerDay: 32, distanceKm: 189, name: 'Frecciarossa' },
+  { from: 'FCO', to: 'VCE', railMinutes: 225, railFareUsd: 68,  railFreqPerDay: 18, distanceKm: 413, name: 'Frecciarossa' },
+  { from: 'FRA', to: 'MUC', railMinutes: 195, railFareUsd: 66,  railFreqPerDay: 24, distanceKm: 299, name: 'DB ICE' },
+  { from: 'FRA', to: 'CGN', railMinutes: 64,  railFareUsd: 44,  railFreqPerDay: 34, distanceKm: 137, name: 'DB ICE Sprinter' },
+  { from: 'FRA', to: 'BER', railMinutes: 235, railFareUsd: 78,  railFreqPerDay: 18, distanceKm: 432, name: 'DB ICE Sprinter' },
+  { from: 'FRA', to: 'ZRH', railMinutes: 240, railFareUsd: 82,  railFreqPerDay: 14, distanceKm: 285, name: 'DB ICE' },
+  { from: 'FRA', to: 'BRU', railMinutes: 185, railFareUsd: 74,  railFreqPerDay: 10, distanceKm: 306, name: 'DB ICE' },
+  { from: 'VIE', to: 'BUD', railMinutes: 162, railFareUsd: 38,  railFreqPerDay: 16, distanceKm: 205, name: 'Railjet' },
+  { from: 'WAW', to: 'KRK', railMinutes: 140, railFareUsd: 36,  railFreqPerDay: 18, distanceKm: 245, name: 'PKP Pendolino' },
+  // Turkey
+  { from: 'IST', to: 'ESB', railMinutes: 255, railFareUsd: 26,  railFreqPerDay: 18, distanceKm: 362, name: 'TCDD YHT' },
+  { from: 'SAW', to: 'ESB', railMinutes: 230, railFareUsd: 24,  railFreqPerDay: 18, distanceKm: 318, name: 'TCDD YHT' },
+  { from: 'ESB', to: 'KYA', railMinutes: 108, railFareUsd: 16,  railFreqPerDay: 16, distanceKm: 215, name: 'TCDD YHT' },
+  { from: 'IST', to: 'KYA', railMinutes: 295, railFareUsd: 32,  railFreqPerDay: 8,  distanceKm: 486, name: 'TCDD YHT' },
+  { from: 'IST', to: 'KCO', railMinutes: 75,  railFareUsd: 12,  railFreqPerDay: 16, distanceKm: 95,  name: 'TCDD YHT' },
+  // Asia
+  { from: 'HND', to: 'NGO', railMinutes: 98,  railFareUsd: 78,  railFreqPerDay: 64, distanceKm: 268, name: 'Tokaido Shinkansen' },
+  { from: 'HND', to: 'KIX', railMinutes: 150, railFareUsd: 104, railFreqPerDay: 60, distanceKm: 428, name: 'Tokaido Shinkansen' },
+  { from: 'HND', to: 'ITM', railMinutes: 148, railFareUsd: 102, railFreqPerDay: 60, distanceKm: 403, name: 'Tokaido Shinkansen' },
+  { from: 'HND', to: 'FUK', railMinutes: 300, railFareUsd: 156, railFreqPerDay: 24, distanceKm: 882, name: 'Tokaido-Sanyo Shinkansen' },
+  { from: 'NRT', to: 'NGO', railMinutes: 155, railFareUsd: 92,  railFreqPerDay: 30, distanceKm: 310, name: 'N\'EX + Shinkansen' },
+  { from: 'PEK', to: 'PVG', railMinutes: 268, railFareUsd: 84,  railFreqPerDay: 42, distanceKm: 1098, name: 'Fuxing CR400' },
+  { from: 'PEK', to: 'SHA', railMinutes: 265, railFareUsd: 82,  railFreqPerDay: 42, distanceKm: 1075, name: 'Fuxing CR400' },
+  { from: 'PVG', to: 'HGH', railMinutes: 55,  railFareUsd: 22,  railFreqPerDay: 48, distanceKm: 166, name: 'CRH G-Series' },
+  { from: 'SHA', to: 'HGH', railMinutes: 45,  railFareUsd: 18,  railFreqPerDay: 56, distanceKm: 148, name: 'CRH G-Series' },
+  { from: 'PVG', to: 'NKG', railMinutes: 72,  railFareUsd: 28,  railFreqPerDay: 44, distanceKm: 280, name: 'CRH G-Series' },
+  { from: 'CAN', to: 'HKG', railMinutes: 52,  railFareUsd: 32,  railFreqPerDay: 48, distanceKm: 136, name: 'Vibrant Express HSR' },
+  { from: 'CAN', to: 'SZX', railMinutes: 36,  railFareUsd: 16,  railFreqPerDay: 60, distanceKm: 98,  name: 'CRH G-Series' },
+  { from: 'ICN', to: 'PUS', railMinutes: 165, railFareUsd: 48,  railFreqPerDay: 36, distanceKm: 334, name: 'KTX Gyeongbu' },
+  { from: 'TPE', to: 'KHH', railMinutes: 96,  railFareUsd: 46,  railFreqPerDay: 44, distanceKm: 300, name: 'Taiwan HSR' },
+  // North America
+  { from: 'JFK', to: 'BOS', railMinutes: 225, railFareUsd: 92,  railFreqPerDay: 22, distanceKm: 301, name: 'Amtrak Acela' },
+  { from: 'JFK', to: 'DCA', railMinutes: 180, railFareUsd: 96,  railFreqPerDay: 26, distanceKm: 342, name: 'Amtrak Acela' },
+  { from: 'EWR', to: 'PHL', railMinutes: 68,  railFareUsd: 42,  railFreqPerDay: 34, distanceKm: 129, name: 'Amtrak Northeast' },
+  { from: 'EWR', to: 'DCA', railMinutes: 165, railFareUsd: 88,  railFreqPerDay: 26, distanceKm: 320, name: 'Amtrak Acela' },
+  { from: 'LGA', to: 'BOS', railMinutes: 220, railFareUsd: 90,  railFreqPerDay: 22, distanceKm: 297, name: 'Amtrak Acela' },
+  { from: 'LGA', to: 'DCA', railMinutes: 175, railFareUsd: 94,  railFreqPerDay: 26, distanceKm: 345, name: 'Amtrak Acela' },
+  { from: 'YYZ', to: 'YUL', railMinutes: 305, railFareUsd: 78,  railFreqPerDay: 10, distanceKm: 506, name: 'VIA Rail Corridor' },
+];
+
+export const HSR_CORRIDOR_MAP: ReadonlyMap<string, HsrCorridor> = (() => {
+  const map = new Map<string, HsrCorridor>();
+  for (const c of HSR_CORRIDORS) {
+    const pk = c.from < c.to ? `${c.from}_${c.to}` : `${c.to}_${c.from}`;
+    map.set(pk, c);
+  }
+  return map;
+})();
+
+export function getHsrCorridor(a: string, b: string): HsrCorridor | undefined {
+  const pk = a < b ? `${a}_${b}` : `${b}_${a}`;
+  return HSR_CORRIDOR_MAP.get(pk);
+}
+
+/**
+ * IATA Level 3 Slot-Coordinated Mega-Hubs worldwide.
+ */
+export const LEVEL3_SLOT_AIRPORTS: ReadonlySet<string> = new Set([
+  'LHR', 'LGW', 'STN', 'LTN', 'LCY', 'MAN',
+  'CDG', 'ORY', 'AMS', 'FRA', 'MUC', 'DUS', 'BER', 'HAM', 'ZRH', 'GVA', 'VIE',
+  'MAD', 'BCN', 'FCO', 'MXP', 'LIN', 'LIS', 'DUB', 'CPH', 'OSL', 'ARN', 'HEL', 'BRU', 'ATH', 'WAW', 'PRG', 'BUD',
+  'IST', 'SAW', 'AYT', 'ESB', 'ADB',
+  'DXB', 'AUH', 'DOH', 'RUH', 'JED', 'TLV', 'CAI',
+  'JFK', 'EWR', 'LGA', 'DCA', 'ORD', 'LAX', 'SFO', 'ATL', 'BOS', 'MIA', 'YYZ', 'MEX', 'GRU',
+  'HND', 'NRT', 'ICN', 'PEK', 'PKX', 'PVG', 'SHA', 'CAN', 'HKG', 'TPE', 'SIN', 'BKK', 'KUL', 'DEL', 'BOM', 'CGK', 'MNL', 'SYD', 'MEL',
+  'JNB',
+]);
+
+/**
+ * Classifies any airport into IATA Slot Coordination Level:
+ * - Level 3: Slot-Coordinated (scarce peak slots, 80/20 use-it-or-lose-it)
+ * - Level 2: Facilitated (medium/high congestion management)
+ * - Level 1: Open
+ */
+export function getAirportSlotLevel(airport: Pick<Airport, 'code' | 'trafficTier' | 'annualPaxM'>): SlotLevel {
+  if (LEVEL3_SLOT_AIRPORTS.has(airport.code) || airport.annualPaxM >= 25) return 3;
+  if (airport.trafficTier >= 2 || airport.annualPaxM >= 3.5) return 2;
+  return 1;
+}
+
+/**
+ * Real-world elevations (meters MSL) for notable hot-and-high airports (used by payload-runway physics).
+ */
+export const AIRPORT_ELEVATIONS_M: Readonly<Record<string, number>> = {
+  LPB: 4061,
+  CUZ: 3310,
+  UIO: 2400,
+  BOG: 2548,
+  ADD: 2334,
+  MEX: 2230,
+  NBO: 1624,
+  JNB: 1694,
+  DEN: 1655,
+  SLC: 1288,
+  KTM: 1338,
+  ABQ: 1632,
+  COS: 1881,
+  THR: 1208,
+  ERZ: 1757,
+  VAN: 1670,
+  GZT: 706,
+  ESB: 953,
+  ASR: 1054,
+  KYA: 1031,
+  MAD: 610,
+  MUC: 453,
+  ZRH: 432,
+  LAS: 665,
+  PHX: 346,
+  GRU: 750,
+  PTY: 41,
+  DXB: 19,
+};
+
+export function getAirportElevationM(code: string): number {
+  return AIRPORT_ELEVATIONS_M[code.toUpperCase()] ?? 40;
+}
 
 /** Global alliance templates prepared for Phase 2/3 integration */
 export const ALLIANCES: readonly AllianceDef[] = [
@@ -526,7 +671,7 @@ export const GAME_CONSTANTS: Readonly<GameConstants> = {
   DEFAULT_START_YEAR: 2026,
   DEFAULT_FUEL_PRICE: 0.88,
   AIRPORT_COUNT: AIRPORTS.length,
-  MIN_RUNWAY_M: 1200,
+  MIN_RUNWAY_M: 550,
   USED_MARKET_REFRESH_DAYS: 7,
   ORDER_DEPOSIT_RATIO: 0.15,
   OEM_DELIVERY_DAYS_REGIONAL: [45, 75],

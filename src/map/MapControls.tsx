@@ -51,7 +51,10 @@ const LAYER_OPTIONS: ReadonlyArray<{
 }> = [
   { key: 'network', labelEn: 'Network', labelTr: 'Ağ' },
   { key: 'rivals', labelEn: 'Rivals', labelTr: 'Rakipler' },
+  { key: 'rivalTraffic', labelEn: 'Live Traffic', labelTr: 'Canlı Trafik' },
   { key: 'demand', labelEn: 'Demand', labelTr: 'Talep' },
+  { key: 'hsr', labelEn: 'HSR & Catchment', labelTr: 'YHT & Çekim' },
+  { key: 'airspace', labelEn: 'Airspace', labelTr: 'Hava Sahası' },
   { key: 'heatmap', labelEn: 'Profit', labelTr: 'Kâr' },
   { key: 'range', labelEn: 'Range', labelTr: 'Menzil' },
   { key: 'weather', labelEn: 'Weather', labelTr: 'Hava' },
@@ -62,6 +65,8 @@ const FILTER_OPTIONS: ReadonlyArray<{ id: AirportFilterId; labelEn: string; labe
   { id: 'all', labelEn: 'All', labelTr: 'Tümü' },
   { id: 'hubs', labelEn: 'Hubs', labelTr: 'Merkezler' },
   { id: 'stol', labelEn: '<1200m STOL', labelTr: '<1200m STOL' },
+  { id: 'slot1', labelEn: 'Slot L1', labelTr: 'Slot S1' },
+  { id: 'slot3', labelEn: 'Slot L3', labelTr: 'Slot S3' },
   { id: 'unserved', labelEn: 'Unserved', labelTr: 'Hizmetsiz' },
   { id: 'stations', labelEn: 'My Stations', labelTr: 'İstasyonlarım' },
 ];

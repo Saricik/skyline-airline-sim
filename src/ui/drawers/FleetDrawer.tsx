@@ -3,19 +3,24 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   ArrowLeftRight,
   ArrowUpDown,
+  Layers,
   LayoutGrid,
   List,
+  Package,
   Plus,
   Search,
+  Trash2,
   Wrench,
 } from 'lucide-react';
 import { AIRCRAFT_MAP, AIRPORT_MAP, getEngineById, WAVES } from '../../data';
 import { renderProfile } from '../../art/aircraftArt';
 import { computeAircraftCrewPlan } from '../../sim/crew';
 import { SimIndexes } from '../../sim/indexes';
+import { computeFleetCommonality } from '../../sim/mro';
+import { getP2FConversionQuote } from '../../sim/performance';
 import { getRouteGateMode, getRouteGroundTier, roundTripHours } from '../../sim/turnaround';
 import type { Aircraft, AircraftTypeRef, AirportRef, Livery, Route, WaveId } from '../../sim/types';
-import { fmtHours } from '../../i18n/i18n';
+import { fmtCompactMoney, fmtHours } from '../../i18n/i18n';
 import { useSimStore, useT } from '../../store/useSimStore';
 import { RouteAssignPopover } from './RouteAssignPopover';
 
@@ -42,6 +47,7 @@ const SORT_OPTIONS: Array<{ id: FleetSort; label: string }> = [
 interface FleetItemData {
   ac: Aircraft;
   name: string;
+  familyId: string;
   isFreighter: boolean;
   cargoTon: number;
   usedH: number;
@@ -54,6 +60,9 @@ interface FleetItemData {
   leased: boolean;
   engineName: string;
   crewSets: number;
+  p2fEligible: boolean;
+  p2fTargetId: string | null;
+  p2fCost: number;
   searchHay: string;
 }
 
@@ -86,15 +95,29 @@ export const FleetDrawer: React.FC = () => {
   const maintainAllFleet = useSimStore((s) => s.maintainAllFleet);
   const saleLeaseback = useSimStore((s) => s.saleLeaseback);
   const sellAircraft = useSimStore((s) => s.sellAircraft);
+  const convertP2F = useSimStore((s) => s.convertP2F);
+  const setAircraftBase = useSimStore((s) => s.setAircraftBase);
+  const createFleetGroup = useSimStore((s) => s.createFleetGroup);
+  const deleteFleetGroup = useSimStore((s) => s.deleteFleetGroup);
+  const assignToFleetGroup = useSimStore((s) => s.assignToFleetGroup);
+  const installColdChainKit = useSimStore((s) => s.installColdChainKit);
+  const worldIntel = useSimStore((s) => s.worldIntel);
   const openModal = useSimStore((s) => s.openModal);
+
+  const coldChainIds = useMemo(() => {
+    const raw = (worldIntel?.intel as { coldChainAircraftIds?: string[] } | undefined)?.coldChainAircraftIds;
+    return new Set<string>(Array.isArray(raw) ? raw : []);
+  }, [worldIntel]);
 
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<FleetFilter>('all');
+  const [groupFilter, setGroupFilter] = useState<string>('all');
   const [sortBy, setSortBy] = useState<FleetSort>('util');
   const [sortDesc, setSortDesc] = useState(true);
   const [viewMode, setViewMode] = useState<ViewMode>('cards');
+  const [newGroupName, setNewGroupName] = useState('');
+  const [showGroupBar, setShowGroupBar] = useState(false);
 
-  // Single on-demand RouteAssignPopover state (eliminates F x R <select> explosion)
   const [popoverState, setPopoverState] = useState<{
     aircraftId: string;
     replaceRouteId?: string | null;
@@ -103,6 +126,7 @@ export const FleetDrawer: React.FC = () => {
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const fleet = gameState?.fleet ?? [];
+  const fleetGroups = gameState?.fleetGroups ?? [];
   const livery: Livery = gameState?.airline.livery ?? {
     primary: '#1d4f91',
     secondary: '#94a3b8',
@@ -116,6 +140,26 @@ export const FleetDrawer: React.FC = () => {
     return idx;
   }, [gameState]);
 
+  // Fleet commonality efficiency badge (-12% .. +18%)
+  const commonality = useMemo(() => {
+    if (!gameState) return null;
+    return computeFleetCommonality(
+      gameState,
+      AIRCRAFT_MAP as unknown as Record<string, AircraftTypeRef>,
+    );
+  }, [gameState]);
+
+  // Available operating bases (Hub + all player route stations)
+  const operatingBases = useMemo(() => {
+    if (!gameState) return [];
+    const set = new Set<string>([gameState.airline.hubCode]);
+    for (const r of gameState.routes || []) {
+      set.add(r.from);
+      set.add(r.to);
+    }
+    return Array.from(set).sort();
+  }, [gameState]);
+
   const items = useMemo<FleetItemData[]>(() => {
     if (!gameState) return [];
     const q = query.trim().toLowerCase();
@@ -124,6 +168,8 @@ export const FleetDrawer: React.FC = () => {
     for (const ac of fleet) {
       const tp = AIRCRAFT_MAP[ac.typeId];
       if (!tp) continue;
+      if (groupFilter !== 'all' && (ac.fleetGroupId ?? '') !== groupFilter) continue;
+
       let usedH = 0;
       const stationSet = new Set<string>();
       for (const asg of ac.assignments || []) {
@@ -158,7 +204,7 @@ export const FleetDrawer: React.FC = () => {
       if (filter === 'cargo' && !isFreighter) continue;
 
       const eng = getEngineById(ac.engineId);
-      const searchHay = `${ac.reg} ${tp.name} ${tp.id} ${tp.manufacturer} ${eng?.name ?? ''} ${Array.from(stationSet).join(' ')}`.toLowerCase();
+      const searchHay = `${ac.reg} ${tp.name} ${tp.id} ${tp.familyId} ${tp.manufacturer} ${eng?.name ?? ''} ${ac.baseCode} ${Array.from(stationSet).join(' ')}`.toLowerCase();
       if (q && !searchHay.includes(q)) continue;
 
       const crewPlan = computeAircraftCrewPlan(
@@ -169,9 +215,12 @@ export const FleetDrawer: React.FC = () => {
         AIRCRAFT_MAP as unknown as Record<string, AircraftTypeRef>,
       );
 
+      const p2f = getP2FConversionQuote(ac, tp as unknown as AircraftTypeRef);
+
       list.push({
         ac,
         name: tp.name,
+        familyId: tp.familyId,
         isFreighter,
         cargoTon: tp.cargoTon ?? 0,
         usedH,
@@ -184,6 +233,9 @@ export const FleetDrawer: React.FC = () => {
         leased,
         engineName: eng?.name ?? ac.engineId,
         crewSets: crewPlan.setsNeeded,
+        p2fEligible: p2f.ok,
+        p2fTargetId: p2f.targetTypeId,
+        p2fCost: p2f.cost,
         searchHay,
       });
     }
@@ -208,12 +260,12 @@ export const FleetDrawer: React.FC = () => {
     });
 
     return list;
-  }, [gameState, fleet, routesById, indexes, query, filter, sortBy, sortDesc]);
+  }, [gameState, fleet, routesById, indexes, query, filter, groupFilter, sortBy, sortDesc]);
 
   const rowVirtualizer = useVirtualizer({
     count: items.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => (viewMode === 'grid' ? 28 : 220),
+    estimateSize: () => (viewMode === 'grid' ? 28 : 244),
     overscan: 6,
   });
 
@@ -227,13 +279,40 @@ export const FleetDrawer: React.FC = () => {
     }
   };
 
+  const handleCreateGroup = (e: React.FormEvent) => {
+    e.preventDefault();
+    const nm = newGroupName.trim();
+    if (!nm) return;
+    createFleetGroup({ name: nm, rmPolicy: 'balanced', overbookingPct: 0 });
+    setNewGroupName('');
+  };
+
+  const commPct = commonality ? Math.round((commonality.maintCostMult - 1) * 100) : 0;
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 7, flex: 1, minHeight: 0 }}>
+      {/* Top Bulk Bar + Commonality Badge */}
       <div className="bulk-bar">
         <button type="button" className="btn xs primary" onClick={() => maintainAllFleet(85)}>
           <Wrench size={12} />
           <span>{t('bulkMaintBtn')}</span>
         </button>
+        <button
+          type="button"
+          className={`btn xs ${showGroupBar ? 'primary' : 'ghost'}`}
+          onClick={() => setShowGroupBar((v) => !v)}
+        >
+          <Layers size={12} />
+          <span>Groups ({fleetGroups.length})</span>
+        </button>
+        {commonality && fleet.length > 0 && (
+          <span
+            className={`tag mono ${commPct <= 0 ? 'green' : 'amber'}`}
+            title={`Unique CCQ families: ${commonality.uniqueFamilies} · Reserve ratio: ${Math.round(commonality.reserveCrewRatio * 100)}%`}
+          >
+            Maint {commPct > 0 ? `+${commPct}%` : `${commPct}%`}
+          </span>
+        )}
         <div className="seg-switch compact ml-auto" role="group" aria-label="View density">
           <button
             type="button"
@@ -241,7 +320,6 @@ export const FleetDrawer: React.FC = () => {
             onClick={() => setViewMode('cards')}
           >
             <LayoutGrid size={12} />
-            <span>Cards</span>
           </button>
           <button
             type="button"
@@ -249,10 +327,62 @@ export const FleetDrawer: React.FC = () => {
             onClick={() => setViewMode('grid')}
           >
             <List size={12} />
-            <span>Grid</span>
           </button>
         </div>
       </div>
+
+      {/* Fleet Groups & Policy Templates bar */}
+      {showGroupBar && (
+        <div className="card" style={{ padding: '7px 9px', gap: 6, flexShrink: 0 }}>
+          <div className="card-title">Fleet Groups &amp; Policy Templates</div>
+          <div className="chip-row" style={{ flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className={`chip-btn${groupFilter === 'all' ? ' active' : ''}`}
+              onClick={() => setGroupFilter('all')}
+            >
+              All ({fleet.length})
+            </button>
+            {fleetGroups.map((fg) => {
+              const cnt = fleet.filter((a) => a.fleetGroupId === fg.id).length;
+              return (
+                <span key={fg.id} className="tpl-chip">
+                  <button
+                    type="button"
+                    className={`chip-btn${groupFilter === fg.id ? ' active' : ''}`}
+                    onClick={() => setGroupFilter(fg.id)}
+                  >
+                    {fg.name} ({cnt})
+                  </button>
+                  <button
+                    type="button"
+                    className="tpl-del"
+                    title="Delete group"
+                    onClick={() => {
+                      deleteFleetGroup(fg.id);
+                      if (groupFilter === fg.id) setGroupFilter('all');
+                    }}
+                  >
+                    <Trash2 size={10} />
+                  </button>
+                </span>
+              );
+            })}
+          </div>
+          <form onSubmit={handleCreateGroup} style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 5 }}>
+            <input
+              type="text"
+              value={newGroupName}
+              onChange={(e) => setNewGroupName(e.target.value)}
+              placeholder="New group (e.g. EU ULCC A320neo)"
+              style={{ padding: '4px 7px', fontSize: 11 }}
+            />
+            <button type="submit" className="btn xs ok">
+              <Plus size={11} /> Add
+            </button>
+          </form>
+        </div>
+      )}
 
       {/* Sticky search, filter chips & sort */}
       <div
@@ -291,7 +421,7 @@ export const FleetDrawer: React.FC = () => {
           </span>
         </div>
 
-        <div className="chip-row" style={{ overflowX: 'auto', flexWrap: 'nowrap' }}>
+        <div className="chip-row" style={{ flexWrap: 'wrap' }}>
           {FILTER_OPTIONS.map((f) => (
             <button
               key={f.id}
@@ -354,7 +484,7 @@ export const FleetDrawer: React.FC = () => {
             <span>Aircraft</span>
             <span style={{ textAlign: 'right' }}>Util</span>
             <span style={{ textAlign: 'right' }}>Cond</span>
-            <span style={{ textAlign: 'right' }}>Age</span>
+            <span style={{ textAlign: 'right' }}>Base</span>
             <span style={{ textAlign: 'right' }}>Act</span>
           </div>
           <div style={{ height: rowVirtualizer.getTotalSize(), position: 'relative', width: '100%' }}>
@@ -386,6 +516,7 @@ export const FleetDrawer: React.FC = () => {
                     <span className="small muted" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {item.name.replace('Airbus ', '').replace('Boeing ', '')}
                     </span>
+                    {ac.p2fPending && <span className="tag cargo">P2F</span>}
                     {item.grounded && <span className="tag amber">{ac.groundedDays}d</span>}
                     {!item.grounded && item.maintDue && <span className="tag low">M</span>}
                   </div>
@@ -396,7 +527,7 @@ export const FleetDrawer: React.FC = () => {
                     {Math.round(ac.condition)}%
                   </span>
                   <span className="mono muted" style={{ textAlign: 'right' }}>
-                    {ac.ageYears.toFixed(0)}y
+                    {ac.baseCode || gameState?.airline.hubCode}
                   </span>
                   <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 2 }}>
                     <button
@@ -436,7 +567,10 @@ export const FleetDrawer: React.FC = () => {
                     {t('ownershipWet')} · {t('wetWeeksLeft', { d: ac.wetDaysLeft })}
                   </span>
                 ) : ac.ownership === 'lease' ? (
-                  <span className="tag blue">{t('ownershipLease')}</span>
+                  <span className="tag blue">
+                    {t('ownershipLease')}
+                    {ac.leaseDaysLeft ? ` (${ac.leaseDaysLeft}d)` : ''}
+                  </span>
                 ) : (
                   <span className="tag green">{t('ownershipOwned')}</span>
                 );
@@ -465,6 +599,9 @@ export const FleetDrawer: React.FC = () => {
                             <span className="tag cargo">
                               {t('freighterBadge')} · {item.cargoTon}t
                             </span>
+                          )}
+                          {ac.p2fPending && (
+                            <span className="tag cargo">P2F Converting ({ac.p2fPending.daysLeft}d)</span>
                           )}
                           {!item.isFreighter && !ac.configured && (
                             <span className="tag amber">{t('notConfiguredTag')}</span>
@@ -495,6 +632,7 @@ export const FleetDrawer: React.FC = () => {
 
                     <div className="equip-tags">
                       <span className="tag mono">{item.engineName}</span>
+                      <span className="tag">{item.familyId}</span>
                       {item.isFreighter ? (
                         <span className="tag cargo">
                           {t('cargoPayloadLbl')}: {item.cargoTon}t
@@ -512,11 +650,47 @@ export const FleetDrawer: React.FC = () => {
                       {item.cDue && <span className="tag low">C-Check</span>}
                     </div>
 
-                    <div className="sub">
-                      {t('connectedStations')}:{' '}
-                      <b className="mono">
-                        {item.stations.length ? item.stations.join(', ') : t('anyStation')}
-                      </b>
+                    {/* Phase 2: Secondary Operating Base & Fleet Group selectors */}
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: fleetGroups.length > 0 ? '1fr 1fr' : '1fr',
+                        gap: 6,
+                      }}
+                    >
+                      <label className="small muted" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <span>Base</span>
+                        <select
+                          value={ac.baseCode || gameState?.airline.hubCode || ''}
+                          onChange={(e) => setAircraftBase(ac.id, e.target.value)}
+                          style={{ padding: '2px 5px', fontSize: 10.5 }}
+                        >
+                          {operatingBases.map((code) => (
+                            <option key={code} value={code}>
+                              {code}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {fleetGroups.length > 0 && (
+                        <label className="small muted" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                          <span>Group</span>
+                          <select
+                            value={ac.fleetGroupId || ''}
+                            onChange={(e) =>
+                              assignToFleetGroup([ac.id], e.target.value || null)
+                            }
+                            style={{ padding: '2px 5px', fontSize: 10.5 }}
+                          >
+                            <option value="">None</option>
+                            {fleetGroups.map((fg) => (
+                              <option key={fg.id} value={fg.id}>
+                                {fg.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
                     </div>
 
                     {item.isFreighter ? (
@@ -531,6 +705,11 @@ export const FleetDrawer: React.FC = () => {
                         <span>
                           E: <b>{cab.eco || 0}</b>
                         </span>
+                        {cab.premEco ? (
+                          <span>
+                            PE: <b>{cab.premEco}</b>
+                          </span>
+                        ) : null}
                         <span>
                           B: <b>{cab.biz || 0}</b>
                         </span>
@@ -541,7 +720,7 @@ export const FleetDrawer: React.FC = () => {
                       </div>
                     )}
 
-                    {/* Assignments with wave pills (no dropdown explosion!) */}
+                    {/* Assignments with wave pills */}
                     <div className="asg-list">
                       {(ac.assignments || []).length === 0 ? (
                         <div className="muted small">{t('noAssignments')}</div>
@@ -628,7 +807,6 @@ export const FleetDrawer: React.FC = () => {
                       )}
                     </div>
 
-                    {/* Single button opens on-demand RouteAssignPopover */}
                     {(gameState?.routes.length ?? 0) > 0 && (
                       <button
                         type="button"
@@ -656,6 +834,39 @@ export const FleetDrawer: React.FC = () => {
                       >
                         {t('maintenanceCheck')}
                       </button>
+                      {item.p2fEligible && item.p2fTargetId && (
+                        <button
+                          type="button"
+                          className="btn xs ghost"
+                          title={`30-day MRO P2F conversion to ${item.p2fTargetId.toUpperCase()} (${fmtCompactMoney(item.p2fCost)})`}
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                `Convert ${ac.reg} to freighter (${item.p2fTargetId?.toUpperCase()})?\nCost: ${fmtCompactMoney(item.p2fCost)}\nDowntime: 30 days`,
+                              )
+                            ) {
+                              convertP2F(ac.id);
+                            }
+                          }}
+                        >
+                          <Package size={11} />
+                          <span>P2F</span>
+                        </button>
+                      )}
+                      {coldChainIds.has(ac.id) ? (
+                        <span className="tag blue" title="Climate-controlled Cold-Chain ULD Kit installed">
+                          Cold-Chain
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn xs ghost"
+                          title="Install Cold-Chain ULD Kit (pharma & perishables cargo)"
+                          onClick={() => installColdChainKit(ac.id)}
+                        >
+                          ❄️ Cold-Chain
+                        </button>
+                      )}
                       {ac.ownership === 'owned' && (
                         <button
                           type="button"
@@ -685,7 +896,6 @@ export const FleetDrawer: React.FC = () => {
         </div>
       )}
 
-      {/* On-demand single RouteAssignPopover */}
       {popoverState && (
         <RouteAssignPopover
           aircraftId={popoverState.aircraftId}

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { loadLegacyOracle } from './legacyOracle';
+import { GOLDEN_LEGACY_SNAPSHOT } from './legacyOracle';
 import { AIRCRAFT_MAP } from '../src/data/aircraft';
-import { ENGINE_MAP, getCompatibleEngines } from '../src/data/engines';
-import { AIRPORTS, AIRPORT_MAP, METRO_GROUPS } from '../src/data/worldData';
+import { ENGINE_MAP } from '../src/data/engines';
+import { AIRPORT_MAP } from '../src/data/worldData';
 import {
   haversineKm,
   interpolateGreatCircle,
@@ -108,63 +108,42 @@ function makeMinimalState(overrides: Partial<GameState> = {}): GameState {
   } as GameState;
 }
 
-describe('Simulation Math Golden Parity vs Legacy js/sim.js (Phase 1.2)', () => {
-  const oracle = loadLegacyOracle();
-  const H = oracle.SimHelpers;
-
+describe('Simulation Math Golden Parity vs Frozen Legacy Snapshot (Phase 1.2)', () => {
   it('matches geo haversineKm, project/unproject, and interpolateGreatCircle', () => {
-    const pairs: [string, string][] = [
-      ['IST', 'JFK'],
-      ['IST', 'LHR'],
-      ['NRT', 'LAX'],
-      ['SYD', 'SIN'],
-      ['FRA', 'GRU'],
-    ];
-
-    for (const [a, b] of pairs) {
-      const apA = AIRPORT_MAP[a];
-      const apB = AIRPORT_MAP[b];
-      const expected = oracle.Geo.haversineKm(apA.lat, apA.lon, apB.lat, apB.lon);
-      const actual = haversineKm(apA.lat, apA.lon, apB.lat, apB.lon);
-      expect(actual).toBeCloseTo(expected, 6);
+    for (const g of GOLDEN_LEGACY_SNAPSHOT.geoGolden) {
+      const apA = AIRPORT_MAP[g.a];
+      const apB = AIRPORT_MAP[g.b];
+      expect(haversineKm(apA.lat, apA.lon, apB.lat, apB.lon)).toBeCloseTo(g.haversineKm, 6);
 
       const p = project(apA.lat, apA.lon);
-      const pl = oracle.Geo.project(apA.lat, apA.lon);
-      expect(p.x).toBeCloseTo(pl.x, 9);
-      expect(p.y).toBeCloseTo(pl.y, 9);
+      expect(p.x).toBeCloseTo(g.projectA.x, 9);
+      expect(p.y).toBeCloseTo(g.projectA.y, 9);
 
       const up = unproject(p.x, p.y);
       expect(up.lat).toBeCloseTo(apA.lat, 5);
       expect(up.lon).toBeCloseTo(apA.lon, 5);
 
-      for (const t of [0, 0.25, 0.5, 0.75, 1]) {
-        const ig = interpolateGreatCircle(apA.lat, apA.lon, apB.lat, apB.lon, t);
-        const igL = oracle.Geo.interpolateGreatCircle(apA.lat, apA.lon, apB.lat, apB.lon, t);
-        expect(ig.lat).toBeCloseTo(igL.lat, 6);
-        expect(ig.lon).toBeCloseTo(igL.lon, 6);
-        expect(ig.bearingRad).toBeCloseTo(igL.bearingRad, 6);
+      for (const expectedIg of g.interp) {
+        const ig = interpolateGreatCircle(apA.lat, apA.lon, apB.lat, apB.lon, expectedIg.t);
+        expect(ig.lat).toBeCloseTo(expectedIg.lat, 6);
+        expect(ig.lon).toBeCloseTo(expectedIg.lon, 6);
+        expect(ig.bearingRad).toBeCloseTo(expectedIg.bearingRad, 6);
       }
     }
 
-    // slerpLatLon endpoints
     const mid = slerpLatLon(41.275, 28.732, 41.275, 28.732, 0.5);
     expect(mid.lat).toBeCloseTo(41.275, 6);
     expect(mid.lon).toBeCloseTo(28.732, 6);
   });
 
   it('matches evaluateCabinSpec, normalizeCabin, distanceTemplate, and computeRefitCost', () => {
-    const ids = ['atr72', 'a320neo', 'b789', 'a380', 'b777f'];
-    for (const id of ids) {
+    for (const [id, tiers] of Object.entries(GOLDEN_LEGACY_SNAPSHOT.cabinGolden)) {
       const tp = AIRCRAFT_MAP[id];
-      const legacyTp = oracle.AIRCRAFT_MAP[id];
-      for (const tier of ['short', 'medium', 'long'] as const) {
-        const cab = distanceTemplate(tp as any, tier);
-        const cabL = H.distanceTemplate(legacyTp, tier);
-        expect(cab).toEqual(cabL);
-
-        const ev = evaluateCabinSpec(tp as any, cab, tier === 'short' ? 900 : tier === 'medium' ? 2500 : 8000);
-        const evL = H.evaluateCabinSpec(legacyTp, cabL, tier === 'short' ? 900 : tier === 'medium' ? 2500 : 8000);
-        expect(ev).toEqual(evL);
+      for (const [tier, g] of Object.entries(tiers)) {
+        const cab = distanceTemplate(tp as any, tier as 'short' | 'medium' | 'long');
+        expect(cab).toEqual(g.cab);
+        const ev = evaluateCabinSpec(tp as any, cab, g.d);
+        expect(ev).toEqual(g.eval);
       }
     }
 
@@ -176,11 +155,8 @@ describe('Simulation Math Golden Parity vs Legacy js/sim.js (Phase 1.2)', () => 
       { eco: 140, biz: 16, first: 0, lavatories: 4, pitch: 'spacious', wifi: 'highspeed', ife: 'hd', power: 'ac_usb', catering: 'hotmeal', baggage: 'flex' },
       AIRCRAFT_MAP.a320neo as any
     );
-    expect(computeRefitCost(AIRCRAFT_MAP.a320neo as any, oldCab, newCab)).toBe(
-      H.computeRefitCost(oracle.AIRCRAFT_MAP.a320neo, oldCab, newCab)
-    );
+    expect(computeRefitCost(AIRCRAFT_MAP.a320neo as any, oldCab, newCab)).toBe(GOLDEN_LEGACY_SNAPSHOT.refitCostA320);
 
-    // Phase 1.2 fix: 2-5 day hangar refit downtime
     expect(computeRefitGroundedDays(AIRCRAFT_MAP.a320neo as any, oldCab, oldCab)).toBe(0);
     expect(computeRefitGroundedDays(AIRCRAFT_MAP.b777f as any, oldCab, newCab)).toBe(0);
     const minorDays = computeRefitGroundedDays(
@@ -196,33 +172,15 @@ describe('Simulation Math Golden Parity vs Legacy js/sim.js (Phase 1.2)', () => 
   });
 
   it('matches computeTurnaroundBreakdown, roundTripHours, and areWavesSynced', () => {
-    const cases = [
-      { id: 'atr72', dist: 600, gh: 'standard', gm: 'contact' },
-      { id: 'a320neo', dist: 2500, gh: 'standard', gm: 'contact' },
-      { id: 'a320neo', dist: 2500, gh: 'self', gm: 'remote' },
-      { id: 'b789', dist: 9000, gh: 'economy', gm: 'contact' },
-      { id: 'b777f', dist: 5000, gh: 'standard', gm: 'contact' },
-    ] as const;
-
-    for (const c of cases) {
+    for (const c of GOLDEN_LEGACY_SNAPSHOT.taGolden) {
       const tp = AIRCRAFT_MAP[c.id];
-      const legacyTp = oracle.AIRCRAFT_MAP[c.id];
       const cab = distanceTemplate(tp as any, c.dist < 1500 ? 'short' : c.dist <= 4500 ? 'medium' : 'long');
-      expect(computeTurnaroundBreakdown(tp as any, cab, c.dist, c.gh, c.gm)).toEqual(
-        H.computeTurnaroundBreakdown(legacyTp, cab, c.dist, c.gh, c.gm)
-      );
-      expect(roundTripHours(c.dist, tp as any, cab, c.gh, c.gm)).toBeCloseTo(
-        H.roundTripHours(c.dist, legacyTp, cab, c.gh, c.gm),
-        9
-      );
+      expect(computeTurnaroundBreakdown(tp as any, cab, c.dist, c.gh, c.gm)).toEqual(c.breakdown);
+      expect(roundTripHours(c.dist, tp as any, cab, c.gh, c.gm)).toBeCloseTo(c.roundTripHours, 9);
     }
 
-    expect(areWavesSynced({ morning: true }, { midday: true })).toBe(
-      H.areWavesSynced({ morning: true }, { midday: true })
-    );
-    expect(areWavesSynced({ morning: true }, { night: true })).toBe(
-      H.areWavesSynced({ morning: true }, { night: true })
-    );
+    expect(areWavesSynced({ morning: true }, { midday: true })).toBe(GOLDEN_LEGACY_SNAPSHOT.waveSyncGolden.morningMidday);
+    expect(areWavesSynced({ morning: true }, { night: true })).toBe(GOLDEN_LEGACY_SNAPSHOT.waveSyncGolden.morningNight);
   });
 
   it('matches computeAircraftCrewPlan (EASA FTL) and getPilotCategory', () => {
@@ -233,50 +191,18 @@ describe('Simulation Math Golden Parity vs Legacy js/sim.js (Phase 1.2)', () => 
       ],
       fleet: [
         {
-          id: 'ac1',
-          reg: 'TC-N1',
-          typeId: 'a320neo',
-          engineId: 'cfm_leap1a',
-          ownership: 'owned',
-          leaseMonthly: 0,
-          wetWeekly: 0,
-          wetDaysLeft: 0,
-          baseCode: 'IST',
-          condition: 95,
-          ageYears: 1,
-          flightHours: 100,
-          fhSinceA: 100,
-          fhSinceC: 100,
-          groundedDays: 0,
-          configured: true,
-          lastDutyHours: 0,
-          lastCrewMode: 'ok',
-          lastDelayMin: 0,
-          weeklyMaintDay: 0,
+          id: 'ac1', reg: 'TC-N1', typeId: 'a320neo', engineId: 'cfm_leap1a', ownership: 'owned',
+          leaseMonthly: 0, wetWeekly: 0, wetDaysLeft: 0, baseCode: 'IST',
+          condition: 95, ageYears: 1, flightHours: 100, fhSinceA: 100, fhSinceC: 100, groundedDays: 0,
+          configured: true, lastDutyHours: 0, lastCrewMode: 'ok', lastDelayMin: 0, weeklyMaintDay: 0,
           cabin: distanceTemplate(AIRCRAFT_MAP.a320neo as any, 'medium'),
           assignments: [{ routeId: 'r1', freqPerDay: 2, wave: 'morning' }],
         },
         {
-          id: 'ac2',
-          reg: 'TC-W1',
-          typeId: 'b789',
-          engineId: 'ge_genx',
-          ownership: 'owned',
-          leaseMonthly: 0,
-          wetWeekly: 0,
-          wetDaysLeft: 0,
-          baseCode: 'IST',
-          condition: 95,
-          ageYears: 1,
-          flightHours: 100,
-          fhSinceA: 100,
-          fhSinceC: 100,
-          groundedDays: 0,
-          configured: true,
-          lastDutyHours: 0,
-          lastCrewMode: 'ok',
-          lastDelayMin: 0,
-          weeklyMaintDay: 0,
+          id: 'ac2', reg: 'TC-W1', typeId: 'b789', engineId: 'ge_genx', ownership: 'owned',
+          leaseMonthly: 0, wetWeekly: 0, wetDaysLeft: 0, baseCode: 'IST',
+          condition: 95, ageYears: 1, flightHours: 100, fhSinceA: 100, fhSinceC: 100, groundedDays: 0,
+          configured: true, lastDutyHours: 0, lastCrewMode: 'ok', lastDelayMin: 0, weeklyMaintDay: 0,
           cabin: distanceTemplate(AIRCRAFT_MAP.b789 as any, 'long'),
           assignments: [{ routeId: 'r2', freqPerDay: 1, wave: 'evening' }],
         },
@@ -286,39 +212,26 @@ describe('Simulation Math Golden Parity vs Legacy js/sim.js (Phase 1.2)', () => 
     const indexes = new SimIndexes();
     indexes.rebuild(state);
 
-    const legacySim = new oracle.Sim();
-    legacySim.state = JSON.parse(JSON.stringify(state));
-
     for (const ac of state.fleet) {
-      expect(getPilotCategory(AIRCRAFT_MAP[ac.typeId] as any)).toBe(
-        H.getPilotCategory(oracle.AIRCRAFT_MAP[ac.typeId])
-      );
-      const cp = computeAircraftCrewPlan(ac, state, indexes, AIRPORT_MAP as any, AIRCRAFT_MAP as any);
-      const cpL = H.computeAircraftCrewPlan(ac, legacySim);
-      expect(cp).toEqual(cpL);
+      const golden = GOLDEN_LEGACY_SNAPSHOT.crewGolden.plans.find((p) => p.id === ac.id)!;
+      expect(getPilotCategory(AIRCRAFT_MAP[ac.typeId] as any)).toBe(golden.pilotCategory);
+      expect(computeAircraftCrewPlan(ac, state, indexes, AIRPORT_MAP as any, AIRCRAFT_MAP as any)).toEqual(golden.plan);
     }
 
-    const req = getCrewRequirements(state, indexes, AIRPORT_MAP as any, AIRCRAFT_MAP as any);
-    expect(req).toEqual(legacySim.getCrewRequirements());
+    expect(getCrewRequirements(state, indexes, AIRPORT_MAP as any, AIRCRAFT_MAP as any)).toEqual(
+      GOLDEN_LEGACY_SNAPSHOT.crewGolden.requirements
+    );
   });
 
   it('matches segUtility, getBaseDemand, getBaseCargoDemandTon, getReferenceFares, and computeSectorOpsCharges', () => {
     clearDemandCache();
-    const pairs: [string, string][] = [
-      ['IST', 'LHR'],
-      ['IST', 'JFK'],
-      ['FRA', 'SIN'],
-      ['IST', 'ESB'],
-      ['LAX', 'SFO'],
-    ];
-
-    for (const [a, b] of pairs) {
-      expect(getBaseDemand(a, b, AIRPORT_MAP as any)).toEqual(H.getBaseDemand(a, b));
-      expect(getBaseCargoDemandTon(a, b, AIRPORT_MAP as any)).toBe(H.getBaseCargoDemandTon(a, b));
+    for (const d of GOLDEN_LEGACY_SNAPSHOT.demandGolden) {
+      expect(getBaseDemand(d.a, d.b, AIRPORT_MAP as any)).toEqual(d.base);
+      expect(getBaseCargoDemandTon(d.a, d.b, AIRPORT_MAP as any)).toBe(d.cargoTon);
     }
 
-    for (const d of [350, 1200, 2500, 6000, 12000]) {
-      expect(getReferenceFares(d)).toEqual(H.getReferenceFares(d));
+    for (const rf of GOLDEN_LEGACY_SNAPSHOT.refFaresGolden) {
+      expect(getReferenceFares(rf.d)).toEqual(rf.fares);
     }
 
     const state = makeMinimalState({
@@ -327,26 +240,10 @@ describe('Simulation Math Golden Parity vs Legacy js/sim.js (Phase 1.2)', () => 
       ],
       fleet: [
         {
-          id: 'ac1',
-          reg: 'TC-TST',
-          typeId: 'a320neo',
-          engineId: 'cfm_leap1a',
-          ownership: 'owned',
-          leaseMonthly: 0,
-          wetWeekly: 0,
-          wetDaysLeft: 0,
-          baseCode: 'IST',
-          condition: 95,
-          ageYears: 1,
-          flightHours: 100,
-          fhSinceA: 100,
-          fhSinceC: 100,
-          groundedDays: 0,
-          configured: true,
-          lastDutyHours: 0,
-          lastCrewMode: 'ok',
-          lastDelayMin: 0,
-          weeklyMaintDay: 0,
+          id: 'ac1', reg: 'TC-TST', typeId: 'a320neo', engineId: 'cfm_leap1a', ownership: 'owned',
+          leaseMonthly: 0, wetWeekly: 0, wetDaysLeft: 0, baseCode: 'IST',
+          condition: 95, ageYears: 1, flightHours: 100, fhSinceA: 100, fhSinceC: 100, groundedDays: 0,
+          configured: true, lastDutyHours: 0, lastCrewMode: 'ok', lastDelayMin: 0, weeklyMaintDay: 0,
           cabin: distanceTemplate(AIRCRAFT_MAP.a320neo as any, 'medium'),
           assignments: [{ routeId: 'r1', freqPerDay: 2, wave: 'morning' }],
         },
@@ -354,10 +251,6 @@ describe('Simulation Math Golden Parity vs Legacy js/sim.js (Phase 1.2)', () => 
     });
     const indexes = new SimIndexes();
     indexes.rebuild(state);
-
-    const legacySim = new oracle.Sim();
-    legacySim.state = JSON.parse(JSON.stringify(state));
-    legacySim.rebuildRivalIndex();
 
     const ops = computeSectorOpsCharges(
       AIRPORT_MAP.IST as any,
@@ -371,19 +264,8 @@ describe('Simulation Math Golden Parity vs Legacy js/sim.js (Phase 1.2)', () => 
       'contact',
       'contact'
     );
-    const opsL = H.computeSectorOpsCharges(
-      oracle.AIRPORT_MAP.IST,
-      oracle.AIRPORT_MAP.LHR,
-      2487,
-      oracle.AIRCRAFT_MAP.a320neo,
-      2,
-      legacySim,
-      'contact',
-      'contact'
-    );
-    expect(ops).toEqual(opsL);
+    expect(ops).toEqual(GOLDEN_LEGACY_SNAPSHOT.sectorOpsGolden);
 
-    // segUtility direct parity across all segments
     const testCases: Array<Parameters<typeof segUtility>> = [
       [350, 366, 'biz', 0.25, 1.12, 4.1, 91, 0.14, -0.02, 4, 0.12],
       [300, 366, 'tour', 0.15, 0.98, 3.6, 86, 0, -0.05, 2, 0],
@@ -392,7 +274,6 @@ describe('Simulation Math Golden Parity vs Legacy js/sim.js (Phase 1.2)', () => 
     ];
     for (const args of testCases) {
       expect(segUtility(...args)).toBeCloseTo(
-        // Pull exact legacy segUtility formula
         (() => {
           const [fare, refFare, segment, timeBonus, comfort, rating, otpPct, loungeBonus, ancDelta, freq, ffpBoost = 0] = args;
           const pr = fare / Math.max(1, refFare);
@@ -458,7 +339,6 @@ describe('Simulation Math Golden Parity vs Legacy js/sim.js (Phase 1.2)', () => 
       expect(idx.getAirportDepartures(code)).toBe(bfDeps);
     }
 
-    // Incremental mutation consistency
     idx.upsertAssignment('ac1', 'r1', 3, 'morning', 2, 'morning');
     expect(idx.getAirportDepartures('IST')).toBe(4);
     idx.removeRoute('r2');
@@ -466,7 +346,6 @@ describe('Simulation Math Golden Parity vs Legacy js/sim.js (Phase 1.2)', () => 
     expect(idx.getAirportRouteCount('FRA')).toBe(0);
     expect(pairKey('LHR', 'IST')).toBe('IST_LHR');
 
-    // Traffic/congestion helper consistency
     const tr = getAirportTraffic(state, idx, AIRPORT_MAP as any, 'IST');
     expect(getAirportCongestion(state, idx, AIRPORT_MAP as any, 'IST')).toBe(tr.slotCongestionPct);
   });
@@ -499,17 +378,16 @@ describe('Simulation Math Golden Parity vs Legacy js/sim.js (Phase 1.2)', () => 
         badWeatherRemote: false,
       },
       rivals: [
-        { id: 'rv1', name: 'Expensive Flag', iata: 'EF', color: '#1d4f91', strategy: 'flag', priceIndex: 1.25, quality: 0.85, freq: 2, priceWar: null },
+        { id: 'rv1', name: 'Expensive Flag', iata: 'EF', color: '#1d4f91', strategy: 'flag' as const, priceIndex: 1.25, quality: 0.85, freq: 2, priceWar: null },
       ],
     };
 
     const vsExpensive = evaluateCorridorEconomics(baseInput);
     const vsCheap = evaluateCorridorEconomics({
       ...baseInput,
-      rivals: [{ id: 'rv1', name: 'Aggressive ULCC', iata: 'AU', color: '#d97706', strategy: 'ulcc', priceIndex: 0.72, quality: 0.7, freq: 4, priceWar: null }],
+      rivals: [{ id: 'rv1', name: 'Aggressive ULCC', iata: 'AU', color: '#d97706', strategy: 'ulcc' as const, priceIndex: 0.72, quality: 0.7, freq: 4, priceWar: null }],
     });
 
-    // Unlike legacy heuristic (1 / (1 + n * 0.90)), unified logit reflects rival priceIndex & freq!
     expect(vsCheap.breakdown.pax).toBeLessThan(vsExpensive.breakdown.pax);
     expect(vsCheap.expected).toBeLessThan(vsExpensive.expected);
     expect(vsExpensive.pessimistic).toBeLessThanOrEqual(vsExpensive.expected);
@@ -519,10 +397,8 @@ describe('Simulation Math Golden Parity vs Legacy js/sim.js (Phase 1.2)', () => 
   it('solveMultiHubTransfers clears dual hubs without locking O&D pair to a full/first hub', () => {
     const state = makeMinimalState({
       routes: [
-        // Hub 1: IST (full/0 remaining seats on IST-JFK!)
         { id: 'r_lhr_ist', from: 'LHR', to: 'IST', distKm: 2487, fares: { eco: 300, biz: 800, first: 1400 } } as any,
         { id: 'r_ist_sin', from: 'IST', to: 'SIN', distKm: 8660, fares: { eco: 700, biz: 1800, first: 3100 } } as any,
-        // Hub 2: DXB (plenty of remaining seats!)
         { id: 'r_lhr_dxb', from: 'LHR', to: 'DXB', distKm: 5470, fares: { eco: 500, biz: 1200, first: 2100 } } as any,
         { id: 'r_dxb_sin', from: 'DXB', to: 'SIN', distKm: 5840, fares: { eco: 480, biz: 1150, first: 2000 } } as any,
       ],
@@ -557,9 +433,9 @@ describe('Simulation Math Golden Parity vs Legacy js/sim.js (Phase 1.2)', () => 
     });
 
     const legStats: Record<string, LegDailyStats> = {
-      r_lhr_ist: mkLeg(state.routes[0], 0), // Hub 1 has ZERO remaining seats!
+      r_lhr_ist: mkLeg(state.routes[0], 0),
       r_ist_sin: mkLeg(state.routes[1], 0),
-      r_lhr_dxb: mkLeg(state.routes[2], 120), // Hub 2 has capacity!
+      r_lhr_dxb: mkLeg(state.routes[2], 120),
       r_dxb_sin: mkLeg(state.routes[3], 120),
     };
 
@@ -577,7 +453,6 @@ describe('Simulation Math Golden Parity vs Legacy js/sim.js (Phase 1.2)', () => 
       areWavesSyncedFn: areWavesSynced,
     });
 
-    // Legacy seenPairs[pk] bug would have dropped LHR-SIN at IST with 0 seats!
     expect(res.uniqueTransferPax).toBeGreaterThan(0);
     expect(res.hubTransfers.DXB).toBeGreaterThan(0);
     expect(res.hubTransfers.IST || 0).toBe(0);
@@ -594,17 +469,12 @@ describe('Simulation Math Golden Parity vs Legacy js/sim.js (Phase 1.2)', () => 
       aiCount: 15,
     });
 
-    // Give ample cash so gating checks fail only on domain rules
     state.airline.cash = 500_000_000;
 
-    // Discontinued aircraft rejected from OEM factory
     expect(engine.orderNewAircraft('b752', 1).reason).toBe('outOfProduction');
     expect(engine.orderNewAircraft('a380', 1).reason).toBe('outOfProduction');
-
-    // Incompatible engine rejected
     expect(engine.orderNewAircraft('a320neo', 1, 'std_airbus').reason).toBe('incompatibleEngine');
 
-    // Valid active OEM orders accepted with realistic multi-month lead times (narrow 60-120d, wide 90-180d)
     const validOrder = engine.orderNewAircraft('a320neo', 1, 'cfm_leap1a');
     expect(validOrder.ok).toBe(true);
     expect(validOrder.leadDays!).toBeGreaterThanOrEqual(60);
@@ -612,7 +482,6 @@ describe('Simulation Math Golden Parity vs Legacy js/sim.js (Phase 1.2)', () => 
     expect(wideOrder.ok).toBe(true);
     expect(wideOrder.leadDays!).toBeGreaterThanOrEqual(90);
 
-    // 2-5 day hangar refit downtime on delivered aircraft (spacious pitch requires fewer seats)
     const ac = state.fleet[0];
     ac.configured = true;
     const refitRes = engine.updateCabin(
@@ -625,7 +494,6 @@ describe('Simulation Math Golden Parity vs Legacy js/sim.js (Phase 1.2)', () => 
     expect(refitRes.groundedDays!).toBeLessThanOrEqual(5);
     expect(ac.groundedDays).toBeGreaterThanOrEqual(2);
 
-    // Cash conservation across 3 consecutive simulateDay ticks (accounting for milestone bonus payouts)
     const openRes = engine.openRoute('IST', 'LHR');
     expect(openRes.ok).toBe(true);
     expect(openRes.route).toBeDefined();
@@ -640,7 +508,6 @@ describe('Simulation Math Golden Parity vs Legacy js/sim.js (Phase 1.2)', () => 
       expect(Math.abs(state.airline.cash - expectedCash)).toBeLessThanOrEqual(1);
     }
 
-    // Preview route uses unified logit kernel and returns valid estimates
     const preview = engine.previewRoute('IST', 'FRA');
     expect(preview).not.toBeNull();
     expect(preview!.estPax.total).toBeGreaterThan(0);

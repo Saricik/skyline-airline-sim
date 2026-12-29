@@ -14,32 +14,21 @@ const MIN_DRAWER_W = 340;
 const MAX_DRAWER_W = 680;
 const MOBILE_BREAKPOINT = 768;
 
-const TAB_TITLE_KEYS: Record<NavTab, string> = {
-  routes: 'routes',
-  fleet: 'fleet',
-  ops: 'opsTab',
-  gantt: 'gantt',
-  market: 'market',
-  finance: 'finance',
-  world: 'worldTab',
-  brand: 'brand',
-};
-
-const TAB_FALLBACK_TITLES: Record<NavTab, string> = {
-  routes: 'Routes',
-  fleet: 'Fleet',
-  ops: 'Operations',
-  gantt: 'Gantt Schedule',
-  market: 'Aircraft Market',
-  finance: 'Finance',
-  world: 'World & Rivals',
-  brand: 'Brand & Livery',
+const TAB_TITLES: Record<NavTab, { en: string; tr: string }> = {
+  routes: { en: 'Routes', tr: 'Rotalar' },
+  fleet: { en: 'Fleet', tr: 'Filo' },
+  ops: { en: 'Operations', tr: 'Operasyon' },
+  gantt: { en: 'Gantt Schedule', tr: 'Gantt Çizelgesi' },
+  market: { en: 'Aircraft Market', tr: 'Uçak Pazarı' },
+  finance: { en: 'Finance', tr: 'Finans' },
+  world: { en: 'World & Rivals', tr: 'Dünya ve Rakipler' },
+  brand: { en: 'Brand & Livery', tr: 'Marka ve Boyama' },
 };
 
 const SNAP_PCT: Record<SheetSnap, number> = {
-  peek: 22,
+  peek: 26,
   half: 52,
-  full: 88,
+  full: 82,
 };
 
 function nextSnapUp(cur: SheetSnap): SheetSnap {
@@ -71,6 +60,7 @@ function useIsMobile(): boolean {
  */
 export const DrawerContainer: React.FC = () => {
   const t = useT();
+  const lang = useSimStore((s) => s.lang);
   const activeTab = useSimStore((s) => s.activeTab);
   const drawerWidth = useSimStore((s) => s.drawerWidth);
   const drawerSheetSnap = useSimStore((s) => s.drawerSheetSnap);
@@ -183,25 +173,19 @@ export const DrawerContainer: React.FC = () => {
       ? Math.min(MAX_DRAWER_W, Math.max(drawerWidth, 560))
       : Math.max(MIN_DRAWER_W, Math.min(MAX_DRAWER_W, drawerWidth));
 
-  const titleKey = activeTab ? TAB_TITLE_KEYS[activeTab] : '';
-  const translatedTitle = titleKey ? t(titleKey) : '';
-  const titleText =
-    activeTab && translatedTitle && translatedTitle !== titleKey
-      ? translatedTitle
-      : activeTab
-        ? TAB_FALLBACK_TITLES[activeTab]
-        : '';
+  const titleText = activeTab ? TAB_TITLES[activeTab][lang === 'tr' ? 'tr' : 'en'] : '';
 
   const sheetClass = isMobile ? `bottom-sheet sheet-${drawerSheetSnap}` : '';
   const inlineStyle: React.CSSProperties = isMobile
     ? dragHeightPct !== null
-      ? { height: `${dragHeightPct}dvh`, transition: 'none' }
-      : {}
+      ? { height: `${dragHeightPct}dvh`, transition: 'none', transform: 'none' }
+      : { transform: 'none' }
     : { width: `${effectiveDesktopW}px` };
 
   return (
     <aside
       className={`side-drawer ${sheetClass}${isCollapsed ? ' collapsed' : ''}`}
+      data-snap={isMobile ? drawerSheetSnap : undefined}
       style={inlineStyle}
       aria-label={titleText || 'Drawer'}
       aria-hidden={isCollapsed}

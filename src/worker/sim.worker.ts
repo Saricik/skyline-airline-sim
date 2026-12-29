@@ -25,11 +25,15 @@ import {
   type CareerSlotMetadata,
 } from '../sim/persistence';
 import { SimEngine } from '../sim/simEngine';
-import type { GameState, WaveId } from '../sim/types';
+import { getAirportFids } from '../sim/ecosystem';
+import type { CabinConfig, GameState, WaveId } from '../sim/types';
 import {
   FLIGHT_BUFFER_STRIDE,
+  RIVAL_FLIGHT_BUFFER_STRIDE,
+  type AirportInspectionPayload,
   type ClockTickPayload,
   type FidsRow,
+  type FidsScope,
   type OpportunityRow,
   type SimSpeed,
   type StructuredNewsPayload,
@@ -42,12 +46,17 @@ const ctx: DedicatedWorkerGlobalScope = self as unknown as DedicatedWorkerGlobal
 
 const TICK_INTERVAL_MS = 33; // ~30 Hz when unpaused
 const CLOCK_EMIT_INTERVAL_MS = 200; // ~5 Hz HUD clock updates
+const RIVAL_EMIT_INTERVAL_MS = 100; // ~10 Hz ambient global rival flight buffer
 
 let activeSlotId: CareerSlotId = 'autosave';
 let tickTimer: ReturnType<typeof setInterval> | null = null;
 let lastTickAt = 0;
 let lastClockEmitAt = 0;
+let lastRivalEmitAt = 0;
+let rivalTrafficCap = 600;
+let rivalTrafficEnabled = true;
 let flightScratch = new Float32Array(FLIGHT_BUFFER_STRIDE * 64);
+let rivalScratch = new Float32Array(RIVAL_FLIGHT_BUFFER_STRIDE * 800);
 
 function toSimSpeed(value: number | undefined): SimSpeed {
   if (value === 3 || value === 10 || value === 30) return value;
@@ -229,13 +238,62 @@ function syncLoopState(): void {
     }
 
     emitFlightBuffer();
+    if (rivalTrafficEnabled && engine.ecosystem && now - lastRivalEmitAt >= RIVAL_EMIT_INTERVAL_MS) {
+      emitRivalFlightBuffer();
+      lastRivalEmitAt = now;
+    }
   }, TICK_INTERVAL_MS);
 }
 
-function buildFidsRows(airportCode?: string): FidsRow[] {
+function emitRivalFlightBuffer(): void {
+  if (!engine.state || !engine.ecosystem || !rivalTrafficEnabled || rivalTrafficCap <= 0) {
+    const empty = new Float32Array(0);
+    postEvent({
+      type: 'RIVAL_FLIGHT_BUFFER',
+      buffer: empty,
+      count: 0,
+      minuteOfDay: engine.state?.clock.minuteOfDay ?? 360,
+      day: engine.state?.clock.day ?? 1,
+    }, [empty.buffer]);
+    return;
+  }
+  const needed = rivalTrafficCap * RIVAL_FLIGHT_BUFFER_STRIDE;
+  if (rivalScratch.length < needed) {
+    rivalScratch = new Float32Array(needed);
+  }
+  const { count, minuteOfDay, day } = engine.sampleRivalFlightBuffer(rivalScratch, rivalTrafficCap);
+  const floatCount = count * RIVAL_FLIGHT_BUFFER_STRIDE;
+  const transferBuf = new Float32Array(floatCount);
+  if (floatCount > 0) {
+    transferBuf.set(rivalScratch.subarray(0, floatCount));
+  }
+  postEvent(
+    {
+      type: 'RIVAL_FLIGHT_BUFFER',
+      buffer: transferBuf,
+      count,
+      minuteOfDay,
+      day,
+    },
+    [transferBuf.buffer]
+  );
+}
+
+function buildFidsRows(airportCode?: string, scope?: FidsScope): FidsRow[] {
   const s = engine.state;
   if (!s) return [];
   const compiled = engine.getCompiledSchedule();
+  if (engine.ecosystem && airportCode && scope !== 'player') {
+    return getAirportFids(
+      engine.ecosystem,
+      airportCode,
+      s.clock.minuteOfDay,
+      s,
+      compiled,
+      'all',
+      60
+    );
+  }
   const rows = engine.getDepartureBoard(airportCode);
   return rows.map((row): FidsRow => ({
     callsign: row.callsign,
@@ -255,6 +313,9 @@ function buildFidsRows(airportCode?: string): FidsRow[] {
     progress: row.progress,
     carrierIata: s.airline.iata,
     carrierName: s.airline.name,
+    carrierColor: s.airline.color,
+    carrierTier: 1,
+    direction: 'dep',
     isPlayer: true,
     flightIndex:
       row.flight && compiled ? (compiled.legIndexByFlightId.get(row.flight.id) ?? null) : null,
@@ -298,6 +359,8 @@ function buildRouteAnalysis(routeId: string): Record<string, unknown> | null {
     launchCost,
     estimate,
     hubTransfers: s.lastHubTransfers || {},
+    leakage: engine.getRouteLeakage(routeId),
+    hsr: engine.getHsrCompetitionForPair(route.from, route.to),
   };
 }
 
@@ -600,7 +663,7 @@ async function handleCommand(cmd: WorkerCommand): Promise<void> {
 
     case 'LEASE_AIRCRAFT': {
       if (!assertHasState(cmd)) return;
-      const res = engine.leaseAircraft(cmd.typeId, cmd.engineId);
+      const res = engine.leaseAircraft(cmd.typeId, cmd.engineId, cmd.termMonths);
       emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
       emitFlightBuffer();
       scheduleAutosave();
@@ -924,7 +987,7 @@ async function handleCommand(cmd: WorkerCommand): Promise<void> {
         type: 'FIDS_RESULT',
         requestId: reqId,
         airportCode: cmd.airportCode ?? null,
-        rows: buildFidsRows(cmd.airportCode),
+        rows: buildFidsRows(cmd.airportCode, cmd.scope),
       });
       break;
     }
@@ -947,6 +1010,308 @@ async function handleCommand(cmd: WorkerCommand): Promise<void> {
         requestId: reqId,
         flightIndex: cmd.flightIndex,
         telemetry: engine.getFlightTelemetry(cmd.flightIndex),
+      });
+      break;
+    }
+
+    // ===================== PHASE 2 COMMANDS =====================
+
+    case 'CONVERT_P2F': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.convertAircraftP2F(cmd.aircraftId);
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      emitFlightBuffer();
+      scheduleAutosave();
+      break;
+    }
+
+    case 'CREATE_FLEET_GROUP': {
+      if (!assertHasState(cmd)) return;
+      const g = engine.createFleetGroup({
+        name: cmd.group.name,
+        typeId: cmd.group.typeId ?? cmd.group.familyId ?? 'a320neo',
+        cabinTemplate: cmd.group.cabinTemplate as CabinConfig | undefined,
+        rmPolicy: cmd.group.rmPolicy,
+        overbookingPct: cmd.group.overbookingPct,
+        retireAtAgeYears: cmd.group.autoReplaceAgeYears,
+      });
+      emitStateSnapshot(reqId, { ok: !!g, data: g });
+      scheduleAutosave();
+      break;
+    }
+
+    case 'UPDATE_FLEET_GROUP': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.updateFleetGroup(cmd.groupId, {
+        ...(cmd.patch.name !== undefined ? { name: cmd.patch.name } : {}),
+        ...(cmd.patch.rmPolicy !== undefined ? { rmPolicy: cmd.patch.rmPolicy } : {}),
+        ...(cmd.patch.overbookingPct !== undefined ? { overbookingPct: cmd.patch.overbookingPct } : {}),
+        ...(cmd.patch.autoReplaceAgeYears !== undefined ? { retireAtAgeYears: cmd.patch.autoReplaceAgeYears } : {}),
+        ...(cmd.patch.cabinTemplate !== undefined ? { cabinTemplate: cmd.patch.cabinTemplate as CabinConfig } : {}),
+      });
+      emitStateSnapshot(reqId, { ok: res.ok, data: res.group });
+      emitFlightBuffer();
+      scheduleAutosave();
+      break;
+    }
+
+    case 'DELETE_FLEET_GROUP': {
+      if (!assertHasState(cmd)) return;
+      const ok = engine.deleteFleetGroup(cmd.groupId);
+      emitStateSnapshot(reqId, { ok });
+      scheduleAutosave();
+      break;
+    }
+
+    case 'ASSIGN_TO_FLEET_GROUP': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.assignAircraftToFleetGroup(cmd.aircraftIds, cmd.groupId);
+      emitStateSnapshot(reqId, { ok: res.ok, data: res });
+      emitFlightBuffer();
+      scheduleAutosave();
+      break;
+    }
+
+    case 'ASSIGN_ROTATION': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.assignRotation(cmd.aircraftId, cmd.rotation);
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      emitFlightBuffer();
+      scheduleAutosave();
+      break;
+    }
+
+    case 'REMOVE_ROTATION': {
+      if (!assertHasState(cmd)) return;
+      const ok = engine.removeRotation(cmd.aircraftId, cmd.rotationId);
+      emitStateSnapshot(reqId, { ok });
+      emitFlightBuffer();
+      scheduleAutosave();
+      break;
+    }
+
+    case 'LEASE_SLOTS': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.leaseSlots(cmd.airportCode, cmd.hour, cmd.count);
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      scheduleAutosave();
+      break;
+    }
+
+    case 'RELEASE_SLOTS': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.releaseSlots(cmd.airportCode, cmd.hour, cmd.count);
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      scheduleAutosave();
+      break;
+    }
+
+    case 'COINVEST_TERMINAL': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.coinvestTerminal(cmd.airportCode, cmd.extraGates);
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      scheduleAutosave();
+      break;
+    }
+
+    case 'SET_AIRCRAFT_BASE': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.setAircraftBase(cmd.aircraftId, cmd.baseCode);
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason });
+      scheduleAutosave();
+      break;
+    }
+
+    case 'BUILD_MRO_HANGAR': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.buildMroHangar(cmd.airportCode, cmd.size, cmd.bays);
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      scheduleAutosave();
+      break;
+    }
+
+    case 'RUN_D_CHECK': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.runDCheck(cmd.aircraftId);
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      emitFlightBuffer();
+      scheduleAutosave();
+      break;
+    }
+
+    case 'BUYOUT_LEASE': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.buyoutLease(cmd.aircraftId);
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      scheduleAutosave();
+      break;
+    }
+
+    case 'RENEW_LEASE': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.renewLease(cmd.aircraftId, cmd.termMonths);
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      scheduleAutosave();
+      break;
+    }
+
+    case 'ISSUE_BOND': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.issueBond(cmd.amount, cmd.termDays);
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      scheduleAutosave();
+      break;
+    }
+
+    case 'SET_RM_POLICY': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.setRouteRmPolicy(cmd.routeId, cmd.rmPolicy, cmd.overbookingPct);
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason });
+      scheduleAutosave();
+      break;
+    }
+
+    case 'GET_AIRPORT_INSPECTION': {
+      const inspection = engine.getAirportInspection(cmd.airportCode);
+      if (!inspection) {
+        postError('AIRPORT_NOT_FOUND', `Airport "${cmd.airportCode}" not found.`, cmd.type, reqId);
+        return;
+      }
+      postEvent({
+        type: 'AIRPORT_INSPECTION_RESULT',
+        requestId: reqId,
+        airportCode: cmd.airportCode,
+        inspection: inspection as AirportInspectionPayload,
+      });
+      break;
+    }
+
+    case 'GET_BALANCE_SHEET': {
+      if (!assertHasState(cmd)) return;
+      postEvent({
+        type: 'BALANCE_SHEET_RESULT',
+        requestId: reqId,
+        statements: engine.getFinancialStatements(30),
+      });
+      break;
+    }
+
+    case 'SET_RIVAL_TRAFFIC_CAP': {
+      rivalTrafficCap = Math.max(0, Math.min(3000, Math.floor(cmd.maxCount)));
+      if (cmd.enabled !== undefined) rivalTrafficEnabled = !!cmd.enabled;
+      if (rivalTrafficEnabled && engine.state && !engine.ecosystem) {
+        engine.enableGlobalEcosystem();
+      }
+      emitRivalFlightBuffer();
+      break;
+    }
+
+    // ===================== PHASE 3 COMMANDS =====================
+
+    case 'JOIN_ALLIANCE': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.joinAlliance(cmd.allianceId);
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      postEvent({ type: 'WORLD_INTEL_RESULT', intel: engine.getWorldIntel() });
+      scheduleAutosave();
+      break;
+    }
+
+    case 'LEAVE_ALLIANCE': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.leaveAlliance();
+      emitStateSnapshot(reqId, { ok: res.ok, data: res });
+      postEvent({ type: 'WORLD_INTEL_RESULT', intel: engine.getWorldIntel() });
+      scheduleAutosave();
+      break;
+    }
+
+    case 'ACCEPT_PSO_TENDER': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.acceptPsoTender(cmd.tenderId);
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      postEvent({ type: 'WORLD_INTEL_RESULT', intel: engine.getWorldIntel() });
+      scheduleAutosave();
+      break;
+    }
+
+    case 'SIGN_CHARTER_BLOCK': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.signCharterBlock(cmd.offerId, cmd.seatSharePct);
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      postEvent({ type: 'WORLD_INTEL_RESULT', intel: engine.getWorldIntel() });
+      scheduleAutosave();
+      break;
+    }
+
+    case 'BID_CORPORATE_RFP': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.bidCorporateRfp(cmd.rfpId);
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      postEvent({ type: 'WORLD_INTEL_RESULT', intel: engine.getWorldIntel() });
+      scheduleAutosave();
+      break;
+    }
+
+    case 'LAUNCH_MARKETING': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.launchMarketing(cmd.scope, cmd.target, cmd.durationDays);
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      postEvent({ type: 'WORLD_INTEL_RESULT', intel: engine.getWorldIntel() });
+      scheduleAutosave();
+      break;
+    }
+
+    case 'CREATE_SUBSIDIARY': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.createSubsidiary({
+        name: cmd.name,
+        iata: cmd.iata,
+        hubCode: cmd.hubCode,
+        archetype: cmd.archetype,
+        primaryColor: cmd.primaryColor,
+        secondaryColor: cmd.secondaryColor,
+      });
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      postEvent({ type: 'WORLD_INTEL_RESULT', intel: engine.getWorldIntel() });
+      scheduleAutosave();
+      break;
+    }
+
+    case 'INSTALL_COLD_CHAIN_KIT': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.installColdChainKit(cmd.aircraftId);
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      emitFlightBuffer();
+      postEvent({ type: 'WORLD_INTEL_RESULT', intel: engine.getWorldIntel() });
+      scheduleAutosave();
+      break;
+    }
+
+    case 'SET_CARGO_TARIFFS': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.setCargoTariffs(cmd.routeId, cmd.tariffs);
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      postEvent({ type: 'WORLD_INTEL_RESULT', intel: engine.getWorldIntel() });
+      scheduleAutosave();
+      break;
+    }
+
+    case 'REQUEST_FIFTH_FREEDOM': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.requestFifthFreedom(cmd.fromCode, cmd.toCode);
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      postEvent({ type: 'WORLD_INTEL_RESULT', intel: engine.getWorldIntel() });
+      scheduleAutosave();
+      break;
+    }
+
+    case 'GET_WORLD_INTEL': {
+      if (!assertHasState(cmd)) return;
+      postEvent({
+        type: 'WORLD_INTEL_RESULT',
+        requestId: reqId,
+        intel: engine.getWorldIntel(),
       });
       break;
     }

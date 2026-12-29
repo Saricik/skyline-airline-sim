@@ -1,16 +1,18 @@
 /**
- * Startup Career Wizard matching all legacy options:
+ * Startup Career Wizard — Phase 2 Upgrade:
  * - Theme (Light / Dark) & Language (TR / EN)
  * - Airline Name & 2-char IATA Code
  * - Brand Color swatch picker
- * - Starting Hub search among all 5,233 airports + featured chips + runway check
- * - AI Rival count slider (0..100) + preset chips
- * - Difficulty preset (easy / normal / hard)
- * - "Resume Saved Career" when saves exist (+ open Save Manager button)
+ * - Starting Hub search among all 5,233 airports (with STOL >= 550m support!)
+ * - Global 3-Tier Living World Ecosystem toggle (454 Carriers / 37,981 Routes / 5,233 Airports)
+ * - Historical Starting Era selector (1970 | 1995 | 2010 | 2026)
+ * - Open Skies Sandbox toggle
+ * - AI Rival count slider (classic mode) & Difficulty preset
+ * - Resume Saved Career & Save Manager shortcuts
  */
 
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, FolderOpen, Moon, Plane, Sun } from 'lucide-react';
+import { AlertTriangle, FolderOpen, Globe2, Moon, Plane, Sun } from 'lucide-react';
 import { AIRCRAFT_MAP } from '../../data/aircraft';
 import { AIRPORTS, AIRPORT_MAP, BRAND_COLORS, FEATURED_HUBS, GAME_CONSTANTS } from '../../data/worldData';
 import { useSimStore, useT } from '../../store/useSimStore';
@@ -24,16 +26,22 @@ const AI_PRESETS: ReadonlyArray<{ count: number; key: string }> = [
   { count: 100, key: 'aiMax' },
 ];
 
+const ERA_OPTIONS: ReadonlyArray<{ year: number; en: string; tr: string }> = [
+  { year: 1970, en: '1970 Classic', tr: '1970 Klasik' },
+  { year: 1995, en: '1995 Hub Boom', tr: '1995 Hub Çağı' },
+  { year: 2010, en: '2010 ULCC Wave', tr: '2010 ULCC' },
+  { year: 2026, en: '2026 Modern', tr: '2026 Modern' },
+];
+
 function pickStarterTypeForRunway(difficulty: Difficulty, runwayM: number): string {
   const defaultId = difficulty === 'hard' ? 'e195e2' : 'a320neo';
   const defAc = AIRCRAFT_MAP[defaultId];
   if (defAc && defAc.minRunwayM <= runwayM) return defaultId;
-  // Find best passenger regional/narrow aircraft that fits runwayM
   const candidates = Object.values(AIRCRAFT_MAP).filter(
     (a) => !a.isFreighter && a.minRunwayM <= runwayM,
   );
   candidates.sort((a, b) => b.maxSeats - a.maxSeats);
-  return candidates[0]?.id ?? 'atr72600';
+  return candidates[0]?.id ?? 'dhc6';
 }
 
 export const StartupWizard: React.FC = () => {
@@ -50,6 +58,7 @@ export const StartupWizard: React.FC = () => {
   const closeModal = useSimStore((s) => s.closeModal);
   const listSlots = useSimStore((s) => s.listSlots);
   const t = useT();
+  const isTr = lang === 'tr';
 
   const [name, setName] = useState('Anadolu Air');
   const [iata, setIata] = useState('AA');
@@ -58,7 +67,10 @@ export const StartupWizard: React.FC = () => {
   const [hubQuery, setHubQuery] = useState('IST — Istanbul');
   const [hubDropdownOpen, setHubDropdownOpen] = useState(false);
   const [difficulty, setDifficulty] = useState<Difficulty>('normal');
-  const [aiCount, setAiCount] = useState(30);
+  const [ecosystemMode, setEcosystemMode] = useState<'global' | 'classic'>('global');
+  const [startYear, setStartYear] = useState<number>(2026);
+  const [openSkies, setOpenSkies] = useState<boolean>(true);
+  const [aiCount, setAiCount] = useState(40);
 
   const hasSavedCareer = hasAutosave || slots.length > 0;
   const selectedAp = AIRPORT_MAP[hubCode];
@@ -113,14 +125,23 @@ export const StartupWizard: React.FC = () => {
         color,
         hubCode,
         difficulty,
-        aiCount,
+        startYear,
+        startEra: String(startYear) as '1970' | '1995' | '2010' | '2026',
+        openSkiesSandbox: openSkies,
+        ecosystemMode,
+        includeTier2: ecosystemMode === 'global',
+        includeTier3: ecosystemMode === 'global',
+        aiCount: ecosystemMode === 'global' ? 100 : aiCount,
       },
       'autosave',
     );
   };
 
   const handleResume = () => {
-    const targetSlot = slots.find((s) => s.slotId === 'autosave')?.slotId ?? slots[0]?.slotId ?? 'autosave';
+    const targetSlot =
+      slots.find((s) => s.slotId === 'autosave')?.slotId ??
+      slots[0]?.slotId ??
+      'autosave';
     loadSlot(targetSlot);
   };
 
@@ -246,7 +267,7 @@ export const StartupWizard: React.FC = () => {
             <div className="ap-dropdown" role="listbox">
               {hubResults.length === 0 ? (
                 <div className="ap-empty small">
-                  {lang === 'tr' ? 'Havalimanı bulunamadı' : 'No airport found'}
+                  {isTr ? 'Havalimanı bulunamadı' : 'No airport found'}
                 </div>
               ) : (
                 hubResults.map((ap) => (
@@ -265,6 +286,7 @@ export const StartupWizard: React.FC = () => {
                     </span>
                     <small>
                       {ap.name} · {ap.runwayM}m
+                      {ap.runwayM < 1200 ? ' · STOL' : ''}
                     </small>
                   </div>
                 ))
@@ -286,29 +308,88 @@ export const StartupWizard: React.FC = () => {
         )}
       </div>
 
+      {/* Phase 2: Global 454-Carrier Living World Ecosystem Toggle */}
       <div className="field">
-        <span>
-          {t('aiCountLabel')}: <b className="mono">{aiCount}</b> / 100
-        </span>
-        <input
-          type="range"
-          min={0}
-          max={100}
-          value={aiCount}
-          onChange={(e) => setAiCount(Number(e.target.value))}
-        />
+        <span>{isTr ? 'Dünya Ekosistemi' : 'World Ecosystem'}</span>
+        <div className="seg-switch full">
+          <button
+            type="button"
+            className={ecosystemMode === 'global' ? 'active' : ''}
+            onClick={() => setEcosystemMode('global')}
+          >
+            <Globe2 size={12} />{' '}
+            {isTr ? 'Yaşayan Dünya (454 Havayolu · 5.233 Meydan)' : 'Living World (454 Carriers · 5,233 Airports)'}
+          </button>
+          <button
+            type="button"
+            className={ecosystemMode === 'classic' ? 'active' : ''}
+            onClick={() => setEcosystemMode('classic')}
+          >
+            {isTr ? 'Klasik (0–100 Rakip)' : 'Classic (0–100 Rivals)'}
+          </button>
+        </div>
+        {ecosystemMode === 'global' ? (
+          <div className="sub">
+            {isTr
+              ? '3 katmanlı küresel ekosistem: Tier-1 devler, Tier-2 ulusal besleyiciler ve Tier-3 STOL hatlarıyla %100 dolu 5.233 meydan (Hybrid-LOD).'
+              : '3-tier ecosystem: Tier-1 majors, Tier-2 domestic feeders & Tier-3 STOL commuters covering 100% of 5,233 airports (Hybrid-LOD).'}
+          </div>
+        ) : (
+          <>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
+              <span className="muted">{t('aiCountLabel')}</span>
+              <b className="mono">{aiCount} / 100</b>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={aiCount}
+              onChange={(e) => setAiCount(Number(e.target.value))}
+            />
+            <div className="chip-row">
+              {AI_PRESETS.map((p) => (
+                <button
+                  key={p.count}
+                  type="button"
+                  className={`chip-btn${aiCount === p.count ? ' active' : ''}`}
+                  onClick={() => setAiCount(p.count)}
+                >
+                  {t(p.key)}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Phase 2: Historical Starting Era & Open Skies Sandbox */}
+      <div className="field">
+        <span>{isTr ? 'Başlangıç Dönemi (EIS Üretim Takvimi)' : 'Starting Era (EIS Production Window)'}</span>
         <div className="chip-row">
-          {AI_PRESETS.map((p) => (
+          {ERA_OPTIONS.map((era) => (
             <button
-              key={p.count}
+              key={era.year}
               type="button"
-              className={`chip-btn${aiCount === p.count ? ' active' : ''}`}
-              onClick={() => setAiCount(p.count)}
+              className={`chip-btn${startYear === era.year ? ' active' : ''}`}
+              onClick={() => setStartYear(era.year)}
             >
-              {t(p.key)}
+              {isTr ? era.tr : era.en}
             </button>
           ))}
         </div>
+        <label className="toggle-row" style={{ marginTop: 3 }}>
+          <input
+            type="checkbox"
+            checked={openSkies}
+            onChange={(e) => setOpenSkies(e.target.checked)}
+          />
+          <span>
+            {isTr
+              ? 'Açık Semalar Sandbox (Kısıtlamasız uluslararası haklar)'
+              : 'Open Skies Sandbox (Unrestricted international traffic rights)'}
+          </span>
+        </label>
       </div>
 
       <div className="field">
@@ -343,7 +424,7 @@ export const StartupWizard: React.FC = () => {
                 openModal('saves');
               }}
             >
-              <FolderOpen size={13} /> {lang === 'tr' ? 'Kayıtlar' : 'Saves'}
+              <FolderOpen size={13} /> {isTr ? 'Kayıtlar' : 'Saves'}
             </button>
             <button type="button" className="btn ghost" onClick={handleResume}>
               {t('continueSaved')}

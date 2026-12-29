@@ -17,11 +17,42 @@ const HOUSE_COLORS: Readonly<Record<AircraftManufacturer, HouseColor>> = {
   Airbus:     { primary: '#0f4c81', secondary: '#7dd3fc', pattern: 'wave' },
   Boeing:     { primary: '#1b4d8e', secondary: '#93c5fd', pattern: 'stripe' },
   Embraer:    { primary: '#0f766e', secondary: '#6ee7b7', pattern: 'chevron' },
-  Bombardier: { primary: '#334155', secondary: '#94a3b8', pattern: 'stripe' },
-  ATR:        { primary: '#475569', secondary: '#cbd5e1', pattern: 'minimal' },
+  Bombardier:        { primary: '#334155', secondary: '#94a3b8', pattern: 'stripe' },
+  ATR:               { primary: '#475569', secondary: '#cbd5e1', pattern: 'minimal' },
+  'De Havilland':    { primary: '#1e3a8a', secondary: '#60a5fa', pattern: 'stripe' },
+  'Britten-Norman':  { primary: '#0c4a6e', secondary: '#38bdf8', pattern: 'minimal' },
+  Pilatus:           { primary: '#991b1b', secondary: '#fca5a5', pattern: 'ribbon' },
+  Cessna:            { primary: '#1d4ed8', secondary: '#93c5fd', pattern: 'stripe' },
+  Beechcraft:        { primary: '#334155', secondary: '#cbd5e1', pattern: 'stripe' },
+  Jetstream:         { primary: '#475569', secondary: '#cbd5e1', pattern: 'retro_cheatline' },
+  Saab:              { primary: '#1e40af', secondary: '#facc15', pattern: 'retro_cheatline' },
+  Dornier:           { primary: '#0369a1', secondary: '#7dd3fc', pattern: 'minimal' },
+  Fokker:            { primary: '#1d4f91', secondary: '#93c5fd', pattern: 'retro_cheatline' },
+  BAe:               { primary: '#1e3a8a', secondary: '#f87171', pattern: 'chevron' },
+  COMAC:             { primary: '#0f766e', secondary: '#5eead4', pattern: 'ribbon' },
+  'McDonnell Douglas':{ primary: '#1e3a8a', secondary: '#f59e0b', pattern: 'retro_cheatline' },
+  Lockheed:          { primary: '#334155', secondary: '#cbd5e1', pattern: 'retro_cheatline' },
+  Tupolev:           { primary: '#991b1b', secondary: '#e2e8f0', pattern: 'stripe' },
+  Ilyushin:          { primary: '#1d4f91', secondary: '#e2e8f0', pattern: 'stripe' },
+  Sukhoi:            { primary: '#0369a1', secondary: '#bae6fd', pattern: 'wave' },
+  Irkut:             { primary: '#1e40af', secondary: '#93c5fd', pattern: 'ribbon' },
+  Heart:             { primary: '#0f766e', secondary: '#86efac', pattern: 'belly_paint' },
+  'Aérospatiale/BAC':{ primary: '#1d4f91', secondary: '#dc2626', pattern: 'retro_cheatline' },
 };
 
-type AircraftArtKind = 'prop' | 'rear' | 'reg' | 'narrow' | 'b737' | 'wide' | 'b747' | 'a380';
+type AircraftArtKind =
+  | 'prop'
+  | 'prop_low'
+  | 'rear'
+  | 'reg'
+  | 'narrow'
+  | 'b737'
+  | 'wide'
+  | 'trijet'
+  | 'quad'
+  | 'b747'
+  | 'a380'
+  | 'supersonic';
 
 interface AircraftArtSpec {
   kind: AircraftArtKind;
@@ -150,9 +181,107 @@ const SPECS: Readonly<Record<string, AircraftArtSpec>> = {
   b748f:    { kind: 'b747',    freighter: true, x0: 8,  x1: 296, yC: 52, h: 28, tailTop: 5,  wingX: 112, wingW: 82, winCount: 0, doors: [42, 252], cargoDoor: { x: 184, w: 36 }, engR: 8.6, chevron: true, label: '747-8F' },
 };
 
+function resolveSpec(typeId: string): AircraftArtSpec {
+  const exact = SPECS[typeId];
+  if (exact) return exact;
+  const tp = AIRCRAFT_MAP[typeId];
+  if (!tp) return SPECS.a320neo;
+  const isF = !!tp.isFreighter;
+  const shortLabel = tp.name.replace(/^(Airbus|Boeing|Embraer|Bombardier|McDonnell Douglas|De Havilland|Britten-Norman|Aérospatiale\/BAC)\s+/i, '').slice(0, 16);
+  const cargoDoor = isF ? { x: 58, w: tp.category === 'cargo' && tp.cargoTon > 45 ? 36 : 28 } : undefined;
+  const sil = tp.silhouetteType;
+
+  if (sil === 'supersonic') {
+    return { kind: 'supersonic', x0: 6, x1: 298, yC: 52, h: 15, tailTop: 18, wingX: 118, wingW: 110, winCount: 28, doors: [52, 164], label: shortLabel };
+  }
+  if (sil === 'double_deck') {
+    const isA380 = tp.familyId === 'a380';
+    return {
+      kind: isA380 ? 'a380' : 'b747', freighter: isF,
+      x0: 8, x1: 296, yC: isA380 ? 50 : 52, h: isA380 ? 36 : 28, tailTop: 5,
+      wingX: 112, wingW: 82, winCount: isF ? 0 : 38, doors: isF ? [42, 252] : [42, 102, 164, 214, 252],
+      cargoDoor, engR: 8.6, label: shortLabel,
+    };
+  }
+  if (sil === 'trijet') {
+    const wide = tp.category === 'wide' || tp.mtowKg > 150000;
+    return {
+      kind: 'trijet', freighter: isF,
+      x0: wide ? 12 : 20, x1: wide ? 290 : 282, yC: 50, h: wide ? 26 : 20, tailTop: wide ? 8 : 11,
+      wingX: 114, wingW: wide ? 70 : 58, winCount: isF ? 0 : (wide ? 32 : 25),
+      doors: isF ? [52, 240] : (wide ? [44, 106, 198, 242] : [52, 146, 232]),
+      cargoDoor, engR: wide ? 8.8 : 6.4, label: shortLabel,
+    };
+  }
+  if (sil === 'quadjet') {
+    const wide = tp.category === 'wide' || tp.mtowKg > 100000;
+    return {
+      kind: 'quad', freighter: isF,
+      x0: wide ? 10 : 24, x1: wide ? 294 : 278, yC: 49, h: wide ? 26 : 19, tailTop: wide ? 9 : 14,
+      wingX: wide ? 114 : 118, wingW: wide ? 72 : 56, winCount: isF ? 0 : (wide ? 36 : 21),
+      doors: isF ? [48, 244] : (wide ? [42, 102, 198, 246] : [56, 228]),
+      cargoDoor, engR: wide ? 8.2 : 5.4, label: shortLabel,
+    };
+  }
+  if (sil === 'turboprop_high') {
+    const tiny = tp.maxSeats <= 19 && (!isF || tp.cargoTon < 4);
+    return {
+      kind: 'prop', freighter: isF,
+      x0: tiny ? 48 : 28, x1: tiny ? 250 : 268, yC: 50, h: tiny ? 15 : 17, tailTop: tiny ? 17 : 12,
+      wingX: tiny ? 118 : 112, wingW: tiny ? 50 : 66, winCount: isF ? 0 : (tiny ? 8 : 15),
+      doors: isF ? [68, 214] : [tiny ? 76 : 58, tiny ? 208 : 224],
+      cargoDoor, label: shortLabel,
+    };
+  }
+  if (sil === 'turboprop_low') {
+    return {
+      kind: 'prop_low', freighter: isF,
+      x0: 36, x1: 264, yC: 51, h: 16, tailTop: 14,
+      wingX: 118, wingW: 54, winCount: isF ? 0 : 12,
+      doors: [64, 218], cargoDoor, label: shortLabel,
+    };
+  }
+  if (sil === 'regional_ttail') {
+    return {
+      kind: 'rear', freighter: isF,
+      x0: 24, x1: 276, yC: 51, h: 17, tailTop: 13,
+      wingX: 124, wingW: 56, winCount: isF ? 0 : 22,
+      doors: isF ? [56, 226] : [56, 224], cargoDoor, label: shortLabel,
+    };
+  }
+  if (sil === 'widebody_twin') {
+    return {
+      kind: 'wide', freighter: isF,
+      x0: 14, x1: 288, yC: 49, h: 26, tailTop: 9,
+      wingX: 116, wingW: 70, winCount: isF ? 0 : 34,
+      doors: isF ? [46, 244] : [44, 104, 198, 244],
+      cargoDoor, engR: 9.2, mask: tp.manufacturer === 'Airbus', sharklet: tp.manufacturer === 'Airbus',
+      raked: tp.manufacturer === 'Boeing', label: shortLabel,
+    };
+  }
+  const isB = tp.manufacturer === 'Boeing';
+  return {
+    kind: isB ? 'b737' : 'narrow', freighter: isF,
+    x0: 20, x1: 282, yC: 49, h: 22, tailTop: 13,
+    wingX: 118, wingW: 58, winCount: isF ? 0 : 27,
+    doors: isF ? [50, 236] : [50, 142, 152, 236],
+    cargoDoor, engR: 7.0, label: shortLabel,
+  };
+}
+
 function buildFuselagePath(sp: AircraftArtSpec): string {
   const { x0, x1, yC } = sp;
   const r = sp.h / 2;
+  if (sp.kind === 'supersonic') {
+    // Iconic needle-nose Concorde fuselage silhouette
+    return `M ${x0} ${yC + 4}` +
+      ` L ${x0 + 38} ${yC - r}` +
+      ` L ${x1 - 44} ${yC - r}` +
+      ` L ${x1} ${yC - 1}` +
+      ` L ${x1 - 42} ${yC + r}` +
+      ` L ${x0 + 44} ${yC + r}` +
+      ` Z`;
+  }
   if (sp.kind === 'b747') {
     const humpEnd = sp.freighter ? x0 + 84 : x0 + 114;
     const humpTop = yC - r - 8.5;
@@ -175,9 +304,9 @@ function buildFuselagePath(sp: AircraftArtSpec): string {
       ` L ${x0 + 48} ${yC + r}` +
       ` C ${x0 + 18} ${yC + r}, ${x0} ${yC + 14}, ${x0} ${yC + 4} Z`;
   }
-  const noseLen = sp.kind === 'b737' ? 30 : (sp.kind === 'prop' ? 28 : 34);
+  const noseLen = sp.kind === 'b737' ? 30 : (sp.kind === 'prop' || sp.kind === 'prop_low' ? 28 : 34);
   const noseDip = sp.kind === 'b737' ? 3 : 1;
-  const tailTipY = sp.kind === 'rear' || sp.kind === 'prop' ? yC - 5 : yC - 3;
+  const tailTipY = sp.kind === 'rear' || sp.kind === 'prop' || sp.kind === 'prop_low' ? yC - 5 : yC - 3;
   return `M ${x0} ${yC + noseDip}` +
     ` C ${x0 + 2} ${yC - r * 0.65}, ${x0 + noseLen * 0.55} ${yC - r}, ${x0 + noseLen} ${yC - r}` +
     ` L ${x1 - 52} ${yC - r}` +
@@ -189,13 +318,19 @@ function buildFuselagePath(sp: AircraftArtSpec): string {
 
 function buildTailPath(sp: AircraftArtSpec): string {
   const yBase = sp.yC - sp.h / 2 + 4;
-  if (sp.kind === 'prop' || sp.kind === 'rear') {
+  if (sp.kind === 'supersonic') {
+    return `M ${sp.x1 - 56} ${yBase}` +
+      ` L ${sp.x1 - 16} ${sp.tailTop}` +
+      ` L ${sp.x1 - 4} ${sp.tailTop}` +
+      ` L ${sp.x1 - 14} ${yBase + 4} Z`;
+  }
+  if (sp.kind === 'prop' || sp.kind === 'prop_low' || sp.kind === 'rear') {
     return `M ${sp.x1 - 48} ${yBase}` +
       ` L ${sp.x1 - 18} ${sp.tailTop}` +
       ` L ${sp.x1 - 2} ${sp.tailTop}` +
       ` L ${sp.x1 - 14} ${yBase + 4} Z`;
   }
-  const leadX = sp.x1 - (sp.kind === 'a380' ? 68 : (sp.kind === 'b747' ? 66 : (sp.kind === 'wide' ? 62 : 52)));
+  const leadX = sp.x1 - (sp.kind === 'a380' ? 68 : (sp.kind === 'b747' ? 66 : (sp.kind === 'wide' || sp.kind === 'quad' ? 62 : 52)));
   const topX1 = sp.x1 - (sp.kind === 'a380' || sp.kind === 'b747' ? 24 : 20);
   const topX2 = sp.x1 - (sp.kind === 'a380' || sp.kind === 'b747' ? 4 : 5);
   return `M ${leadX} ${yBase}` +
@@ -211,6 +346,20 @@ function renderLiveryOverlay(sp: AircraftArtSpec, liv: ResolvedLiveryColors): st
   if (pat === 'stripe') {
     return `<rect x="${sp.x0}" y="${yC + 1}" width="${sp.x1 - sp.x0}" height="4.5" fill="${p}"/>` +
       `<rect x="${sp.x0}" y="${yC + 5.5}" width="${sp.x1 - sp.x0}" height="2" fill="${s}"/>`;
+  }
+  if (pat === 'retro_cheatline') {
+    return `<rect x="${sp.x0}" y="${yC - 1.5}" width="${sp.x1 - sp.x0}" height="2.4" fill="${p}"/>` +
+      `<rect x="${sp.x0}" y="${yC + 1.4}" width="${sp.x1 - sp.x0}" height="1.6" fill="${s}"/>` +
+      `<rect x="${sp.x0}" y="${yC + 3.5}" width="${sp.x1 - sp.x0}" height="2.6" fill="${p}"/>`;
+  }
+  if (pat === 'belly_paint') {
+    return `<rect x="${sp.x0}" y="${yC + 3}" width="${sp.x1 - sp.x0}" height="${r + 4}" fill="${p}" opacity="0.92"/>` +
+      `<rect x="${sp.x0}" y="${yC + 2}" width="${sp.x1 - sp.x0}" height="1.6" fill="${s}"/>`;
+  }
+  if (pat === 'ribbon') {
+    const mid = (sp.x0 + sp.x1) / 2;
+    return `<path d="M ${sp.x0 + 10} ${yC + r + 2} C ${mid - 40} ${yC - 6}, ${mid + 30} ${yC + 10}, ${sp.x1 - 12} ${yC - r + 2} L ${sp.x1 - 4} ${yC - r + 2} C ${mid + 38} ${yC + 14}, ${mid - 30} ${yC}, ${sp.x0 + 28} ${yC + r + 2} Z" fill="${p}" opacity="0.90"/>` +
+      `<path d="M ${sp.x0 + 24} ${yC + r + 2} C ${mid - 30} ${yC - 1}, ${mid + 38} ${yC + 13}, ${sp.x1} ${yC - 2}" stroke="${s}" stroke-width="2" fill="none"/>`;
   }
   if (pat === 'wave') {
     return `<path d="M ${sp.x0 + 18} ${yC + 8} Q ${sp.x0 + 98} ${yC - 4} ${sp.x1 - 80} ${yC + 6} T ${sp.x1} ${yC - r + 2} L ${sp.x1} ${yC + r + 2} L ${sp.x0} ${yC + r + 2} Z" fill="${p}" opacity="0.90"/>` +
@@ -228,7 +377,7 @@ export function renderProfile(
   livery?: LiveryConfig | null,
   opts: RenderProfileOptions = {},
 ): string {
-  const sp = SPECS[typeId] ?? SPECS.a320neo;
+  const sp = resolveSpec(typeId);
   const liv = getLiveryColors(typeId, livery);
   const isLight = (opts.theme ?? getTheme()) === 'light';
   const uid = makeUid('ac');
@@ -312,13 +461,40 @@ export function renderProfile(
       `<ellipse cx="${sp.wingX + 8}" cy="${sp.yC - 4}" rx="1.6" ry="15" fill="#475569" opacity="0.45"/>` +
       `<line x1="${sp.wingX + 8}" y1="${sp.yC - 18}" x2="${sp.wingX + 8}" y2="${sp.yC + 10}" stroke="#1e293b" stroke-width="1.3"/>` +
       `<path d="M ${sp.x1 - 36} ${sp.tailTop} L ${sp.x1 - 4} ${sp.tailTop} L ${sp.x1 - 2} ${sp.tailTop + 4} L ${sp.x1 - 32} ${sp.tailTop + 4} Z" fill="${wingCol}" stroke="${strokeCol}" stroke-width="0.5"/>`;
+  } else if (sp.kind === 'prop_low') {
+    propOrEng =
+      `<path d="M ${sp.wingX} ${sp.yC + sp.h / 2 - 5} L ${sp.wingX + sp.wingW} ${sp.yC + sp.h / 2 - 5} L ${sp.wingX + sp.wingW + 12} ${sp.yC + sp.h / 2 + 4} L ${sp.wingX + 14} ${sp.yC + sp.h / 2 + 4} Z" fill="${wingCol}" stroke="${strokeCol}" stroke-width="0.6"/>` +
+      `<path d="M ${sp.wingX + 6} ${sp.yC + 1} L ${sp.wingX + 36} ${sp.yC + 1} L ${sp.wingX + 40} ${sp.yC + 7} L ${sp.wingX + 6} ${sp.yC + 7} Z" fill="${liv.primary}" stroke="${strokeCol}" stroke-width="0.6"/>` +
+      `<ellipse cx="${sp.wingX + 4}" cy="${sp.yC + 4}" rx="1.5" ry="14" fill="#475569" opacity="0.45"/>` +
+      `<line x1="${sp.wingX + 4}" y1="${sp.yC - 9}" x2="${sp.wingX + 4}" y2="${sp.yC + 17}" stroke="#1e293b" stroke-width="1.25"/>` +
+      `<path d="M ${sp.x1 - 36} ${sp.tailTop} L ${sp.x1 - 4} ${sp.tailTop} L ${sp.x1 - 2} ${sp.tailTop + 4} L ${sp.x1 - 32} ${sp.tailTop + 4} Z" fill="${wingCol}" stroke="${strokeCol}" stroke-width="0.5"/>`;
+  } else if (sp.kind === 'supersonic') {
+    // Ogival delta wing + aft underwing Olympus nacelle pods
+    propOrEng =
+      `<path d="M ${sp.wingX - 18} ${sp.yC + 3} Q ${sp.wingX + 38} ${sp.yC + 4} ${sp.wingX + 64} ${sp.yC + 14} L ${sp.x1 - 26} ${sp.yC + 15} L ${sp.x1 - 14} ${sp.yC + 3} Z" fill="${wingCol}" stroke="${strokeCol}" stroke-width="0.65"/>` +
+      `<rect x="${sp.x1 - 82}" y="${sp.yC + 11}" width="38" height="7" rx="1.6" fill="#475569" stroke="${strokeCol}" stroke-width="0.6"/>` +
+      `<rect x="${sp.x1 - 44}" y="${sp.yC + 12}" width="9" height="5" rx="0.8" fill="#1e293b"/>`;
+  } else if (sp.kind === 'trijet') {
+    const engR = sp.engR ?? 8.2;
+    const eW = Math.round(engR * 2.9);
+    const eH = Math.round(engR * 1.4);
+    const ex = sp.wingX + 8;
+    const ey = sp.yC + sp.h / 2 - 4;
+    propOrEng =
+      `<path d="M ${sp.wingX} ${sp.yC + sp.h / 2 - 6} L ${sp.wingX + sp.wingW} ${sp.yC + sp.h / 2 - 6} L ${sp.wingX + sp.wingW + 24} ${sp.yC + sp.h / 2 + 7} L ${sp.wingX + 30} ${sp.yC + sp.h / 2 + 7} Z" fill="${wingCol}" stroke="${strokeCol}" stroke-width="0.65"/>` +
+      `<rect x="${ex}" y="${ey}" width="${eW}" height="${eH}" rx="${eH / 2.2}" fill="${isLight ? '#e2e8f0' : '#cbd5e1'}" stroke="${strokeCol}" stroke-width="0.7"/>` +
+      `<rect x="${ex + 2}" y="${ey + 1.2}" width="${Math.round(eW * 0.22)}" height="${eH - 2.4}" rx="1.6" fill="#1e293b"/>` +
+      // Iconic #2 tail-mounted center engine intake
+      `<rect x="${sp.x1 - 54}" y="${sp.yC - sp.h / 2 - 5}" width="26" height="9.5" rx="4" fill="${liv.primary}" stroke="${strokeCol}" stroke-width="0.7"/>` +
+      `<rect x="${sp.x1 - 53}" y="${sp.yC - sp.h / 2 - 4}" width="5" height="7.5" rx="1.5" fill="#1e293b"/>` +
+      `<path d="M ${sp.x1 - 50} ${sp.yC + 3} L ${sp.x1 - 12} ${sp.yC + 3} L ${sp.x1 - 2} ${sp.yC + 10} L ${sp.x1 - 30} ${sp.yC + 10} Z" fill="${wingCol}" stroke="${strokeCol}" stroke-width="0.55"/>`;
   } else if (sp.kind === 'rear') {
     propOrEng =
       `<path d="M ${sp.wingX} ${sp.yC + 2} L ${sp.wingX + sp.wingW} ${sp.yC + 2} L ${sp.wingX + sp.wingW + 24} ${sp.yC + 14} L ${sp.wingX + 28} ${sp.yC + 14} Z" fill="${wingCol}" stroke="${strokeCol}" stroke-width="0.6"/>` +
       `<rect x="${sp.x1 - 74}" y="${sp.yC - 8}" width="27" height="9" rx="4.2" fill="${liv.primary}" stroke="${strokeCol}" stroke-width="0.7"/>` +
       `<rect x="${sp.x1 - 73}" y="${sp.yC - 7}" width="5" height="7" rx="1.5" fill="#1e293b"/>` +
       `<path d="M ${sp.x1 - 36} ${sp.tailTop} L ${sp.x1 - 2} ${sp.tailTop} L ${sp.x1} ${sp.tailTop + 4} L ${sp.x1 - 32} ${sp.tailTop + 4} Z" fill="${wingCol}" stroke="${strokeCol}" stroke-width="0.5"/>`;
-  } else if (sp.kind === 'a380' || sp.kind === 'b747') {
+  } else if (sp.kind === 'a380' || sp.kind === 'b747' || sp.kind === 'quad') {
     const c7 = sp.chevron
       ? `<path d="M ${sp.wingX + 28} ${sp.yC + 12} L ${sp.wingX + 32} ${sp.yC + 14.5} L ${sp.wingX + 28} ${sp.yC + 17} L ${sp.wingX + 32} ${sp.yC + 19.5} L ${sp.wingX + 28} ${sp.yC + 22}" stroke="#0f172a" stroke-width="0.85" fill="none"/>`
       : '';
@@ -384,12 +560,16 @@ export function renderProfile(
 
 // ===================== AUTHENTIC TOP-DOWN CABIN SEAT MAP =====================
 interface CabinRowItem {
-  cls: 'first' | 'biz' | 'eco';
+  cls: 'first' | 'biz' | 'eurobiz' | 'premeco' | 'eco';
   seats: number;
   cols: number;
 }
 
-function buildCabinRows(count: number, cols: number, cls: 'first' | 'biz' | 'eco'): CabinRowItem[] {
+function buildCabinRows(
+  count: number,
+  cols: number,
+  cls: CabinRowItem['cls'],
+): CabinRowItem[] {
   const rows: CabinRowItem[] = [];
   let rem = Math.max(0, count || 0);
   while (rem > 0) {
@@ -438,28 +618,42 @@ function renderDeck(
   lay: Pick<CabinLayoutSpec, 'ecoCols' | 'bizCols' | 'firstCols'>,
   isUpper: boolean,
   lavCount: number,
+  ebCount = 0,
+  peCount = 0,
 ): string {
   const fGroups = lay.firstCols || [1, 1];
   const bGroups = lay.bizCols || [2, 2];
   const eGroups = lay.ecoCols || [3, 3];
+  const peGroups = eGroups.length === 3 ? [2, 3, 2] : (eGroups.length === 2 && eGroups[0] >= 3 ? [2, 2] : eGroups);
   const fPerRow = fGroups.reduce((a, b) => a + b, 0);
   const bPerRow = bGroups.reduce((a, b) => a + b, 0);
+  const pePerRow = peGroups.reduce((a, b) => a + b, 0);
   const ePerRow = eGroups.reduce((a, b) => a + b, 0);
 
   const fRows = buildCabinRows(fCount, fPerRow, 'first');
   const bRows = buildCabinRows(bCount, bPerRow, 'biz');
+  const ebRows = buildCabinRows(ebCount, bPerRow, 'eurobiz');
+  const peRows = buildCabinRows(peCount, pePerRow, 'premeco');
   const eRows = buildCabinRows(eCount, ePerRow, 'eco');
-  const allRows = [...fRows, ...bRows, ...eRows];
+  const allRows = [...fRows, ...bRows, ...ebRows, ...peRows, ...eRows];
   const wingStart = Math.max(2, Math.floor(allRows.length * 0.34));
   const wingEnd = Math.min(allRows.length - 1, Math.floor(allRows.length * 0.62));
 
   let rowsHtml = '';
   let rowNo = 1;
   allRows.forEach((r, idx) => {
-    const groups = r.cls === 'first' ? fGroups : (r.cls === 'biz' ? bGroups : eGroups);
+    const groups =
+      r.cls === 'first' ? fGroups :
+      (r.cls === 'biz' || r.cls === 'eurobiz') ? bGroups :
+      r.cls === 'premeco' ? peGroups :
+      eGroups;
     const d = distributeGroups(r.seats, groups);
     const isWing = idx >= wingStart && idx <= wingEnd;
-    const clsSep = idx > 0 && allRows[idx - 1].cls !== r.cls ? '<div class="sm-bulkhead"></div>' : '';
+    const prevCls = idx > 0 ? allRows[idx - 1].cls : r.cls;
+    const isCurtainSep = prevCls === 'eurobiz' && r.cls !== 'eurobiz';
+    const clsSep = idx > 0 && prevCls !== r.cls
+      ? (isCurtainSep ? '<div class="sm-bulkhead curtain" title="Euro-Biz Movable Curtain"></div>' : '<div class="sm-bulkhead"></div>')
+      : '';
     rowsHtml += clsSep +
       `<div class="sm-row ${r.cls}${isWing ? ' wing' : ''}">` +
         `<span class="sm-rn mono">${rowNo}</span>` +
@@ -560,9 +754,14 @@ export function renderSeatMap(
     layoutLabel: '3-3',
   };
   const f = cabin.first ?? 0;
-  const b = cabin.biz ?? 0;
+  const rawB = cabin.biz ?? 0;
+  const eb: number = typeof cabin.euroBiz === 'boolean'
+    ? (cabin.euroBiz ? rawB : 0)
+    : (typeof cabin.euroBiz === 'number' ? cabin.euroBiz : 0);
+  const b = cabin.euroBiz === true ? 0 : rawB;
+  const pe = cabin.premEco ?? 0;
   const e = cabin.eco ?? 0;
-  const total = f + b + e;
+  const total = f + b + eb + pe + e;
   const lavs = typeof cabin.lavatories === 'number'
     ? cabin.lavatories
     : (tp && typeof tp.defaultLavs === 'number' ? tp.defaultLavs : 2);
@@ -571,6 +770,8 @@ export function renderSeatMap(
     `<div class="sm-legend">` +
       (f > 0 ? `<span><i class="sm-sw first"></i>${esc(translateOrFallback(lang, 'clsFirstShort', 'First'))} ${f}</span>` : '') +
       `<span><i class="sm-sw biz"></i>${esc(translateOrFallback(lang, 'clsBizShort', 'Biz'))} ${b}</span>` +
+      (eb > 0 ? `<span><i class="sm-sw eurobiz" style="background:#0284c7;"></i>${esc(translateOrFallback(lang, 'clsEuroBizShort', 'EB'))} ${eb}</span>` : '') +
+      (pe > 0 ? `<span><i class="sm-sw premeco" style="background:#7c3aed;"></i>${esc(translateOrFallback(lang, 'clsPremEcoShort', 'PE'))} ${pe}</span>` : '') +
       `<span><i class="sm-sw eco"></i>${esc(translateOrFallback(lang, 'clsEcoShort', 'Eco'))} ${e}</span>` +
       `<span class="tag mono" title="${esc(translateOrFallback(lang, 'lavTooltip', 'Lavatories & Galleys'))}">LAV ${lavs}</span>` +
       `<span class="ml-auto mono muted">Σ ${total}</span>` +
@@ -587,7 +788,7 @@ export function renderSeatMap(
     const mainLavsH = Math.max(1, lavs - humpLavs);
     return `<div class="cabin-blueprint">${legend}` +
       `<div class="sm-decks">` +
-        renderDeck(lang, translateOrFallback(lang, 'deckMain', 'MAIN DECK'), '3-4-3', mainFirstH, mainBiz, mainEcoH, { ecoCols: [3, 4, 3], bizCols: [2, 2, 2], firstCols: [1, 2, 1] }, false, mainLavsH) +
+        renderDeck(lang, translateOrFallback(lang, 'deckMain', 'MAIN DECK'), '3-4-3', mainFirstH, mainBiz, mainEcoH, { ecoCols: [3, 4, 3], bizCols: [2, 2, 2], firstCols: [1, 2, 1] }, false, mainLavsH, eb, pe) +
         renderDeck(lang, translateOrFallback(lang, 'deckUpper', 'UPPER DECK'), '2-2', humpFirst, humpBiz, humpEco, { ecoCols: [2, 2], bizCols: [2, 2], firstCols: [1, 1] }, true, humpLavs) +
       `</div>` +
     `</div>`;
@@ -596,6 +797,8 @@ export function renderSeatMap(
   if (lay.doubleDeck) {
     let upperBiz = Math.min(b, 96);
     let mainBiz = Math.max(0, b - upperBiz);
+    const upperPe = Math.min(pe, Math.round(pe * 0.4));
+    const mainPe = Math.max(0, pe - upperPe);
     const upperEco = Math.min(e, Math.round(e * 0.22));
     const mainEco = Math.max(0, e - upperEco);
     if (f === 0 && mainEco === 0 && mainBiz === 0 && upperBiz > 4) {
@@ -606,14 +809,14 @@ export function renderSeatMap(
     const mainLavs = Math.max(1, lavs - upperLavs);
     return `<div class="cabin-blueprint">${legend}` +
       `<div class="sm-decks">` +
-        renderDeck(lang, translateOrFallback(lang, 'deckMain', 'MAIN DECK'), '3-4-3', f, mainBiz, mainEco, { ecoCols: [3, 4, 3], bizCols: [2, 2, 2], firstCols: [1, 2, 1] }, false, mainLavs) +
-        renderDeck(lang, translateOrFallback(lang, 'deckUpper', 'UPPER DECK'), '1-2-1 / 2-4-2', 0, upperBiz, upperEco, { ecoCols: [2, 4, 2], bizCols: [1, 2, 1], firstCols: [1, 1] }, true, upperLavs) +
+        renderDeck(lang, translateOrFallback(lang, 'deckMain', 'MAIN DECK'), '3-4-3', f, mainBiz, mainEco, { ecoCols: [3, 4, 3], bizCols: [2, 2, 2], firstCols: [1, 2, 1] }, false, mainLavs, eb, mainPe) +
+        renderDeck(lang, translateOrFallback(lang, 'deckUpper', 'UPPER DECK'), '1-2-1 / 2-4-2', 0, upperBiz, upperEco, { ecoCols: [2, 4, 2], bizCols: [1, 2, 1], firstCols: [1, 1] }, true, upperLavs, 0, upperPe) +
       `</div>` +
     `</div>`;
   }
 
   return `<div class="cabin-blueprint">${legend}` +
-    renderDeck(lang, tp ? tp.name : typeId, lay.layoutLabel, f, b, e, lay, false, lavs) +
+    renderDeck(lang, tp ? tp.name : typeId, lay.layoutLabel, f, b, e, lay, false, lavs, eb, pe) +
   `</div>`;
 }
 

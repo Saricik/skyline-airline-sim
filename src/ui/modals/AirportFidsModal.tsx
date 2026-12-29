@@ -1,26 +1,28 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDownLeft, ArrowUpRight, Plane, Radio, Search, X } from 'lucide-react';
-import { AIRPORT_MAP } from '../../data';
+import { AIRPORT_MAP, getAirportSlotLevel } from '../../data';
 import { useSimStore, useT } from '../../store/useSimStore';
-import type { FidsRow } from '../../worker/protocol';
+import type { CarrierTier, FidsRow, FidsScope } from '../../worker/protocol';
 
 export interface AirportFidsModalProps {
   payload?: Record<string, unknown>;
   onClose: () => void;
 }
 
-type FidsFilterScope = 'airport' | 'hubs' | 'player';
 type DirectionFilter = 'all' | 'dep' | 'arr';
+type DisplayStatus = 'BOARDING' | 'AIRBORNE' | 'TURNAROUND' | 'DELAYED';
 
-interface DisplayFidsRow extends FidsRow {
+interface DisplayFidsRow extends Omit<FidsRow, 'direction'> {
   uid: string;
   direction: 'DEP' | 'ARR';
   carrierColor: string;
-  displayStatus: 'BOARDING' | 'AIRBORNE' | 'TURNAROUND' | 'DELAYED';
+  carrierTier: CarrierTier;
+  scheduledTime: string;
+  displayStatus: DisplayStatus;
 }
 
-function mapStatusBadge(row: FidsRow, seed: number): DisplayFidsRow['displayStatus'] {
+function mapStatusBadge(row: FidsRow, seed: number): DisplayStatus {
   if (row.statusKey === 'stBoarding') return 'BOARDING';
   if (row.statusKey === 'stClimbing' || row.statusKey === 'stCruising' || row.statusKey === 'stDescending') {
     return 'AIRBORNE';
@@ -30,11 +32,17 @@ function mapStatusBadge(row: FidsRow, seed: number): DisplayFidsRow['displayStat
   return seed % 11 === 0 ? 'DELAYED' : seed % 4 === 0 ? 'TURNAROUND' : 'BOARDING';
 }
 
-function statusBadgeClass(status: DisplayFidsRow['displayStatus']): string {
+function statusBadgeClass(status: DisplayStatus): string {
   if (status === 'AIRBORNE') return 'green';
   if (status === 'BOARDING') return 'blue';
   if (status === 'DELAYED') return 'low';
   return 'amber';
+}
+
+function tierBadgeLabel(tier: CarrierTier): string {
+  if (tier === 1) return 'T1';
+  if (tier === 2) return 'T2';
+  return 'T3';
 }
 
 function hashSeed(str: string): number {
@@ -46,33 +54,46 @@ function hashSeed(str: string): number {
   return Math.abs(h);
 }
 
+function formatScheduledTime(seed: number, minuteOfDay: number): string {
+  const offsetMin = (seed % 480) - 90;
+  const total = ((minuteOfDay + offsetMin) % 1440 + 1440) % 1440;
+  const hh = String(Math.floor(total / 60)).padStart(2, '0');
+  const mm = String(Math.floor(total % 60)).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
 export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
   const t = useT();
   const lang = useSimStore((s) => s.lang);
   const gameState = useSimStore((s) => s.gameState);
   const selectedAirportCode = useSimStore((s) => s.selectedAirportCode);
   const fids = useSimStore((s) => s.fids);
-  const requestFids = useSimStore((s) => s.requestFids);
+  const sendCommand = useSimStore((s) => s.sendCommand);
   const requestMapFocus = useSimStore((s) => s.requestMapFocus);
   const trackFlight = useSimStore((s) => s.trackFlight);
 
   const hubCode = gameState?.airline.hubCode ?? 'IST';
   const defaultAirport = (payload?.airportCode as string) || selectedAirportCode || hubCode;
 
-  const [scope, setScope] = useState<FidsFilterScope>(
-    (payload?.scope as FidsFilterScope) || (payload?.airportCode || selectedAirportCode ? 'airport' : 'player'),
+  const [scope, setScope] = useState<FidsScope>(
+    (payload?.scope as FidsScope) ||
+      (payload?.airportCode || selectedAirportCode ? 'airport' : 'player'),
   );
   const [targetAirport, setTargetAirport] = useState<string>(defaultAirport);
   const [direction, setDirection] = useState<DirectionFilter>('all');
+  const [tierFilter, setTierFilter] = useState<'all' | CarrierTier>('all');
   const [query, setQuery] = useState<string>('');
-  const [statusFilter, setStatusFilter] = useState<'all' | DisplayFidsRow['displayStatus']>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | DisplayStatus>('all');
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (scope === 'airport') requestFids(targetAirport);
-    else requestFids(undefined);
-  }, [scope, targetAirport, requestFids]);
+    sendCommand({
+      type: 'GET_FIDS',
+      airportCode: scope === 'airport' ? targetAirport : undefined,
+      scope,
+    });
+  }, [scope, targetAirport, sendCommand]);
 
   // Identify player hubs (primary hub + high-spoke stations >= 3 routes)
   const playerHubs = useMemo(() => {
@@ -90,42 +111,75 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
     return hubs;
   }, [gameState]);
 
+  const targetAp = AIRPORT_MAP[targetAirport];
+  const slotLevel = targetAp ? getAirportSlotLevel(targetAp) : 1;
+
   const rows: DisplayFidsRow[] = useMemo(() => {
     const out: DisplayFidsRow[] = [];
     const seen = new Set<string>();
     const playerIata = gameState?.airline.iata ?? 'SKL';
     const playerColor = gameState?.airline.livery.primary ?? '#1d4f91';
+    const minuteOfDay = gameState?.clock.minuteOfDay ?? 420;
 
-    // 1. Live worker FIDS rows (player + any worker-reported rival rows)
+    // 1. Live worker multi-carrier FIDS rows (powered by Ecosystem engine for all 5,233 airports)
     const workerRows = fids?.rows ?? [];
     for (let i = 0; i < workerRows.length; i++) {
       const r = workerRows[i];
-      const matchesAirport =
+      const matchesScope =
         scope === 'player'
           ? r.isPlayer
           : scope === 'hubs'
             ? playerHubs.has(r.from) || playerHubs.has(r.to)
             : r.from === targetAirport || r.to === targetAirport;
-      if (!matchesAirport) continue;
+      if (!matchesScope) continue;
+
+      const rawDir = r.direction;
       const dir: 'DEP' | 'ARR' =
-        scope === 'airport' ? (r.from === targetAirport ? 'DEP' : 'ARR') : playerHubs.has(r.from) ? 'DEP' : 'ARR';
-      const key = `${r.callsign}_${r.from}_${r.to}`;
+        rawDir === 'dep'
+          ? 'DEP'
+          : rawDir === 'arr'
+            ? 'ARR'
+            : scope === 'airport'
+              ? r.from === targetAirport
+                ? 'DEP'
+                : 'ARR'
+              : playerHubs.has(r.from)
+                ? 'DEP'
+                : 'ARR';
+
+      const key = `${r.callsign}_${r.from}_${r.to}_${dir}`;
+      if (seen.has(key)) continue;
       seen.add(key);
+
+      const seed = hashSeed(key);
       out.push({
         ...r,
         uid: key,
         direction: dir,
         carrierIata: r.carrierIata || (r.isPlayer ? playerIata : ''),
-        carrierColor: r.isPlayer ? playerColor : '#64748b',
-        displayStatus: mapStatusBadge(r, hashSeed(key)),
+        carrierColor: r.carrierColor || (r.isPlayer ? playerColor : '#64748b'),
+        carrierTier: r.carrierTier ?? (r.isPlayer ? 1 : 2),
+        scheduledTime: r.scheduledTime || formatScheduledTime(seed, minuteOfDay),
+        displayStatus: mapStatusBadge(r, seed),
       });
     }
 
-    // 2. Augment with active rival carrier flights for realistic multi-carrier boards
-    if (scope !== 'player' && gameState?.rivals?.length) {
-      const statuses: DisplayFidsRow['displayStatus'][] = ['AIRBORNE', 'BOARDING', 'TURNAROUND', 'DELAYED'];
-      const acPool = ['A320neo', 'A321neo', 'B737-800', 'B737 MAX 8', 'E195-E2', 'A330-300', 'B787-9', 'A350-900', 'B777-300ER'];
-      const minuteBucket = Math.floor((gameState.clock.minuteOfDay || 420) / 30);
+    // 2. Fallback augmentation if worker only returned player rows (e.g. non-ecosystem legacy save)
+    const hasRivalRows = out.some((r) => !r.isPlayer);
+    if (!hasRivalRows && scope !== 'player' && gameState?.rivals?.length) {
+      const statuses: DisplayStatus[] = ['AIRBORNE', 'BOARDING', 'TURNAROUND', 'DELAYED'];
+      const acPool = [
+        'A320neo',
+        'A321neo',
+        'B737-800',
+        'B737 MAX 8',
+        'E195-E2',
+        'A330-300',
+        'B787-9',
+        'A350-900',
+        'B777-300ER',
+      ];
+      const minuteBucket = Math.floor(minuteOfDay / 30);
 
       for (const rv of gameState.rivals) {
         if (rv.bankrupt) continue;
@@ -137,20 +191,21 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
           if (!hit) continue;
 
           const h = hashSeed(`${rv.iata}_${rt.from}_${rt.to}_${minuteBucket}`);
-          const fNum = 100 + (h % 890);
-          const callsign = `${rv.iata}${fNum}`;
-          const key = `${callsign}_${rt.from}_${rt.to}`;
+          const callsign = `${rv.iata}${100 + (h % 890)}`;
+          const isDep =
+            scope === 'airport' ? rt.from === targetAirport : playerHubs.has(rt.from);
+          const dir: 'DEP' | 'ARR' = isDep ? 'DEP' : 'ARR';
+          const key = `${callsign}_${rt.from}_${rt.to}_${dir}`;
           if (seen.has(key)) continue;
           seen.add(key);
 
-          const isDep =
-            scope === 'airport' ? rt.from === targetAirport : playerHubs.has(rt.from);
           const st = statuses[h % statuses.length];
-          const gateNum = 1 + (h % 48);
           const gateTerm = String.fromCharCode(65 + (h % 4));
+          const gateNum = 1 + (h % 48);
           const acName = acPool[h % acPool.length];
           const cap = acName.includes('350') || acName.includes('777') ? 310 : acName.includes('330') || acName.includes('787') ? 270 : acName.includes('E195') ? 120 : 180;
           const lf = 58 + (h % 36);
+          const tier: CarrierTier = rv.strategy === 'regional' ? 2 : 1;
 
           out.push({
             uid: key,
@@ -179,23 +234,25 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
             carrierIata: rv.iata,
             carrierName: rv.name,
             carrierColor: rv.color || '#64748b',
+            carrierTier: tier,
+            scheduledTime: formatScheduledTime(h, minuteOfDay),
             isPlayer: false,
             flightIndex: null,
-            direction: isDep ? 'DEP' : 'ARR',
+            direction: dir,
             displayStatus: st,
           });
-          if (out.length >= 240) break;
+          if (out.length >= 260) break;
         }
-        if (out.length >= 240) break;
+        if (out.length >= 260) break;
       }
     }
 
-    // Filter by direction, status & search query
     const q = query.trim().toLowerCase();
     return out
       .filter((r) => {
         if (direction === 'dep' && r.direction !== 'DEP') return false;
         if (direction === 'arr' && r.direction !== 'ARR') return false;
+        if (tierFilter !== 'all' && !r.isPlayer && r.carrierTier !== tierFilter) return false;
         if (statusFilter !== 'all' && r.displayStatus !== statusFilter) return false;
         if (q) {
           const hay = `${r.callsign} ${r.from} ${r.to} ${r.typeName} ${r.reg} ${r.carrierIata ?? ''} ${r.carrierName ?? ''} ${r.gate}`.toLowerCase();
@@ -203,8 +260,31 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
         }
         return true;
       })
-      .sort((a, b) => Number(b.isPlayer) - Number(a.isPlayer) || a.callsign.localeCompare(b.callsign));
-  }, [fids?.rows, gameState, scope, targetAirport, playerHubs, direction, statusFilter, query]);
+      .sort((a, b) => Number(b.isPlayer) - Number(a.isPlayer) || a.scheduledTime.localeCompare(b.scheduledTime));
+  }, [fids?.rows, gameState, scope, targetAirport, playerHubs, direction, tierFilter, statusFilter, query]);
+
+  const gateStats = useMemo(() => {
+    const contactTotal = targetAp?.contactGates ?? 0;
+    const remoteTotal = targetAp?.remoteStands ?? 6;
+    const depCount = rows.filter((r) => r.direction === 'DEP').length;
+    const arrCount = rows.filter((r) => r.direction === 'ARR').length;
+    const carriers = new Set<string>();
+    for (const r of rows) {
+      if (r.carrierIata) carriers.add(r.carrierIata);
+    }
+    const usedContact =
+      contactTotal > 0 ? Math.min(contactTotal, Math.round(rows.length * 0.65)) : 0;
+    const occPct = contactTotal > 0 ? Math.min(100, Math.round((usedContact / contactTotal) * 100)) : 0;
+    return {
+      contactTotal,
+      remoteTotal,
+      usedContact,
+      occPct,
+      depCount,
+      arrCount,
+      carriersCount: carriers.size,
+    };
+  }, [rows, targetAp]);
 
   const rowVirtualizer = useVirtualizer({
     count: rows.length,
@@ -220,11 +300,10 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
     onClose();
   };
 
-  const targetAp = AIRPORT_MAP[targetAirport];
   const hubList = useMemo(() => Array.from(playerHubs), [playerHubs]);
 
   return (
-    <div className="modal-card fids-modal" style={{ maxWidth: 840 }}>
+    <div className="modal-card fids-modal" style={{ maxWidth: 920 }}>
       <div className="modal-head">
         <h3 style={{ display: 'inline-flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
           <Radio size={15} />
@@ -236,12 +315,65 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
                 ? `${hubList.length} HUB`
                 : gameState?.airline.iata ?? 'YOU'}
           </span>
+          {scope === 'airport' && (
+            <span className={`tag mono ${slotLevel === 3 ? 'low' : slotLevel === 2 ? 'amber' : 'green'}`}>
+              IATA L{slotLevel}
+            </span>
+          )}
           <span className="tag mono">{rows.length}</span>
         </h3>
         <button type="button" className="icon-btn" onClick={onClose} title={t('close')} aria-label={t('close')}>
           <X size={15} />
         </button>
       </div>
+
+      {/* Live Gate / Stand & Traffic Header Strip */}
+      {scope === 'airport' && (
+        <div
+          className="mono"
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(4, 1fr)',
+            gap: 6,
+            background: 'var(--bg-subtle)',
+            border: '1px solid var(--border)',
+            borderRadius: 5,
+            padding: '6px 10px',
+            fontSize: 10.6,
+          }}
+        >
+          <div>
+            <span className="muted" style={{ display: 'block', fontSize: 9, textTransform: 'uppercase' }}>
+              {t('carriersLbl')}
+            </span>
+            <b>{gateStats.carriersCount}</b>
+          </div>
+          <div>
+            <span className="muted" style={{ display: 'block', fontSize: 9, textTransform: 'uppercase' }}>
+              DEP / ARR
+            </span>
+            <b>
+              {gateStats.depCount} / {gateStats.arrCount}
+            </b>
+          </div>
+          <div>
+            <span className="muted" style={{ display: 'block', fontSize: 9, textTransform: 'uppercase' }}>
+              {t('gatesLbl')}
+            </span>
+            <b className={gateStats.occPct >= 90 ? 'neg' : ''}>
+              {gateStats.contactTotal === 0
+                ? '0'
+                : `${gateStats.usedContact}/${gateStats.contactTotal} (${gateStats.occPct}%)`}
+            </b>
+          </div>
+          <div>
+            <span className="muted" style={{ display: 'block', fontSize: 9, textTransform: 'uppercase' }}>
+              {t('remoteStandsLbl')}
+            </span>
+            <b>{gateStats.remoteTotal}</b>
+          </div>
+        </div>
+      )}
 
       {/* Primary scope filter tabs */}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -269,28 +401,45 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
           </button>
         </div>
 
-        <div className="seg-switch compact">
-          <button
-            type="button"
-            className={direction === 'all' ? 'active' : ''}
-            onClick={() => setDirection('all')}
-          >
-            {lang === 'tr' ? 'Tümü' : 'All'}
-          </button>
-          <button
-            type="button"
-            className={direction === 'dep' ? 'active' : ''}
-            onClick={() => setDirection('dep')}
-          >
-            <ArrowUpRight size={12} /> DEP
-          </button>
-          <button
-            type="button"
-            className={direction === 'arr' ? 'active' : ''}
-            onClick={() => setDirection('arr')}
-          >
-            <ArrowDownLeft size={12} /> ARR
-          </button>
+        <div className="row-gap" style={{ flexWrap: 'wrap' }}>
+          <div className="seg-switch compact">
+            <button
+              type="button"
+              className={direction === 'all' ? 'active' : ''}
+              onClick={() => setDirection('all')}
+            >
+              {lang === 'tr' ? 'Tümü' : 'All'}
+            </button>
+            <button
+              type="button"
+              className={direction === 'dep' ? 'active' : ''}
+              onClick={() => setDirection('dep')}
+            >
+              <ArrowUpRight size={12} /> DEP
+            </button>
+            <button
+              type="button"
+              className={direction === 'arr' ? 'active' : ''}
+              onClick={() => setDirection('arr')}
+            >
+              <ArrowDownLeft size={12} /> ARR
+            </button>
+          </div>
+
+          {scope !== 'player' && (
+            <div className="seg-switch compact">
+              {(['all', 1, 2, 3] as Array<'all' | CarrierTier>).map((tr) => (
+                <button
+                  key={String(tr)}
+                  type="button"
+                  className={tierFilter === tr ? 'active' : ''}
+                  onClick={() => setTierFilter(tr)}
+                >
+                  {tr === 'all' ? 'ALL' : `T${tr}`}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -298,7 +447,10 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: scope === 'airport' ? 'minmax(110px, 0.7fr) 1.4fr minmax(120px, 0.8fr)' : '1.6fr minmax(130px, 0.8fr)',
+          gridTemplateColumns:
+            scope === 'airport'
+              ? 'minmax(92px, 0.55fr) 1.5fr minmax(120px, 0.75fr)'
+              : '1.6fr minmax(130px, 0.8fr)',
           gap: 6,
         }}
       >
@@ -330,13 +482,17 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={lang === 'tr' ? 'Uçuş, havayolu, kapı veya uçak ara...' : 'Filter flight, carrier, gate, aircraft...'}
+            placeholder={
+              lang === 'tr'
+                ? 'Uçuş, havayolu, kapı veya uçak ara...'
+                : 'Filter flight, carrier, gate, aircraft...'
+            }
             style={{ paddingLeft: 26 }}
           />
         </div>
         <select
           value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as 'all' | DisplayFidsRow['displayStatus'])}
+          onChange={(e) => setStatusFilter(e.target.value as 'all' | DisplayStatus)}
           aria-label="Status filter"
         >
           <option value="all">{lang === 'tr' ? 'Tüm Durumlar' : 'All Statuses'}</option>
@@ -363,7 +519,7 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
           className="mono"
           style={{
             display: 'grid',
-            gridTemplateColumns: '48px 104px 124px 1.25fr 64px 96px 102px',
+            gridTemplateColumns: '48px 54px 128px 116px 1.2fr 58px 94px 96px',
             gap: 6,
             padding: '7px 10px',
             fontSize: 9.5,
@@ -375,6 +531,7 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
             borderBottom: '1px solid var(--border-strong)',
           }}
         >
+          <span>TIME</span>
           <span>DIR</span>
           <span>{t('fidsColFlight')}</span>
           <span>{t('fidsColRoute')}</span>
@@ -408,35 +565,52 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
                       height: `${vi.size}px`,
                       transform: `translateY(${vi.start}px)`,
                       display: 'grid',
-                      gridTemplateColumns: '48px 104px 124px 1.25fr 64px 96px 102px',
+                      gridTemplateColumns: '48px 54px 128px 116px 1.2fr 58px 94px 96px',
                       gap: 6,
                       alignItems: 'center',
                       padding: '0 10px',
                       borderBottom: '1px solid var(--border)',
-                      background: r.isPlayer ? 'var(--accent-soft)' : vi.index % 2 === 0 ? 'var(--bg-card)' : 'var(--bg-panel)',
-                      fontSize: 11.2,
+                      background: r.isPlayer
+                        ? 'var(--accent-soft)'
+                        : vi.index % 2 === 0
+                          ? 'var(--bg-card)'
+                          : 'var(--bg-panel)',
+                      fontSize: 11,
                       cursor: canTrack ? 'pointer' : 'default',
                     }}
                   >
-                    <span className={`tag mono ${r.direction === 'DEP' ? 'blue' : 'amber'}`} style={{ textAlign: 'center', fontSize: 9 }}>
+                    <span className="mono muted" style={{ fontWeight: 700, fontSize: 10.5 }}>
+                      {r.scheduledTime}
+                    </span>
+
+                    <span
+                      className={`tag mono ${r.direction === 'DEP' ? 'blue' : 'amber'}`}
+                      style={{ textAlign: 'center', fontSize: 9 }}
+                    >
                       {r.direction}
                     </span>
 
                     <div className="mono" style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
                       <span
+                        title={r.carrierName || r.carrierIata}
                         style={{
                           display: 'inline-block',
-                          width: 8,
-                          height: 8,
+                          width: 9,
+                          height: 9,
                           borderRadius: 2,
                           background: r.carrierColor,
                           flexShrink: 0,
                         }}
                       />
-                      <b style={{ letterSpacing: '0.4px' }}>{r.callsign}</b>
+                      <b style={{ letterSpacing: '0.35px', whiteSpace: 'nowrap' }}>{r.callsign}</b>
+                      {!r.isPlayer && (
+                        <span className="tag mono" style={{ fontSize: 8.2, padding: '0 3px' }}>
+                          {tierBadgeLabel(r.carrierTier)}
+                        </span>
+                      )}
                     </div>
 
-                    <span className="mono" style={{ fontWeight: 600 }}>
+                    <span className="mono" style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
                       {r.from} → {r.to}
                     </span>
 
@@ -449,7 +623,7 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
                       className="mono"
                       style={{
                         fontWeight: 700,
-                        padding: '1px 5px',
+                        padding: '1px 4px',
                         background: 'var(--bg-subtle)',
                         border: '1px solid var(--border)',
                         borderRadius: 3,
@@ -459,7 +633,7 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
                       {r.gate}
                     </span>
 
-                    <span className="mono small">
+                    <span className="mono small" style={{ whiteSpace: 'nowrap' }}>
                       {r.isFreighter
                         ? `${r.cargoOnboardTon}/${r.cargoTon}t`
                         : `${r.paxOnboard}/${r.seatsTotal}`}{' '}

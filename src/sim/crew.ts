@@ -5,6 +5,7 @@
 
 import { sizeCategory } from './cabin';
 import type { SimIndexes } from './indexes';
+import { computeFleetCommonality } from './mro';
 import { computeTurnaroundBreakdown, getRouteGateMode, getRouteGroundTier } from './turnaround';
 import type {
   Aircraft,
@@ -159,4 +160,29 @@ export function getCrewRequirements(
       Math.max(0, req.cabin - (state.crew.cabin || 0));
   }
   return req;
+}
+
+/**
+ * Phase 2.6 commonality-adjusted reserve crew buffer recommendation.
+ * Disciplined 1–2 family fleets require lower reserve crew ratios (8%–10%);
+ * fragmented multi-family fleets require higher buffers (up to 22%).
+ */
+export function computeReserveCrewBuffer(
+  state: GameState,
+  indexes: SimIndexes,
+  airports: Record<string, AirportRef>,
+  aircraftMap: Record<string, AircraftTypeRef>
+): { reserveCrewRatio: number; reservePilots: number; reserveCabin: number; recommendedTotalPilots: number; recommendedTotalCabin: number } {
+  const req = getCrewRequirements(state, indexes, airports, aircraftMap);
+  const commonality = computeFleetCommonality(state, aircraftMap);
+  const totalPilots = req.regional + req.narrow + req.wide;
+  const reservePilots = Math.ceil(totalPilots * commonality.reserveCrewRatio);
+  const reserveCabin = Math.ceil(req.cabin * commonality.reserveCrewRatio);
+  return {
+    reserveCrewRatio: commonality.reserveCrewRatio,
+    reservePilots,
+    reserveCabin,
+    recommendedTotalPilots: totalPilots + reservePilots,
+    recommendedTotalCabin: req.cabin + reserveCabin,
+  };
 }

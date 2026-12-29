@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { loadLegacyOracle } from './legacyOracle';
+import { GOLDEN_LEGACY_SNAPSHOT } from './legacyOracle';
 import { AIRCRAFT_MAP, AIRCRAFT_TYPES } from '../src/data/aircraft';
 import {
   ENGINE_LIST,
@@ -14,47 +14,61 @@ import { AIRPORTS, AIRPORT_MAP, TOP_HUBS } from '../src/data/worldData';
 import { RAW_AIRPORTS } from '../src/data/airports.raw';
 import { RIVALS, seedRivalNetworks } from '../src/data/carriers.seed';
 
+function computeAirportChecksum(airports: readonly Record<string, any>[]): number {
+  let checksum = 2166136261;
+  const sorted = airports.slice().sort((a, b) => String(a.code).localeCompare(String(b.code)));
+  for (const a of sorted) {
+    const s = `${a.code}|${a.name}|${a.city}|${a.country}|${a.region}|${a.lat}|${a.lon}|${a.tier}|${a.trafficTier}|${a.runwayM}|${a.contactGates}|${a.remoteStands}|${a.curfew}|${a.slotCap}|${a.landingFee}|${a.slotFee}|${a.taxPerPax}|${a.pop}|${a.gdp}|${a.tourism}`;
+    for (let i = 0; i < s.length; i++) {
+      checksum ^= s.charCodeAt(i);
+      checksum = Math.imul(checksum, 16777619) >>> 0;
+    }
+  }
+  return checksum;
+}
+
 describe('Data Parity & Domain Realism (Phase 1.2)', () => {
-  const oracle = loadLegacyOracle();
-
-  it('ports all 5,233 airports verbatim from js/airportsData.js', () => {
+  it('ports all 5,233 airports verbatim (verified via frozen FNV-1a checksum + sample hubs)', () => {
     expect(RAW_AIRPORTS.length).toBe(5233);
-    expect(AIRPORTS.length).toBe(oracle.AIRPORTS.length);
+    expect(AIRPORTS.length).toBe(GOLDEN_LEGACY_SNAPSHOT.counts.airports);
     expect(AIRPORTS.length).toBe(5233);
-    expect(TOP_HUBS.length).toBe(oracle.TOP_HUBS.length);
+    expect(TOP_HUBS.length).toBe(GOLDEN_LEGACY_SNAPSHOT.counts.topHubs);
 
-    for (let i = 0; i < oracle.AIRPORTS.length; i++) {
-      const legacy = oracle.AIRPORTS[i];
-      const ported = AIRPORT_MAP[legacy.code];
-      expect(ported, `missing airport ${legacy.code}`).toBeDefined();
-      expect(ported.code).toBe(legacy.code);
-      expect(ported.name).toBe(legacy.name);
-      expect(ported.city).toBe(legacy.city);
-      expect(ported.country).toBe(legacy.country);
-      expect(ported.region).toBe(legacy.region);
+    expect(computeAirportChecksum(AIRPORTS)).toBe(GOLDEN_LEGACY_SNAPSHOT.airportChecksum);
+
+    for (const [code, legacy] of Object.entries(GOLDEN_LEGACY_SNAPSHOT.sampleAirports)) {
+      const ported = AIRPORT_MAP[code];
+      expect(ported, `missing airport ${code}`).toBeDefined();
+      expect(ported).toMatchObject({
+        code: legacy.code,
+        name: legacy.name,
+        city: legacy.city,
+        country: legacy.country,
+        region: legacy.region,
+        tier: legacy.tier,
+        trafficTier: legacy.trafficTier,
+        runwayM: legacy.runwayM,
+        contactGates: legacy.contactGates,
+        remoteStands: legacy.remoteStands,
+        curfew: legacy.curfew,
+        slotCap: legacy.slotCap,
+        landingFee: legacy.landingFee,
+        slotFee: legacy.slotFee,
+        taxPerPax: legacy.taxPerPax,
+      });
       expect(ported.lat).toBeCloseTo(legacy.lat, 6);
       expect(ported.lon).toBeCloseTo(legacy.lon, 6);
-      expect(ported.tier).toBe(legacy.tier);
-      expect(ported.trafficTier).toBe(legacy.trafficTier);
-      expect(ported.runwayM).toBe(legacy.runwayM);
-      expect(ported.contactGates).toBe(legacy.contactGates);
-      expect(ported.remoteStands).toBe(legacy.remoteStands);
-      expect(ported.curfew).toBe(legacy.curfew);
-      expect(ported.slotCap).toBe(legacy.slotCap);
-      expect(ported.landingFee).toBe(legacy.landingFee);
-      expect(ported.slotFee).toBe(legacy.slotFee);
-      expect(ported.taxPerPax).toBe(legacy.taxPerPax);
       expect(ported.pop).toBeCloseTo(legacy.pop, 6);
       expect(ported.gdp).toBeCloseTo(legacy.gdp, 6);
       expect(ported.tourism).toBeCloseTo(legacy.tourism, 6);
     }
   });
 
-  it('ports all 50 aircraft verbatim with EIS metadata and compatibleEngines[]', () => {
-    expect(AIRCRAFT_TYPES.length).toBe(50);
-    expect(AIRCRAFT_TYPES.length).toBe(oracle.AIRCRAFT_TYPES.length);
+  it('ports all 50 legacy aircraft verbatim inside the expanded 200+ catalog with EIS metadata and compatibleEngines[]', () => {
+    expect(AIRCRAFT_TYPES.length).toBeGreaterThanOrEqual(200);
+    expect(AIRCRAFT_TYPES.length).toBeGreaterThanOrEqual(GOLDEN_LEGACY_SNAPSHOT.counts.aircraft);
 
-    for (const legacy of oracle.AIRCRAFT_TYPES) {
+    for (const legacy of GOLDEN_LEGACY_SNAPSHOT.aircraftTypes) {
       const ported = AIRCRAFT_MAP[legacy.id];
       expect(ported, `missing aircraft ${legacy.id}`).toBeDefined();
       expect(ported.name).toBe(legacy.name);
@@ -77,9 +91,8 @@ describe('Data Parity & Domain Realism (Phase 1.2)', () => {
       expect(ported.maintPerFh).toBe(legacy.maintPerFh);
       expect(ported.crewPerFh).toBe(legacy.crewPerFh);
       expect(ported.crewCount).toBe(legacy.crewCount);
-      expect(!!ported.isFreighter).toBe(!!legacy.isFreighter);
+      expect(!!ported.isFreighter).toBe(!!('isFreighter' in legacy && legacy.isFreighter));
 
-      // Phase 1.2 EIS & family metadata
       expect(typeof ported.familyId).toBe('string');
       expect(ported.familyId.length).toBeGreaterThan(0);
       expect(typeof ported.inProductionFrom).toBe('number');
@@ -94,7 +107,6 @@ describe('Data Parity & Domain Realism (Phase 1.2)', () => {
       }
     }
 
-    // Discontinued classics must have explicit inProductionTo year
     expect(AIRCRAFT_MAP.b752.inProductionTo).not.toBeNull();
     expect(AIRCRAFT_MAP.b752.inProductionTo!).toBeLessThan(2026);
     expect(AIRCRAFT_MAP.a380.inProductionTo).not.toBeNull();
@@ -102,48 +114,44 @@ describe('Data Parity & Domain Realism (Phase 1.2)', () => {
     expect(AIRCRAFT_MAP.a320.inProductionTo).not.toBeNull();
     expect(AIRCRAFT_MAP.a320.inProductionTo!).toBeLessThan(2026);
 
-    // Currently active programs stay open-ended
     expect(AIRCRAFT_MAP.a320neo.inProductionTo).toBeNull();
     expect(AIRCRAFT_MAP.a359.inProductionTo).toBeNull();
     expect(AIRCRAFT_MAP.b789.inProductionTo).toBeNull();
   });
 
-  it('ports all 24 engine options across 8 groups verbatim', () => {
-    const legacyTotal = Object.values(oracle.ENGINE_OPTIONS).reduce((a, x) => a + x.length, 0);
-    expect(legacyTotal).toBe(24);
-    expect(ENGINE_LIST.length).toBe(24);
-    expect(Object.keys(ENGINE_OPTIONS).length).toBe(8);
+  it('ports all 24 legacy engine options verbatim inside the expanded propulsion catalog', () => {
+    expect(GOLDEN_LEGACY_SNAPSHOT.counts.engines).toBe(24);
+    expect(ENGINE_LIST.length).toBeGreaterThanOrEqual(24);
+    expect(Object.keys(ENGINE_OPTIONS).length).toBeGreaterThanOrEqual(8);
 
-    for (const [grp, list] of Object.entries(oracle.ENGINE_OPTIONS)) {
+    for (const [grp, list] of Object.entries(GOLDEN_LEGACY_SNAPSHOT.engineOptions)) {
       const portedList = (ENGINE_OPTIONS as Record<string, readonly Record<string, any>[]>)[grp];
       expect(portedList, `missing engine group ${grp}`).toBeDefined();
-      expect(portedList.length).toBe(list.length);
+      expect(portedList.length).toBeGreaterThanOrEqual(list.length);
       for (let i = 0; i < list.length; i++) {
-        expect(portedList[i]).toEqual(list[i]);
+        const legacyEng = list[i];
+        const portedEng = portedList.find((e) => e.id === legacyEng.id);
+        expect(portedEng, `missing engine ${legacyEng.id} in group ${grp}`).toBeDefined();
+        expect(portedEng).toMatchObject(legacyEng);
       }
     }
   });
 
   it('compatibleEngines[] prevents cross-generation engine mismatches', () => {
-    // A320ceo must NOT accept LEAP-1A or PW1100G
     expect(isEngineCompatible('a320', 'cfm_leap1a')).toBe(false);
     expect(isEngineCompatible('a320', 'pw1100g')).toBe(false);
     expect(isEngineCompatible('a320', 'std_airbus')).toBe(true);
 
-    // A320neo must accept LEAP-1A & PW1100G, NOT baseline CFM56/V2500
     expect(isEngineCompatible('a320neo', 'cfm_leap1a')).toBe(true);
     expect(isEngineCompatible('a320neo', 'pw1100g')).toBe(true);
     expect(isEngineCompatible('a320neo', 'std_airbus')).toBe(false);
 
-    // 767-300ER and 787-8 must NOT accept GE9X
     expect(isEngineCompatible('b763', 'ge_ge9x')).toBe(false);
     expect(isEngineCompatible('b788', 'ge_ge9x')).toBe(false);
     expect(isEngineCompatible('b788', 'ge_genx')).toBe(true);
 
-    // 777-9 accepts GE9X
     expect(isEngineCompatible('b779', 'ge_ge9x')).toBe(true);
 
-    // ATR 72 turboprop accepts only turboprops
     const atrEngines = getCompatibleEngines('atr72').map((e) => e.id);
     expect(atrEngines).toEqual(['pw127m', 'pw127xt', 'pw127_quiet']);
     expect(isEngineCompatible('atr72', 'cfm_leap1a')).toBe(false);
@@ -151,25 +159,21 @@ describe('Data Parity & Domain Realism (Phase 1.2)', () => {
 
   it('carriers.seed.ts has 100 rivals and does NOT eagerly seed routes on import', () => {
     expect(RIVALS.length).toBe(100);
-    expect(RIVALS.length).toBe(oracle.RIVALS.length);
+    expect(RIVALS.length).toBe(GOLDEN_LEGACY_SNAPSHOT.counts.rivals);
 
-    // Procedural rivals beyond the core handcrafted routes must remain empty at module import
     const unseededProcedural = RIVALS.filter((r) => r.routes.length === 0);
     expect(unseededProcedural.length).toBeGreaterThan(50);
 
-    // Static check that no top-level seeding mutates RIVALS on import
     const src = fs.readFileSync(
       path.resolve(__dirname, '..', 'src', 'data', 'carriers.seed.ts'),
       'utf8'
     );
     expect(src).not.toMatch(/RIVALS\.forEach\(/);
 
-    // Explicit callable seedRivalNetworks populates routes cleanly
     const seeded = seedRivalNetworks(AIRPORTS, 30);
     expect(seeded.length).toBe(30);
     const totalRoutes = seeded.reduce((acc, r) => acc + r.routes.length, 0);
     expect(totalRoutes).toBeGreaterThan(400);
-    // Original template objects remain unmutated
     expect(RIVALS.filter((r) => r.routes.length === 0).length).toBe(unseededProcedural.length);
   });
 });

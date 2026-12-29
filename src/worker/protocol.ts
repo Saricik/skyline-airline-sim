@@ -25,10 +25,20 @@ export interface RouteFaresPayload {
   first: number;
 }
 
+export type RmPolicy = 'yield' | 'balanced' | 'load';
+export type OverbookingPct = 0 | 2 | 5;
+export type DryLeaseTermMonths = 6 | 12 | 24 | 48;
+export type RotationPattern = 'triangle' | 'tag_on' | 'w_pattern' | 'custom';
+export type HangarSize = 'narrow' | 'wide';
+export type FidsScope = 'airport' | 'hubs' | 'player';
+export type CarrierTier = 1 | 2 | 3;
+
 export interface CabinPayload {
   eco: number;
   biz: number;
   first: number;
+  premEco?: number;
+  euroBiz?: boolean;
   lavatories?: number;
   comfort?: string;
   pitch?: 'tight' | 'standard' | 'spacious';
@@ -40,6 +50,17 @@ export interface CabinPayload {
   templateName?: string;
 }
 
+export type HistoricalEraId = '1970' | '1995' | '2010' | '2026';
+export type AllianceId = 'starline' | 'onesky' | 'aeroteam';
+export type MarketingScope = 'route' | 'hub' | 'event_sponsorship';
+export type SubsidiaryArchetype = 'regional_feeder' | 'ulcc_leisure';
+
+export interface CargoTariffsPayload {
+  general: number;
+  express: number;
+  cold_chain: number;
+}
+
 export interface NewGameOptionsPayload {
   name: string;
   iata: string;
@@ -48,6 +69,29 @@ export interface NewGameOptionsPayload {
   difficulty: Difficulty;
   aiCount?: number;
   startYear?: number;
+  startEra?: HistoricalEraId;
+  openSkiesSandbox?: boolean;
+  ecosystemMode?: 'classic' | 'global';
+  includeTier2?: boolean;
+  includeTier3?: boolean;
+}
+
+export interface FleetGroupPayload {
+  name: string;
+  familyId?: string;
+  typeId?: string;
+  cabinTemplate?: CabinPayload;
+  rmPolicy?: RmPolicy;
+  overbookingPct?: OverbookingPct;
+  autoReplaceAgeYears?: number;
+}
+
+export interface RotationPayload {
+  name?: string;
+  pattern: RotationPattern;
+  routeIds: string[];
+  wave: WaveId;
+  freqPerDay?: number;
 }
 
 export interface LiveryUpdatePayload {
@@ -98,7 +142,7 @@ export type WorkerCommand =
   | ({ type: 'MOVE_AIRCRAFT_ROUTE'; aircraftId: string; oldRouteId: string; newRouteId: string; freq?: number } & RequestMeta)
   | ({ type: 'SET_ASSIGNMENT_WAVE'; aircraftId: string; routeId: string; wave: WaveId } & RequestMeta)
   | ({ type: 'BUY_AIRCRAFT'; typeId: string; qty: number; engineId?: string } & RequestMeta)
-  | ({ type: 'LEASE_AIRCRAFT'; typeId: string; engineId?: string } & RequestMeta)
+  | ({ type: 'LEASE_AIRCRAFT'; typeId: string; engineId?: string; termMonths?: DryLeaseTermMonths } & RequestMeta)
   | ({ type: 'WET_LEASE_AIRCRAFT'; typeId: string; weeks: number; engineId?: string } & RequestMeta)
   | ({ type: 'SELL_AIRCRAFT'; aircraftId: string } & RequestMeta)
   | ({ type: 'SALE_LEASEBACK'; aircraftId: string } & RequestMeta)
@@ -128,9 +172,42 @@ export type WorkerCommand =
   | ({ type: 'PREVIEW_ROUTE'; fromCode: string; toCode: string; typeId?: string; freq?: number; engineId?: string; fares?: RouteFaresPayload; cabin?: CabinPayload } & RequestMeta)
   | ({ type: 'SKIP_WEEKS'; weeks: number; pauseOnCrisis?: boolean } & RequestMeta)
   | ({ type: 'RESOLVE_CRISIS'; choiceId: string } & RequestMeta)
-  | ({ type: 'GET_FIDS'; airportCode?: string } & RequestMeta)
+  | ({ type: 'GET_FIDS'; airportCode?: string; scope?: FidsScope } & RequestMeta)
   | ({ type: 'GET_ROUTE_ANALYSIS'; routeId: string } & RequestMeta)
-  | ({ type: 'GET_FLIGHT_TELEMETRY'; flightIndex: number } & RequestMeta);
+  | ({ type: 'GET_FLIGHT_TELEMETRY'; flightIndex: number } & RequestMeta)
+  // Phase 2 Commands
+  | ({ type: 'CONVERT_P2F'; aircraftId: string } & RequestMeta)
+  | ({ type: 'CREATE_FLEET_GROUP'; group: FleetGroupPayload } & RequestMeta)
+  | ({ type: 'UPDATE_FLEET_GROUP'; groupId: string; patch: Partial<FleetGroupPayload> } & RequestMeta)
+  | ({ type: 'DELETE_FLEET_GROUP'; groupId: string } & RequestMeta)
+  | ({ type: 'ASSIGN_TO_FLEET_GROUP'; aircraftIds: string[]; groupId: string | null } & RequestMeta)
+  | ({ type: 'ASSIGN_ROTATION'; aircraftId: string; rotation: RotationPayload } & RequestMeta)
+  | ({ type: 'REMOVE_ROTATION'; aircraftId: string; rotationId: string } & RequestMeta)
+  | ({ type: 'LEASE_SLOTS'; airportCode: string; hour: number; count: number } & RequestMeta)
+  | ({ type: 'RELEASE_SLOTS'; airportCode: string; hour: number; count: number } & RequestMeta)
+  | ({ type: 'COINVEST_TERMINAL'; airportCode: string; extraGates: number } & RequestMeta)
+  | ({ type: 'SET_AIRCRAFT_BASE'; aircraftId: string; baseCode: string } & RequestMeta)
+  | ({ type: 'BUILD_MRO_HANGAR'; airportCode: string; size: HangarSize; bays?: number } & RequestMeta)
+  | ({ type: 'RUN_D_CHECK'; aircraftId: string } & RequestMeta)
+  | ({ type: 'BUYOUT_LEASE'; aircraftId: string } & RequestMeta)
+  | ({ type: 'RENEW_LEASE'; aircraftId: string; termMonths: DryLeaseTermMonths } & RequestMeta)
+  | ({ type: 'ISSUE_BOND'; amount: number; termDays: number; couponApr?: number } & RequestMeta)
+  | ({ type: 'SET_RM_POLICY'; routeId: string; rmPolicy: RmPolicy; overbookingPct: OverbookingPct } & RequestMeta)
+  | ({ type: 'GET_AIRPORT_INSPECTION'; airportCode: string } & RequestMeta)
+  | ({ type: 'GET_BALANCE_SHEET' } & RequestMeta)
+  | ({ type: 'SET_RIVAL_TRAFFIC_CAP'; maxCount: number; enabled?: boolean } & RequestMeta)
+  // Phase 3 Commands
+  | ({ type: 'JOIN_ALLIANCE'; allianceId: AllianceId } & RequestMeta)
+  | ({ type: 'LEAVE_ALLIANCE' } & RequestMeta)
+  | ({ type: 'ACCEPT_PSO_TENDER'; tenderId: string } & RequestMeta)
+  | ({ type: 'SIGN_CHARTER_BLOCK'; offerId: string; seatSharePct?: number } & RequestMeta)
+  | ({ type: 'BID_CORPORATE_RFP'; rfpId: string } & RequestMeta)
+  | ({ type: 'LAUNCH_MARKETING'; scope: MarketingScope; target: string; durationDays?: number } & RequestMeta)
+  | ({ type: 'CREATE_SUBSIDIARY'; name: string; iata: string; hubCode: string; archetype: SubsidiaryArchetype; primaryColor?: string; secondaryColor?: string } & RequestMeta)
+  | ({ type: 'INSTALL_COLD_CHAIN_KIT'; aircraftId: string } & RequestMeta)
+  | ({ type: 'SET_CARGO_TARIFFS'; routeId: string; tariffs: CargoTariffsPayload } & RequestMeta)
+  | ({ type: 'REQUEST_FIFTH_FREEDOM'; fromCode: string; toCode: string } & RequestMeta)
+  | ({ type: 'GET_WORLD_INTEL' } & RequestMeta);
 
 export type WorkerCommandType = WorkerCommand['type'];
 
@@ -143,6 +220,12 @@ export type WorkerCommandType = WorkerCommand['type'];
  * [lon, lat, bearingDeg, progress, flightIndex, isCargo]
  */
 export const FLIGHT_BUFFER_STRIDE = 6;
+
+/**
+ * Ambient rival flight buffer binary stride (Float32 values per flight):
+ * [lon, lat, bearingDeg, progress, carrierTier, isCargo]
+ */
+export const RIVAL_FLIGHT_BUFFER_STRIDE = 6;
 
 export interface StructuredNewsPayload {
   day: number;
@@ -201,8 +284,45 @@ export interface FidsRow {
   progress: number;
   carrierIata?: string;
   carrierName?: string;
+  carrierColor?: string;
+  carrierTier?: CarrierTier;
+  direction?: 'dep' | 'arr';
+  scheduledTime?: string;
   isPlayer: boolean;
   flightIndex: number | null;
+}
+
+export interface AirportCarrierShare {
+  id: string;
+  name: string;
+  iata: string;
+  color: string;
+  tier: CarrierTier;
+  isPlayer: boolean;
+  dailyDeps: number;
+  routeCount: number;
+  sharePct: number;
+}
+
+export interface AirportInspectionPayload {
+  airportCode: string;
+  slotLevel: 1 | 2 | 3;
+  dailyDeps: number;
+  carriersServing: number;
+  contactGatesTotal: number;
+  contactGatesUsed: number;
+  extraPlayerGates: number;
+  remoteStandsTotal: number;
+  gateOccupancyPct: number;
+  slotCongestionPct: number;
+  hourlyArrivals: number[];
+  hourlyDepartures: number[];
+  hourlySlotCap: number;
+  playerSlotsHeld: number[];
+  residentCarriers: AirportCarrierShare[];
+  fids: FidsRow[];
+  hasMroHangar: boolean;
+  hsrRoutes: Array<{ dest: string; railMinutes: number; railFareUsd: number; railFreqPerDay: number }>;
 }
 
 export interface SkipProgressPayload {
@@ -333,6 +453,31 @@ export type WorkerEvent =
   | ({
       type: 'ERROR';
       error: WorkerErrorPayload;
+    } & RequestMeta)
+  // Phase 2 Events
+  | ({
+      type: 'RIVAL_FLIGHT_BUFFER';
+      /**
+       * Transferable Float32Array packed with RIVAL_FLIGHT_BUFFER_STRIDE = 6 floats per flight:
+       * [lon, lat, bearingDeg, progress, carrierTier, isCargo]
+       */
+      buffer: Float32Array;
+      count: number;
+      minuteOfDay: number;
+      day: number;
+    })
+  | ({
+      type: 'AIRPORT_INSPECTION_RESULT';
+      airportCode: string;
+      inspection: AirportInspectionPayload;
+    } & RequestMeta)
+  | ({
+      type: 'BALANCE_SHEET_RESULT';
+      statements: unknown;
+    } & RequestMeta)
+  | ({
+      type: 'WORLD_INTEL_RESULT';
+      intel: unknown;
     } & RequestMeta);
 
 export type WorkerEventType = WorkerEvent['type'];

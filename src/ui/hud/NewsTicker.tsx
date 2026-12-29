@@ -3,12 +3,15 @@
  */
 
 import React from 'react';
+import type { ActiveEvent } from '../../sim/types';
 import { useSimStore, useT } from '../../store/useSimStore';
 import type { TranslationParams } from '../../i18n/i18n';
 
+const EMPTY_EVENTS: readonly ActiveEvent[] = [];
+
 export const NewsTicker: React.FC = React.memo(() => {
   const latestNews = useSimStore((s) => s.latestNews);
-  const activeEvents = useSimStore((s) => s.gameState?.activeEvents ?? []);
+  const activeEvents = useSimStore((s) => s.gameState?.activeEvents) ?? EMPTY_EVENTS;
   const lang = useSimStore((s) => s.lang);
   const openModal = useSimStore((s) => s.openModal);
   const t = useT();

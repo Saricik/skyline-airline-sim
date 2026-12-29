@@ -5,11 +5,12 @@
 
 import { CollisionFilterExtension } from '@deck.gl/extensions';
 import { ScatterplotLayer, TextLayer } from '@deck.gl/layers';
+import { getAirportSlotLevel } from '../../data/worldData';
 import type { AirportRef } from '../../sim/types';
 import type { MapPalette } from '../mapStyles';
 import type { LodProfile } from '../mobileLod';
 
-export type AirportFilterId = 'all' | 'hubs' | 'stol' | 'unserved' | 'stations';
+export type AirportFilterId = 'all' | 'hubs' | 'stol' | 'unserved' | 'stations' | 'slot1' | 'slot3';
 
 export interface AirportLayerOptions {
   airports: readonly AirportRef[];
@@ -40,6 +41,22 @@ function passesFilter(
   if (filter === 'stol') return (ap.runwayM || 0) > 0 && ap.runwayM < 1200;
   if (filter === 'unserved') return !servedCodes.has(ap.code);
   if (filter === 'stations') return servedCodes.has(ap.code);
+  if (filter === 'slot1') {
+    const lvl = getAirportSlotLevel({
+      code: ap.code,
+      trafficTier: (ap.trafficTier || 1) as 1 | 2 | 3,
+      annualPaxM: ap.annualPaxM || 0,
+    });
+    return lvl === 1;
+  }
+  if (filter === 'slot3') {
+    const lvl = getAirportSlotLevel({
+      code: ap.code,
+      trafficTier: (ap.trafficTier || 1) as 1 | 2 | 3,
+      annualPaxM: ap.annualPaxM || 0,
+    });
+    return lvl === 3;
+  }
   return true;
 }
 
@@ -55,7 +72,7 @@ function visibleByZoom(
   if (ap.code === hubCode || ap.code === selectedCode || ap.code === drawOriginCode) return true;
   if (servedCodes.has(ap.code)) return true;
   // Explicit filters show matching airports across zoom levels
-  if (filter === 'stol' || filter === 'stations') return true;
+  if (filter === 'stol' || filter === 'stations' || filter === 'slot3') return true;
   const tier = ap.trafficTier || ap.tier || 1;
   if (tier >= 3) return true;
   if (tier === 2) return zoom >= 2.2;

@@ -17,6 +17,7 @@ import type {
   ActiveCrisis,
   Aircraft,
   CorridorEvalResult,
+  FinancialStatements,
   FlightTelemetry,
   GameState,
   NewsEntry,
@@ -48,25 +49,37 @@ import {
   toggleMute as toggleAudioMute,
 } from '../audio/soundEngine';
 import type {
+  AirportInspectionPayload,
+  AllianceId,
   AncillaryUpdatePayload,
   AutomationUpdatePayload,
   CabinPayload,
+  CargoTariffsPayload,
   CheckKind,
   ClockTickPayload,
   CrewRole,
+  DryLeaseTermMonths,
   FidsRow,
+  FidsScope,
+  FleetGroupPayload,
   GateMode,
   GroundTier,
+  HangarSize,
   LiveryUpdatePayload,
+  MarketingScope,
   NewGameOptionsPayload,
   OpportunityRow,
   OpportunityScope,
+  OverbookingPct,
   PartnershipTier,
+  RmPolicy,
+  RotationPayload,
   RouteFaresPayload,
   SalaryTier,
   SimSpeed,
   SkipProgressPayload,
   StructuredNewsPayload,
+  SubsidiaryArchetype,
   WorkerCommand,
   WorkerEvent,
 } from '../worker/protocol';
@@ -107,16 +120,26 @@ export interface ActiveModal {
 export type MapProjection = '2d' | '3d';
 export type MapStyleId = 'light' | 'dark' | 'terrain';
 export type LodMode = 'auto' | 'low' | 'balanced' | 'ultra';
-export type AirportFilterId = 'all' | 'hubs' | 'stol' | 'unserved' | 'stations';
+export type AirportFilterId =
+  | 'all'
+  | 'hubs'
+  | 'stol'
+  | 'unserved'
+  | 'stations'
+  | 'slot1'
+  | 'slot3';
 
 export interface MapLayersState {
   network: boolean;
   rivals: boolean;
+  rivalTraffic: boolean;
   demand: boolean;
   heatmap: boolean;
   range: boolean;
   weather: boolean;
   solar: boolean;
+  hsr: boolean;
+  airspace: boolean;
 }
 
 export interface MapFocusRequest {
@@ -179,7 +202,24 @@ export interface RouteAnalysisSlice {
 
 export interface FidsSlice {
   airportCode: string | null;
+  scope?: FidsScope;
   rows: FidsRow[];
+  loading: boolean;
+}
+
+export interface AirportInspectionSlice {
+  airportCode: string;
+  data: AirportInspectionPayload | null;
+  loading: boolean;
+}
+
+export interface BalanceSheetSlice {
+  statements: FinancialStatements | null;
+  loading: boolean;
+}
+
+export interface WorldIntelSlice {
+  intel: Record<string, unknown> | null;
   loading: boolean;
 }
 
@@ -255,6 +295,60 @@ export function emitFlightBuffer(
     } catch (err) {
       // Never let a single subscriber break telemetry delivery
       console.error('[flightBuffer listener error]', err);
+    }
+  });
+}
+
+// Non-reactive ambient global rival flight buffer registry (bypasses React/Zustand!)
+let latestRivalFlightBuffer: Float32Array = new Float32Array(0);
+let latestRivalFlightCount = 0;
+let latestRivalFlightMinuteOfDay = 420;
+let latestRivalFlightDay = 1;
+
+const rivalFlightBufferListeners = new Set<FlightBufferListener>();
+
+/** Subscribe directly to worker Float32Array ambient rival flight frames. */
+export function subscribeRivalFlightBuffer(cb: FlightBufferListener): () => void {
+  rivalFlightBufferListeners.add(cb);
+  if (latestRivalFlightCount > 0) {
+    cb(
+      latestRivalFlightBuffer,
+      latestRivalFlightCount,
+      latestRivalFlightMinuteOfDay,
+      latestRivalFlightDay,
+    );
+  }
+  return () => {
+    rivalFlightBufferListeners.delete(cb);
+  };
+}
+
+/** Read the latest packed ambient rival flight buffer without subscribing. */
+export function getLatestRivalFlightBuffer(): FlightBufferSnapshot {
+  return {
+    buffer: latestRivalFlightBuffer,
+    count: latestRivalFlightCount,
+    minuteOfDay: latestRivalFlightMinuteOfDay,
+    day: latestRivalFlightDay,
+  };
+}
+
+/** Push a new transferred ambient rival flight buffer frame to all imperative listeners. */
+export function emitRivalFlightBuffer(
+  buffer: Float32Array,
+  count: number,
+  minuteOfDay: number,
+  day: number,
+): void {
+  latestRivalFlightBuffer = buffer;
+  latestRivalFlightCount = count;
+  latestRivalFlightMinuteOfDay = minuteOfDay;
+  latestRivalFlightDay = day;
+  rivalFlightBufferListeners.forEach((cb) => {
+    try {
+      cb(buffer, count, minuteOfDay, day);
+    } catch (err) {
+      console.error('[rivalFlightBuffer listener error]', err);
     }
   });
 }
@@ -344,6 +438,9 @@ export interface SimStoreState {
   routePreview: RoutePreviewSlice | null;
   routeAnalysis: RouteAnalysisSlice | null;
   fids: FidsSlice | null;
+  airportInspection: AirportInspectionSlice | null;
+  balanceSheet: BalanceSheetSlice | null;
+  worldIntel: WorldIntelSlice | null;
   skipProgress: SkipProgressPayload | null;
   trackedFlightTelemetry: FlightTelemetry | null;
 
@@ -393,7 +490,7 @@ export interface SimStoreState {
   moveAircraftRoute: (aircraftId: string, oldRouteId: string, newRouteId: string, freq?: number) => void;
   setAssignmentWave: (aircraftId: string, routeId: string, wave: WaveId) => void;
   buyAircraft: (typeId: string, qty: number, engineId?: string) => void;
-  leaseAircraft: (typeId: string, engineId?: string) => void;
+  leaseAircraft: (typeId: string, engineId?: string, termMonths?: DryLeaseTermMonths) => void;
   wetLeaseAircraft: (typeId: string, weeks: number, engineId?: string) => void;
   sellAircraft: (aircraftId: string) => void;
   saleLeaseback: (aircraftId: string) => void;
@@ -440,9 +537,49 @@ export interface SimStoreState {
   }) => void;
   skipWeeks: (weeks: number, pauseOnCrisis?: boolean) => void;
   resolveCrisis: (choiceId: string) => void;
-  requestFids: (airportCode?: string) => void;
+  requestFids: (airportCode?: string, scope?: FidsScope) => void;
   requestRouteAnalysis: (routeId: string) => void;
   requestFlightTelemetry: (flightIndex: number) => void;
+  // Phase 2 Commands
+  convertP2F: (aircraftId: string) => void;
+  createFleetGroup: (group: FleetGroupPayload) => void;
+  updateFleetGroup: (groupId: string, patch: Partial<FleetGroupPayload>) => void;
+  deleteFleetGroup: (groupId: string) => void;
+  assignToFleetGroup: (aircraftIds: string[], groupId: string | null) => void;
+  assignRotation: (aircraftId: string, rotation: RotationPayload) => void;
+  removeRotation: (aircraftId: string, rotationId: string) => void;
+  leaseSlots: (airportCode: string, hour: number, count: number) => void;
+  releaseSlots: (airportCode: string, hour: number, count: number) => void;
+  coinvestTerminal: (airportCode: string, extraGates: number) => void;
+  setAircraftBase: (aircraftId: string, baseCode: string) => void;
+  buildMroHangar: (airportCode: string, size: HangarSize, bays?: number) => void;
+  runDCheck: (aircraftId: string) => void;
+  buyoutLease: (aircraftId: string) => void;
+  renewLease: (aircraftId: string, termMonths: DryLeaseTermMonths) => void;
+  issueBond: (amount: number, termDays: number, couponApr?: number) => void;
+  setRmPolicy: (routeId: string, rmPolicy: RmPolicy, overbookingPct: OverbookingPct) => void;
+  requestAirportInspection: (airportCode: string) => void;
+  requestBalanceSheet: () => void;
+  setRivalTrafficCap: (maxCount: number, enabled?: boolean) => void;
+  // Phase 3 Commands
+  joinAlliance: (allianceId: AllianceId) => void;
+  leaveAlliance: () => void;
+  acceptPsoTender: (tenderId: string) => void;
+  signCharterBlock: (offerId: string, seatSharePct?: number) => void;
+  bidCorporateRfp: (rfpId: string) => void;
+  launchMarketing: (scope: MarketingScope, target: string, durationDays?: number) => void;
+  createSubsidiary: (payload: {
+    name: string;
+    iata: string;
+    hubCode: string;
+    archetype: SubsidiaryArchetype;
+    primaryColor?: string;
+    secondaryColor?: string;
+  }) => void;
+  installColdChainKit: (aircraftId: string) => void;
+  setCargoTariffs: (routeId: string, tariffs: CargoTariffsPayload) => void;
+  requestFifthFreedom: (fromCode: string, toCode: string) => void;
+  requestWorldIntel: () => void;
 
   // UI actions
   setActiveTab: (tab: NavTab | null) => void;
@@ -501,11 +638,14 @@ const DEFAULT_MAP_STATE: MapState = {
   layers: {
     network: true,
     rivals: true,
+    rivalTraffic: true,
     demand: false,
     heatmap: false,
     range: false,
     weather: false,
     solar: false,
+    hsr: false,
+    airspace: false,
   },
   drawMode: false,
   drawOriginCode: null,
@@ -809,6 +949,43 @@ export const useSimStore = create<SimStoreState>((set, get) => {
         break;
       }
 
+      case 'RIVAL_FLIGHT_BUFFER': {
+        // Bypasses React & Zustand completely!
+        emitRivalFlightBuffer(ev.buffer, ev.count, ev.minuteOfDay, ev.day);
+        break;
+      }
+
+      case 'AIRPORT_INSPECTION_RESULT': {
+        set({
+          airportInspection: {
+            airportCode: ev.airportCode,
+            data: ev.inspection,
+            loading: false,
+          },
+        });
+        break;
+      }
+
+      case 'BALANCE_SHEET_RESULT': {
+        set({
+          balanceSheet: {
+            statements: (ev.statements as FinancialStatements | null) ?? null,
+            loading: false,
+          },
+        });
+        break;
+      }
+
+      case 'WORLD_INTEL_RESULT': {
+        set({
+          worldIntel: {
+            intel: (ev.intel as Record<string, unknown> | null) ?? null,
+            loading: false,
+          },
+        });
+        break;
+      }
+
       case 'ERROR': {
         set({ workerError: ev.error.message });
         get().toast(ev.error.message, 'bad');
@@ -842,6 +1019,9 @@ export const useSimStore = create<SimStoreState>((set, get) => {
     routePreview: null,
     routeAnalysis: null,
     fids: null,
+    airportInspection: null,
+    balanceSheet: null,
+    worldIntel: null,
     skipProgress: null,
     trackedFlightTelemetry: null,
 
@@ -995,8 +1175,8 @@ export const useSimStore = create<SimStoreState>((set, get) => {
       sendCommand({ type: 'BUY_AIRCRAFT', typeId, qty, engineId });
     },
 
-    leaseAircraft: (typeId, engineId) => {
-      sendCommand({ type: 'LEASE_AIRCRAFT', typeId, engineId });
+    leaseAircraft: (typeId, engineId, termMonths) => {
+      sendCommand({ type: 'LEASE_AIRCRAFT', typeId, engineId, termMonths });
     },
 
     wetLeaseAircraft: (typeId, weeks, engineId) => {
@@ -1133,15 +1313,16 @@ export const useSimStore = create<SimStoreState>((set, get) => {
       sendCommand({ type: 'RESOLVE_CRISIS', choiceId });
     },
 
-    requestFids: (airportCode) => {
+    requestFids: (airportCode, scope) => {
       set({
         fids: {
           airportCode: airportCode ?? null,
+          scope,
           rows: get().fids?.rows ?? [],
           loading: true,
         },
       });
-      sendCommand({ type: 'GET_FIDS', airportCode });
+      sendCommand({ type: 'GET_FIDS', airportCode, scope });
     },
 
     requestRouteAnalysis: (routeId) => {
@@ -1158,6 +1339,153 @@ export const useSimStore = create<SimStoreState>((set, get) => {
     requestFlightTelemetry: (flightIndex) => {
       set({ trackedFlightIndex: flightIndex });
       sendCommand({ type: 'GET_FLIGHT_TELEMETRY', flightIndex });
+    },
+
+    // Phase 2 Commands
+    convertP2F: (aircraftId) => {
+      sendCommand({ type: 'CONVERT_P2F', aircraftId });
+    },
+
+    createFleetGroup: (group) => {
+      sendCommand({ type: 'CREATE_FLEET_GROUP', group });
+    },
+
+    updateFleetGroup: (groupId, patch) => {
+      sendCommand({ type: 'UPDATE_FLEET_GROUP', groupId, patch });
+    },
+
+    deleteFleetGroup: (groupId) => {
+      sendCommand({ type: 'DELETE_FLEET_GROUP', groupId });
+    },
+
+    assignToFleetGroup: (aircraftIds, groupId) => {
+      sendCommand({ type: 'ASSIGN_TO_FLEET_GROUP', aircraftIds, groupId });
+    },
+
+    assignRotation: (aircraftId, rotation) => {
+      sendCommand({ type: 'ASSIGN_ROTATION', aircraftId, rotation });
+    },
+
+    removeRotation: (aircraftId, rotationId) => {
+      sendCommand({ type: 'REMOVE_ROTATION', aircraftId, rotationId });
+    },
+
+    leaseSlots: (airportCode, hour, count) => {
+      sendCommand({ type: 'LEASE_SLOTS', airportCode, hour, count });
+    },
+
+    releaseSlots: (airportCode, hour, count) => {
+      sendCommand({ type: 'RELEASE_SLOTS', airportCode, hour, count });
+    },
+
+    coinvestTerminal: (airportCode, extraGates) => {
+      sendCommand({ type: 'COINVEST_TERMINAL', airportCode, extraGates });
+    },
+
+    setAircraftBase: (aircraftId, baseCode) => {
+      sendCommand({ type: 'SET_AIRCRAFT_BASE', aircraftId, baseCode });
+    },
+
+    buildMroHangar: (airportCode, size, bays) => {
+      sendCommand({ type: 'BUILD_MRO_HANGAR', airportCode, size, bays });
+    },
+
+    runDCheck: (aircraftId) => {
+      sendCommand({ type: 'RUN_D_CHECK', aircraftId });
+    },
+
+    buyoutLease: (aircraftId) => {
+      sendCommand({ type: 'BUYOUT_LEASE', aircraftId });
+    },
+
+    renewLease: (aircraftId, termMonths) => {
+      sendCommand({ type: 'RENEW_LEASE', aircraftId, termMonths });
+    },
+
+    issueBond: (amount, termDays, couponApr) => {
+      sendCommand({ type: 'ISSUE_BOND', amount, termDays, couponApr });
+    },
+
+    setRmPolicy: (routeId, rmPolicy, overbookingPct) => {
+      sendCommand({ type: 'SET_RM_POLICY', routeId, rmPolicy, overbookingPct });
+    },
+
+    requestAirportInspection: (airportCode) => {
+      set({
+        airportInspection: {
+          airportCode,
+          data: get().airportInspection?.airportCode === airportCode
+            ? get().airportInspection?.data ?? null
+            : null,
+          loading: true,
+        },
+      });
+      sendCommand({ type: 'GET_AIRPORT_INSPECTION', airportCode });
+    },
+
+    requestBalanceSheet: () => {
+      set({
+        balanceSheet: {
+          statements: get().balanceSheet?.statements ?? null,
+          loading: true,
+        },
+      });
+      sendCommand({ type: 'GET_BALANCE_SHEET' });
+    },
+
+    setRivalTrafficCap: (maxCount, enabled) => {
+      sendCommand({ type: 'SET_RIVAL_TRAFFIC_CAP', maxCount, enabled });
+    },
+
+    // Phase 3 Commands
+    joinAlliance: (allianceId) => {
+      sendCommand({ type: 'JOIN_ALLIANCE', allianceId });
+    },
+
+    leaveAlliance: () => {
+      sendCommand({ type: 'LEAVE_ALLIANCE' });
+    },
+
+    acceptPsoTender: (tenderId) => {
+      sendCommand({ type: 'ACCEPT_PSO_TENDER', tenderId });
+    },
+
+    signCharterBlock: (offerId, seatSharePct) => {
+      sendCommand({ type: 'SIGN_CHARTER_BLOCK', offerId, seatSharePct });
+    },
+
+    bidCorporateRfp: (rfpId) => {
+      sendCommand({ type: 'BID_CORPORATE_RFP', rfpId });
+    },
+
+    launchMarketing: (scope, target, durationDays) => {
+      sendCommand({ type: 'LAUNCH_MARKETING', scope, target, durationDays });
+    },
+
+    createSubsidiary: (payload) => {
+      sendCommand({ type: 'CREATE_SUBSIDIARY', ...payload });
+    },
+
+    installColdChainKit: (aircraftId) => {
+      sendCommand({ type: 'INSTALL_COLD_CHAIN_KIT', aircraftId });
+    },
+
+    setCargoTariffs: (routeId, tariffs) => {
+      sendCommand({ type: 'SET_CARGO_TARIFFS', routeId, tariffs });
+    },
+
+    requestFifthFreedom: (fromCode, toCode) => {
+      sendCommand({ type: 'REQUEST_FIFTH_FREEDOM', fromCode, toCode });
+    },
+
+    requestWorldIntel: () => {
+      set({
+        worldIntel: {
+          intel: get().worldIntel?.intel ?? null,
+          loading: true,
+        },
+      });
+      sendCommand({ type: 'GET_WORLD_INTEL' });
     },
 
     // UI Actions

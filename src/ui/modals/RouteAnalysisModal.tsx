@@ -4,13 +4,23 @@ import {
   ArrowRight,
   GitBranch,
   SlidersHorizontal,
+  TrainFront,
   Trash2,
   X,
 } from 'lucide-react';
-import { AIRPORT_MAP } from '../../data';
-import type { CorridorBreakdown, RivalOnPair, RouteDayStats } from '../../sim/types';
+import { AIRPORT_MAP, getHsrCorridor } from '../../data';
+import { computeRmPolicyEffects } from '../../sim/accounting';
+import type {
+  CorridorBreakdown,
+  MarketLeakageBreakdown,
+  OverbookingPct,
+  RivalOnPair,
+  RmPolicy,
+  RouteDayStats,
+} from '../../sim/types';
 import { fmtCompactMoney, fmtDist, fmtMoney, fmtNum } from '../../i18n/i18n';
 import { useSimStore, useT } from '../../store/useSimStore';
+import { MarketLeakagePanel } from '../inspectors/MarketLeakagePanel';
 
 export interface RouteAnalysisModalProps {
   payload?: Record<string, unknown>;
@@ -24,10 +34,7 @@ interface WaterfallBar {
 }
 
 function WaterfallChart({ bars }: { bars: WaterfallBar[] }) {
-  const maxAbs = Math.max(
-    1000,
-    ...bars.map((b) => Math.abs(b.value)),
-  );
+  const maxAbs = Math.max(1000, ...bars.map((b) => Math.abs(b.value)));
   const w = 520;
   const h = 230;
   const padL = 8;
@@ -50,16 +57,7 @@ function WaterfallChart({ bars }: { bars: WaterfallBar[] }) {
       role="img"
       aria-label="Route profitability waterfall chart"
     >
-      {/* Zero baseline */}
-      <line
-        x1={padL}
-        y1={zeroY}
-        x2={w - padR}
-        y2={zeroY}
-        stroke="var(--border-strong)"
-        strokeWidth={1}
-      />
-
+      <line x1={padL} y1={zeroY} x2={w - padR} y2={zeroY} stroke="var(--border-strong)" strokeWidth={1} />
       {bars.map((b, i) => {
         const cx = padL + i * step + step / 2;
         const x = cx - bw / 2;
@@ -77,24 +75,9 @@ function WaterfallChart({ bars }: { bars: WaterfallBar[] }) {
         return (
           <g key={b.label}>
             {b.kind === 'net' && (
-              <rect
-                x={x - 3}
-                y={padT - 6}
-                width={bw + 6}
-                height={plotH + 10}
-                fill="var(--accent-soft)"
-                rx={3}
-              />
+              <rect x={x - 3} y={padT - 6} width={bw + 6} height={plotH + 10} fill="var(--accent-soft)" rx={3} />
             )}
-            <rect
-              x={x}
-              y={y}
-              width={bw}
-              height={barH}
-              rx={2}
-              fill={fill}
-              opacity={b.kind === 'net' ? 1 : 0.88}
-            />
+            <rect x={x} y={y} width={bw} height={barH} rx={2} fill={fill} opacity={b.kind === 'net' ? 1 : 0.88} />
             <text
               x={cx}
               y={Math.min(h - padB + 4, Math.max(11, textY))}
@@ -133,6 +116,7 @@ export function RouteAnalysisModal({ payload, onClose }: RouteAnalysisModalProps
   const routePreview = useSimStore((s) => s.routePreview);
   const requestRouteAnalysis = useSimStore((s) => s.requestRouteAnalysis);
   const previewRoute = useSimStore((s) => s.previewRoute);
+  const setRmPolicy = useSimStore((s) => s.setRmPolicy);
   const openModal = useSimStore((s) => s.openModal);
   const closeRoute = useSimStore((s) => s.closeRoute);
 
@@ -173,6 +157,7 @@ export function RouteAnalysisModal({ payload, onClose }: RouteAnalysisModalProps
 
   const fromAp = AIRPORT_MAP[route.from];
   const toAp = AIRPORT_MAP[route.to];
+  const hsr = getHsrCorridor(route.from, route.to);
   const st: Partial<RouteDayStats> = route.lastDayStats || {};
   const hasActive = (st.capacity || 0) > 0 || (st.cargoTonCap || 0) > 0;
 
@@ -194,7 +179,8 @@ export function RouteAnalysisModal({ payload, onClose }: RouteAnalysisModalProps
   const cargoRev = data.cargoRev ?? 0;
   const ancRev = (hasActive ? st.ancillaryRev : estBd.ancRev) ?? 0;
   const fuelCost = data.fuelCost ?? 0;
-  const airportCost = (data.airportCost ?? 0) + (data.atcCost ?? 0) + (data.deicingCost ?? 0) + (data.curfewCost ?? 0);
+  const airportCost =
+    (data.airportCost ?? 0) + (data.atcCost ?? 0) + (data.deicingCost ?? 0) + (data.curfewCost ?? 0);
   const crewCost = data.crewCost ?? 0;
   const maintCost = data.maintCost ?? 0;
   const amenityCost = data.amenityCost ?? 0;
@@ -220,19 +206,16 @@ export function RouteAnalysisModal({ payload, onClose }: RouteAnalysisModalProps
     (b) => b.kind === 'net' || Math.abs(b.value) > 0 || [t('wfEcoRev'), t('wfFuel'), t('wfAirport')].includes(b.label),
   );
 
-  // Class load breakdown
   const ecoPax = hasActive ? (st.ecoPax ?? 0) : (estBd.ecoPax ?? 0);
   const bizPax = hasActive ? (st.bizPax ?? 0) : (estBd.bizPax ?? 0);
   const firstPax = hasActive ? (st.firstPax ?? 0) : (estBd.firstPax ?? 0);
   const paxTotal = Math.max(0, ecoPax + bizPax + firstPax);
 
-  // Transfer feed & segment mix
   const bP = st.bizSegPax ?? 0;
   const tP = st.tourSegPax ?? 0;
   const cP = st.connectPax ?? 0;
   const segTot = Math.max(1, bP + tP + cP);
 
-  // Rivals on this corridor from worker analysis OR preview
   const analysisPayload =
     routeAnalysis && routeAnalysis.routeId === route.id ? routeAnalysis.analysis : null;
   const rivals: RivalOnPair[] =
@@ -240,18 +223,29 @@ export function RouteAnalysisModal({ payload, onClose }: RouteAnalysisModalProps
     freshEst?.rivals ??
     routePreview?.preview?.rivals ??
     [];
+  const leakage: MarketLeakageBreakdown | null =
+    (analysisPayload?.leakage as MarketLeakageBreakdown | null | undefined) ??
+    st.leakage ??
+    null;
 
-  // Hub transfer feed summary from gameState.lastHubTransfers if present
+  const rmPolicy: RmPolicy = route.rmPolicy ?? 'balanced';
+  const overbookingPct: OverbookingPct = route.overbookingPct ?? 0;
+  const rmEffects = computeRmPolicyEffects(
+    rmPolicy,
+    overbookingPct,
+    st.capacity || 180,
+    paxTotal || freshEst?.breakdown.pax || 140,
+    route.fares.eco,
+  );
+
   const hubTransfersFrom = gameState?.lastHubTransfers?.[route.from] ?? 0;
   const hubTransfersTo = gameState?.lastHubTransfers?.[route.to] ?? 0;
 
-  // Player avg fare index relative to reference
   const refFares = freshEst?.refFares;
   const playerPriceRatio = refFares
     ? Math.round((route.fares.eco / Math.max(1, refFares.eco)) * 100)
     : 100;
 
-  // Diagnostics chips
   const diags: Array<{ key: string; label: string; kind: string }> = [];
   if (netProfit < 0) {
     if (actualLF < breakEvenLF) diags.push({ key: 'lf', label: t('diagLowLF'), kind: 'amber' });
@@ -273,11 +267,35 @@ export function RouteAnalysisModal({ payload, onClose }: RouteAnalysisModalProps
           {!hasActive && (
             <span className="tag amber">{lang === 'tr' ? 'Tahmini Model' : 'Projected'}</span>
           )}
+          {hsr && (
+            <span className="tag amber mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+              <TrainFront size={11} />
+              HSR {Math.floor(hsr.railMinutes / 60)}h{hsr.railMinutes % 60}m
+            </span>
+          )}
         </h3>
         <button type="button" className="icon-btn" onClick={onClose} title={t('close')} aria-label={t('close')}>
           <X size={15} />
         </button>
       </div>
+
+      {/* HSR Competition Warning */}
+      {hsr && (
+        <div className="warn-strip small" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <TrainFront size={14} style={{ flexShrink: 0 }} />
+            <span>
+              {lang === 'tr'
+                ? `Hızlı Tren (YHT/HSR) Rekabeti aktif — tren ${Math.floor(hsr.railMinutes / 60)}sa ${hsr.railMinutes % 60}dk`
+                : `High-Speed Rail competing on corridor — ${Math.floor(hsr.railMinutes / 60)}h ${hsr.railMinutes % 60}m`}
+            </span>
+          </span>
+          <span className="row-gap mono">
+            <span className="tag amber">${hsr.railFareUsd}</span>
+            <span className="tag">{hsr.railFreqPerDay}x/{t('dayLabel')}</span>
+          </span>
+        </div>
+      )}
 
       {/* Top KPI strip */}
       <div className="skip-kpi-grid mono">
@@ -307,6 +325,75 @@ export function RouteAnalysisModal({ payload, onClose }: RouteAnalysisModalProps
         <div className="kpi">
           <span className="lbl">{t('otp')}</span>
           <b>{st.otpPct ?? 95}%</b>
+        </div>
+      </div>
+
+      {/* Market Capture & Leakage Diagnostic Panel */}
+      {leakage && <MarketLeakagePanel leakage={leakage} />}
+
+      {/* Booking-Curve RM Policy & Overbooking Inline Controls */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: '1.35fr 1fr',
+          gap: 8,
+          background: 'var(--bg-subtle)',
+          border: '1px solid var(--border)',
+          borderRadius: 5,
+          padding: '7px 10px',
+          alignItems: 'center',
+        }}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+          <span className="cfg-lbl">
+            {lang === 'tr' ? 'Rezervasyon Eğrisi (RM Politikası)' : 'Booking-Curve RM Policy'}
+          </span>
+          <div className="seg-switch compact full">
+            {(
+              [
+                { id: 'yield', label: lang === 'tr' ? 'Getiri' : 'Yield' },
+                { id: 'balanced', label: lang === 'tr' ? 'Dengeli' : 'Balanced' },
+                { id: 'load', label: lang === 'tr' ? 'Doluluk' : 'Load' },
+              ] as Array<{ id: RmPolicy; label: string }>
+            ).map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className={rmPolicy === p.id ? 'active' : ''}
+                onClick={() => setRmPolicy(route.id, p.id, overbookingPct)}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+          <span className="cfg-lbl">
+            {lang === 'tr' ? 'Aşırı Satış (Overbooking)' : 'Overbooking'}
+          </span>
+          <div className="seg-switch compact full">
+            {([0, 2, 5] as OverbookingPct[]).map((pct) => (
+              <button
+                key={pct}
+                type="button"
+                className={overbookingPct === pct ? 'active' : ''}
+                onClick={() => setRmPolicy(route.id, rmPolicy, pct)}
+              >
+                {pct}%
+              </button>
+            ))}
+          </div>
+        </div>
+        <div
+          className="mono small muted"
+          style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}
+        >
+          <span>
+            Yield <b>×{rmEffects.yieldMult.toFixed(2)}</b> · Demand <b>×{rmEffects.demandMult.toFixed(2)}</b>
+          </span>
+          <span className={rmEffects.deniedBoardingCompUsd > 0 ? 'amber-txt' : ''}>
+            DB Risk: <b>{fmtCompactMoney(rmEffects.deniedBoardingCompUsd)}/d</b>
+          </span>
         </div>
       </div>
 
@@ -356,27 +443,16 @@ export function RouteAnalysisModal({ payload, onClose }: RouteAnalysisModalProps
           )}
         </div>
         <div className="fare-mini mono" style={{ justifyContent: 'space-between' }}>
-          <span>
-            E: <b>{fmtNum(ecoPax)}</b>
-          </span>
-          <span>
-            B: <b>{fmtNum(bizPax)}</b>
-          </span>
-          <span>
-            F: <b>{fmtNum(firstPax)}</b>
-          </span>
-          <span>
-            {lang === 'tr' ? 'Toplam' : 'Total'}: <b>{fmtNum(paxTotal)} pax</b>
-          </span>
+          <span>E: <b>{fmtNum(ecoPax)}</b></span>
+          <span>B: <b>{fmtNum(bizPax)}</b></span>
+          <span>F: <b>{fmtNum(firstPax)}</b></span>
+          <span>{lang === 'tr' ? 'Toplam' : 'Total'}: <b>{fmtNum(paxTotal)} pax</b></span>
           {(st.cargoTonCarried ?? 0) > 0 && (
-            <span className="tag cargo">
-              {(st.cargoTonCarried ?? 0).toFixed(1)}t {t('catCargo')}
-            </span>
+            <span className="tag cargo">{(st.cargoTonCarried ?? 0).toFixed(1)}t {t('catCargo')}</span>
           )}
         </div>
       </div>
 
-      {/* Diagnostic tags */}
       {diags.length > 0 && (
         <div className="diag-row">
           {diags.map((d) => (
@@ -388,14 +464,11 @@ export function RouteAnalysisModal({ payload, onClose }: RouteAnalysisModalProps
         </div>
       )}
 
-      {/* Cost / Revenue SVG Waterfall */}
       <div className="wf-wrap">
         <WaterfallChart bars={waterfallBars} />
       </div>
 
-      {/* Rival Price Comparison + Transfer Feed Breakdown */}
       <div className="skip-charts-grid">
-        {/* Rival Comparison */}
         <div className="sc-box">
           <div className="card-title" style={{ display: 'flex', justifyContent: 'space-between' }}>
             <span>{t('rivalsOnRoute')}</span>
@@ -429,7 +502,6 @@ export function RouteAnalysisModal({ payload, onClose }: RouteAnalysisModalProps
           )}
         </div>
 
-        {/* Transfer Feed Breakdown */}
         <div className="sc-box">
           <div className="card-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
             <GitBranch size={12} />

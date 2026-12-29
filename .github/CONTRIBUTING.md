@@ -9,61 +9,63 @@ By participating in this project, you agree to abide by our [Code of Conduct](CO
 - **Bug reports** — Report gameplay issues, UI glitches, economic anomalies, or save/load bugs using the [Bug Report template](https://github.com/Saricik/skyline-airline-sim/issues/new?template=bug_report.yml).
 - **Feature requests** — Suggest new aviation mechanics, aircraft models, or workflow improvements using the [Feature Request template](https://github.com/Saricik/skyline-airline-sim/issues/new?template=feature_request.yml).
 - **Accessibility improvements** — Report barriers using the [Accessibility Barrier template](https://github.com/Saricik/skyline-airline-sim/issues/new?template=accessibility_report.yml) and review our [Accessibility statement](ACCESSIBILITY.md).
-- **Localization (`EN | TR`)** — Improve English or Turkish copy and formatting in `js/i18n.js`.
-- **Balance & data accuracy** — Suggest realistic tweaks to airport metadata, aircraft specs, engine options, or airline economics.
-- **Code & documentation PRs** — Fix bugs, improve performance, or polish documentation.
+- **Localization (`EN | TR`)** — Improve English or Turkish copy and formatting in `src/i18n/i18n.ts`.
+- **Balance, data accuracy & mod packs** — Suggest realistic tweaks to airport metadata, aircraft specs, engine packages, HSR corridors, or community JSON mod packs (`src/mods/modLoader.ts`).
+- **Code & documentation PRs** — Fix bugs, improve performance, add tests, or polish documentation.
 
 ## Local Development Setup
 
-SkyLine is a **zero-build static web app** with no package manager, bundler, backend, or required API keys.
+SkyLine is a **100% static client-side web app** built with **TypeScript, React 19, Vite 6, MapLibre GL v5, deck.gl, Web Workers, and PWA Service Worker** — no backend server or API keys required.
 
 ```bash
 git clone https://github.com/Saricik/skyline-airline-sim.git
 cd skyline-airline-sim
-python3 -m http.server 8080
+npm install
+npm run dev
 ```
 
-Open `http://localhost:8080` in your browser. Opening `index.html` directly via `file://` also works offline.
+Open the local URL printed by Vite in your browser. Offline play is supported via the built-in PWA Service Worker in production builds (`npm run build && npm run preview`).
 
-## Codebase Overview
+## Architecture Overview
 
-All runtime modules attach to the shared `window.FL` namespace and load as deferred scripts from `index.html`:
-
-| File | Responsibility |
+| Path | Responsibility |
 | :--- | :--- |
-| `index.html` | App shell, overlays, modals, and deferred script loader |
-| `styles.css` | Light Atlas & Dark Slate CSS variables and responsive layout |
-| `js/main.js` | Application bootstrap, map callbacks, and `requestAnimationFrame` loop |
-| `js/sim.js` | Core aviation economics, scheduling, AI rivals, events, milestones, and `localStorage` saves |
-| `js/ui.js` | Startup wizard, HUD, drawers, modals, FIDS board, and planners |
-| `js/mapRenderer.js` | HTML5 Canvas map renderer, great-circle arcs, live flights, and optional raster tiles |
-| `js/data.js` | Aircraft types, engine packages, directors, wave banks, FFP tiers, currencies, crises, and rivals |
-| `js/airportsData.js` | 5,233 OurAirports records and traffic metadata |
-| `js/worldGeo.js` | Embedded Natural Earth 1:50m country polygons for offline rendering |
-| `js/aircraftArt.js` | Procedural SVG side-profiles for passenger airliners and freighters |
-| `js/geo.js` | Spherical distance, projection, and great-circle interpolation helpers |
-| `js/i18n.js` | Full `EN \| TR` localization strings and value formatters |
-| `js/audio.js` | Optional Web Audio sound effects with mute toggle |
+| `src/data/` | Static datasets (5,233 airports, lazy Natural Earth GeoJSON, 209 aircraft, 53 engines, 3-tier ecosystem seeder, HSR/slot metadata, historical eras) |
+| `src/sim/` | Pure TypeScript simulation kernels, O(1) `SimIndexes`, economics, physics, rotations, MRO, accounting, alliances, contracts, cargo, airspace & IndexedDB persistence |
+| `src/worker/` | Dedicated module Web Worker (`sim.worker.ts`), strict protocol (`protocol.ts`), and typed client wrapper (`workerClient.ts`) |
+| `src/map/` | MapLibre GL v5 (2D Atlas ↔ 3D Globe), deck.gl GPU layers, Mobile Auto-LOD, and two-tap touch route drawing |
+| `src/store/` | Zustand store (`useSimStore.ts`) with isolated clock slice and non-reactive flight buffer registries |
+| `src/ui/` | React HUD, Command Palette, Crisis Inbox, inspectors, SVG charts, virtualized drawers, and deep modals |
+| `src/art/` | Parameterized SVG aircraft profiles & multi-class/double-deck/freighter seatmaps |
+| `src/audio/` | Procedural Web Audio SFX & opt-in ambience engine |
+| `src/i18n/` | Full `EN \| TR` localization dictionary & formatters |
+| `src/mods/` | Runtime-validated JSON Mod Pack & Cabin Preset loader |
+| `tests/` | Vitest architecture, data parity, simulation parity, telemetry, persistence, Phase 2 & Phase 3 test suites |
 
 ## Contribution Guidelines
 
-1. **Stay zero-build & dependency-free.** Do not introduce bundlers, build steps, frameworks, or required external API keys.
+1. **Respect hard architectural invariants:**
+   - `src/sim/*`, `src/data/*`, and `src/worker/*` must **never** import `react` or `react-dom` or reference legacy `window.FL`.
+   - High-frequency aircraft movement (`Float32Array` flight buffers) must stay outside React/Zustand state.
+   - Keep zero-backend static GitHub Pages compatibility (`base: './'`, URL-based module Web Workers).
 2. **Keep changes focused.** One bug fix, feature, or documentation improvement per pull request makes review faster.
-3. **Update both languages.** Whenever you add or modify visible UI text, update both `en` and `tr` entries in `js/i18n.js`.
-4. **Verify both themes.** Confirm UI changes look crisp and maintain readable contrast in both **Light Atlas** and **Dark Slate** (`styles.css` custom properties).
-5. **Preserve offline & save compatibility.** Keep the embedded Natural Earth vector fallback (`js/worldGeo.js`) working without network access, and avoid breaking existing `localStorage` saves when editing `js/sim.js`.
-6. **Syntax-check all scripts before pushing:**
+3. **Update both languages.** Whenever you add or modify visible UI text, update both `en` and `tr` entries in `src/i18n/i18n.ts`.
+4. **Verify both themes and mobile ergonomics.** Confirm changes look crisp in both **Light Atlas** and **Dark Slate** and work cleanly with touch/mobile viewports (`<= 768px`, `100dvh`, safe-area insets).
+5. **Preserve save & offline compatibility.** Keep IndexedDB multi-slot saves, legacy v3 `localStorage` migration, and the offline Natural Earth fallback working without network access.
+6. **Run required checks before opening a PR:**
 
    ```bash
-   for f in js/*.js; do node --check "$f"; done
+   npm run typecheck   # Must report 0 TypeScript errors
+   npm test            # All Vitest suites must pass
+   npm run build       # Must produce a clean production dist/ & PWA SW
    ```
 
-7. **Test in a browser.** Reload the app over your local server, exercise your change, and check that the browser console shows zero uncaught errors.
+7. **Test in a browser.** Check both desktop and mobile viewports and confirm zero uncaught console errors.
 
 ## Pull Request Process
 
 1. Fork the repository or create a branch off `main` (e.g., `feat/short-name`, `fix/short-name`, `docs/short-name`).
-2. Make your changes and run the verification checks above.
+2. Make your changes and run `npm run typecheck`, `npm test`, and `npm run build`.
 3. Open a pull request against `main` and fill out the [Pull Request Template](PULL_REQUEST_TEMPLATE.md).
 4. For visual or layout changes, include before/after screenshots covering **Light Atlas** and **Dark Slate**.
 
