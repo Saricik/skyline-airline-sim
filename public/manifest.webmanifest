@@ -2,7 +2,7 @@
   "id": "./",
   "name": "SkyLine — Airline Operations Simulator",
   "short_name": "SkyLine",
-  "description": "Airline management and operations simulator with 5,233 real-world airports, 50 aircraft types, 24 engine packages, and AI rivals.",
+  "description": "Living-world airline operations simulator with 5,233 real-world airports, 209 aircraft variants, 53 engine packages, 454 AI airlines, and 2D/3D WebGL Globe.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

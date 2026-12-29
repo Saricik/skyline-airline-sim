@@ -32,19 +32,20 @@ body:
     attributes:
       label: Affected Area
       options:
-        - World Map & Routes
-        - Fleet & Cabins
-        - Operations & Scheduling
-        - Finance & Market
-        - AI Rivals & Events
-        - UI / Themes / Localization
-        - Save Data / localStorage
+        - World Map / 3D Globe & Routes
+        - Fleet, Cabins & P2F
+        - Operations, Slots & Gantt
+        - Finance, Leases & Market
+        - Living World AI, Alliances & Contracts
+        - Historical Eras & JSON Mod Packs
+        - UI / Mobile Touch / Themes / Localization
+        - Save Data / IndexedDB / PWA Offline
         - Other
   - type: input
     id: browser
     attributes:
       label: Browser & OS
-      placeholder: e.g., Chrome 131 on Windows 11, Firefox on Linux
+      placeholder: e.g., Chrome 131 on Windows 11, Safari on iOS, Chrome on Android
   - type: dropdown
     id: theme_lang
     attributes:

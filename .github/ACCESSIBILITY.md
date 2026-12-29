@@ -2,42 +2,43 @@
 
 ## Accessibility Commitment
 
-We want **SkyLine — Airline Operations Simulator** to be clear, readable, and usable by as many players as possible. Accessibility is an ongoing effort: this document records what SkyLine supports today, its current limitations, and how to report barriers you encounter.
+We want **SkyLine — Airline Operations Simulator** to be clear, readable, and usable across desktop, tablet, and mobile devices by as many players as possible. Accessibility is an ongoing effort: this document records what SkyLine supports today, its current limitations, and how to report barriers you encounter.
 
 > Note: SkyLine has not undergone a formal third-party WCAG audit, so this page does not claim full WCAG conformance.
 
 ## Current Accessibility Support
 
-- **Dual themes:** switch anytime between **Light Atlas** and **Dark Slate** themes powered by CSS custom properties in `styles.css`.
-- **Bilingual localization:** full **English** and **Turkish** (`EN | TR`) interface with monospace numeric formatting for financial and operational metrics.
-- **Semantic page landmarks:** uses native `<header>`, `<main>`, `<nav>`, `<aside>`, and `<footer>` landmarks in `index.html`.
-- **Decorative icons hidden from assistive tech:** UI SVG icons rendered via `js/ui.js` carry `aria-hidden="true"`.
-- **No audio-only cues:** Web Audio sound effects in `js/audio.js` are optional, paired with visual feedback, and include a persistent mute toggle saved in `localStorage`.
-- **Offline resilience:** built-in Natural Earth 1:50m vector map rendering works without external tile services.
+- **Dual high-contrast themes:** switch anytime between **Light Atlas** and **Dark Slate** themes powered by CSS design tokens in `src/styles/tokens.css` and `src/styles/app.css`.
+- **Full bilingual localization:** **English** and **Turkish** (`EN | TR`, 751 keys per language in `src/i18n/i18n.ts`) with tabular monospace numeric formatting for financial and operational metrics.
+- **Desktop & mobile touch ergonomics:** responsive layout supporting desktop (`1280×720+`) and mobile phones (`390×844+`) with `100dvh` safe-area insets, an 8-tab bottom navigation bar, 3-snap swipeable bottom sheets, **Two-Tap Touch Route Drawing** (no `Shift + Drag` or hover required), and enlarged coarse-pointer touch targets (`@media (pointer: coarse)`).
+- **Keyboard shortcuts & Command Palette:** desktop hotkeys (`Space` pause, `1–4` speed, `G` 2D/3D Globe, `D` draw route, `F` FIDS, `/` or `Ctrl+K` global airport/route/command search, `Esc` close modal/palette).
+- **Semantic landmarks & non-destructive dialogs:** uses native `<header>`, `<main>`, `<nav>`, `<aside>`, `<footer>`, `role="dialog"` + `aria-modal="true"` modals, and an independent Crisis Inbox that never unmounts active dialog work.
+- **No audio-only cues:** procedural Web Audio sound effects and opt-in (default off) terminal/cockpit ambience in `src/audio/soundEngine.ts` have independent volume/mute controls and are always paired with visual feedback.
+- **Offline & no-WebGL resilience:** installable offline PWA Service Worker with automatic 2D Natural Earth Canvas fallback (`src/map/MapViewport.tsx`) when WebGL is disabled or unavailable.
 
 ## Supported Environments
 
-SkyLine is designed primarily for modern desktop browsers at viewports of **`1280×720` and above**:
+SkyLine is tested on modern desktop and mobile browsers:
 
-- Google Chrome / Chromium (latest)
-- Mozilla Firefox (latest)
-- Microsoft Edge (latest)
-- Apple Safari (latest)
+- Google Chrome / Chromium (Desktop & Android)
+- Mozilla Firefox (Desktop)
+- Microsoft Edge (Desktop)
+- Apple Safari (macOS & iOS / iPadOS)
 
 ## Known Limitations
 
 We are aware of the following barriers in the current version:
 
-- **Interactive map canvas:** the world map (`<canvas id="world-map">`) relies on pointer interactions (drag to pan, scroll to zoom, click markers/flights, `Shift + Drag` to draw routes) and does not yet provide complete keyboard-only equivalents.
-- **Screen-reader announcements & focus management:** dynamic drawers, modals, and live simulation updates do not yet include full ARIA live regions, modal focus trapping, or consistent `:focus-visible` outlines across every control.
-- **Reduced motion:** the `prefers-reduced-motion` media query is not yet wired to pause or slow continuous map/aircraft animations.
-- **Mobile & narrow viewports:** the layout is desktop-first; compact mobile screens have limited usability.
+- **Interactive WebGL map & 3D Globe:** the MapLibre GL / `deck.gl` canvas still relies primarily on pointer/touch gestures for map exploration and does not yet offer full screen-reader spatial navigation (though airports, routes, and actions can be searched and opened via the `Ctrl+K` Command Palette and data grids).
+- **Screen-reader live regions & modal focus trapping:** dynamic simulation notifications, virtualized tables (`@tanstack/react-virtual`), and modals do not yet implement full `aria-live` politeness regions or strict focus trapping across every dialog.
+- **Reduced motion:** `prefers-reduced-motion` is not yet wired to automatically disable live aircraft movement or globe camera transitions (players can pause the clock with `Space` or switch LOD to `Low`).
 
 ## Contributor Expectations
 
 When contributing UI changes or pull requests, please:
 
 - Maintain legible contrast in both **Light Atlas** and **Dark Slate** themes.
+- Test both desktop (`1280×800`) and mobile (`390×844`) viewports so no controls clip or require hover/keyboard modifiers.
 - Prefer semantic native controls (`<button>`, `<input>`, `<label>`) over clickable `<div>` elements.
 - Mark purely decorative SVGs with `aria-hidden="true"` and provide clear text or `title`/`aria-label` names for icon-only buttons.
 - Do not communicate status or warnings through color alone — pair color indicators with text labels or symbols.
@@ -47,4 +48,4 @@ When contributing UI changes or pull requests, please:
 If you encounter an accessibility barrier while playing SkyLine or reading this repository:
 
 - Open an issue using the [Accessibility Barrier template](https://github.com/Saricik/skyline-airline-sim/issues/new?template=accessibility_report.yml) (automatically tagged `accessibility`).
-- Include your browser, operating system, any assistive technology used, and a brief description of the barrier so we can prioritize improvements.
+- Include your browser, operating system, device/viewport size, any assistive technology used, and a brief description of the barrier so we can prioritize improvements.
