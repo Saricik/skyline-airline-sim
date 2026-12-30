@@ -1,19 +1,19 @@
 /**
- * Primary MapLibre GL JS v5 (2D Mercator Atlas <-> 3D Globe) + deck.gl interleaved
- * MapLibreOverlay viewport.
+ * Primary MapLibre GL JS v5 (2D Mercator Atlas <-> 3D Globe) viewport rendered
+ * with 100% NATIVE MapLibre GL layers for rock-solid 2D & 3D Globe fidelity.
  *
  * Hard Architectural Invariants:
  * - Invariant 1: High-frequency flight telemetry streams via `subscribeFlightBuffer`
- *   directly into `overlay.setProps({ layers })` with ZERO 60Hz React/Zustand re-renders.
- * - Invariant 3: Zero-API-key basemaps + lazy Natural Earth GeoJSON offline fallback.
+ *   and `subscribeRivalFlightBuffer` directly into `GeoJSONSource.setData(...)`
+ *   with ZERO 60Hz React/Zustand re-renders.
+ * - Invariant 3: Zero-API-key basemaps (default lush green World_Physical_Map terrain)
+ *   + lazy Natural Earth GeoJSON offline fallback & crisp country borders.
  * - Invariant 4: Mobile Auto-LOD, DPR clamping (<=2.0 / <=1.5 low), On-Demand Idle Sleep
  *   when paused, webglcontextlost/restored recovery, and Two-Tap Touch Route Drawing.
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import maplibregl, { type Map as MapLibreMap, type ProjectionSpecification } from 'maplibre-gl';
-import { MapboxOverlay } from '@deck.gl/mapbox';
-import type { Layer } from '@deck.gl/core';
+import maplibregl, { type Map as MapLibreMap } from 'maplibre-gl';
 import { AIRPORT_MAP, AIRPORTS } from '../data/worldData';
 import type { AirspaceRestrictionZone } from '../sim/airspace';
 import { RIVAL_FLIGHT_BUFFER_STRIDE } from '../sim/ecosystem';
@@ -32,6 +32,7 @@ import {
   buildMapLibreStyle,
   getMapPalette,
   loadOfflineCountriesGeoJson,
+  resolvePaletteKey,
   type OfflineCountriesFeatureCollection,
 } from './mapStyles';
 import {
@@ -40,13 +41,27 @@ import {
   clampDevicePixelRatio,
   resolveLodProfile,
 } from './mobileLod';
-import { buildAirportLayers } from './layers/AirportLayer';
-import { buildAirspaceLayers } from './layers/AirspaceLayer';
-import { buildCatchmentLayers } from './layers/CatchmentLayer';
-import { buildLiveFlightLayer } from './layers/LiveFlightLayer';
-import { buildOverlayLayers } from './layers/OverlayLayers';
-import { buildRivalTrafficLayer } from './layers/RivalTrafficLayer';
-import { buildRouteArcLayers } from './layers/RouteArcLayer';
+import {
+  EMPTY_FC,
+  LYR,
+  SRC,
+  applyGlobeAtmosphere,
+  buildAirportsGeoJson,
+  buildAirspaceGeoJson,
+  buildDemandHalosGeoJson,
+  buildHsrGeoJson,
+  buildPlayerRoutesGeoJson,
+  buildPreviewRouteGeoJson,
+  buildRangeGeoJson,
+  buildRivalRoutesGeoJson,
+  buildTerminatorGeoJson,
+  buildWeatherGeoJson,
+  ensureOverlayLayers,
+  setGeoJsonSource,
+  syncDynamicFilters,
+  updateLiveFlightsSource,
+  updateRivalFlightsSource,
+} from './nativeLayers';
 
 export interface MapViewportProps {
   /** Optional custom range preview distance (km) when inspecting/selecting an aircraft. */
@@ -79,6 +94,80 @@ const DEFAULT_CLOCK = {
   paused: true,
 };
 
+const RIVAL_UPDATE_MIN_MS = 125; // ~8 Hz cap keeps 800-2000 ambient planes silky smooth
+const CURSOR_COORDS_MIN_MS = 65;
+
+interface PickedAirport {
+  code: string;
+  distSq: number;
+  priority: number;
+}
+
+function pickBestAirport(
+  map: MapLibreMap,
+  x: number,
+  y: number,
+  halfBoxPx: number,
+): string | null {
+  const layers: string[] = [];
+  if (map.getLayer(LYR.airportsHit)) layers.push(LYR.airportsHit);
+  if (map.getLayer(LYR.airportsCircles)) layers.push(LYR.airportsCircles);
+  if (layers.length === 0) return null;
+
+  let feats: maplibregl.MapGeoJSONFeature[];
+  try {
+    feats = map.queryRenderedFeatures(
+      [
+        [x - halfBoxPx, y - halfBoxPx],
+        [x + halfBoxPx, y + halfBoxPx],
+      ],
+      { layers },
+    );
+  } catch {
+    return null;
+  }
+  if (!feats.length) return null;
+
+  const seen = new Map<string, PickedAirport>();
+  for (let i = 0; i < feats.length; i++) {
+    const f = feats[i];
+    const props = f.properties as { code?: string; priority?: number } | undefined;
+    const code = props?.code;
+    if (!code || seen.has(code)) continue;
+    let distSq = 0;
+    if (f.geometry.type === 'Point') {
+      const [lon, lat] = f.geometry.coordinates as [number, number];
+      try {
+        const pt = map.project([lon, lat]);
+        const dx = pt.x - x;
+        const dy = pt.y - y;
+        distSq = dx * dx + dy * dy;
+      } catch {
+        distSq = 0;
+      }
+    }
+    seen.set(code, {
+      code,
+      distSq,
+      priority: Number(props?.priority ?? 0),
+    });
+  }
+
+  let best: PickedAirport | null = null;
+  for (const cand of seen.values()) {
+    if (!best) {
+      best = cand;
+      continue;
+    }
+    // Prefer markedly closer screen marker; within 6px prefer higher-priority hub/served airport
+    const diff = Math.sqrt(cand.distSq) - Math.sqrt(best.distSq);
+    if (diff < -6 || (Math.abs(diff) <= 6 && cand.priority > best.priority)) {
+      best = cand;
+    }
+  }
+  return best ? best.code : null;
+}
+
 export const MapViewport: React.FC<MapViewportProps> = ({
   rangePreviewKm = null,
   onConfirmRoutePair,
@@ -86,17 +175,14 @@ export const MapViewport: React.FC<MapViewportProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const fallbackCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
-  const overlayRef = useRef<MapboxOverlay | null>(null);
   const sleepRef = useRef<IdleSleepController | null>(null);
   const offlineGeoRef = useRef<OfflineCountriesFeatureCollection | null>(null);
-  const flightVersionRef = useRef(0);
-  const rivalFlightVersionRef = useRef(0);
-  const staticLayersRef = useRef<Layer[]>([]);
-  const lastZoomRef = useRef(DEFAULT_ZOOM);
-  const lastFocusNonceRef = useRef<number | null>(null);
   const styleAppliedKeyRef = useRef<string | null>(null);
+  const styleLoadedRef = useRef(false);
+  const lastFocusNonceRef = useRef<number | null>(null);
+  const lastRivalPushRef = useRef(0);
+  const lastCursorPushRef = useRef(0);
 
-  const [zoomBucket, setZoomBucket] = useState<number>(DEFAULT_ZOOM);
   const [offlineReady, setOfflineReady] = useState(false);
   const [offlineOnly, setOfflineOnly] = useState(
     () => typeof navigator !== 'undefined' && navigator.onLine === false,
@@ -120,8 +206,7 @@ export const MapViewport: React.FC<MapViewportProps> = ({
   const trackFlight = useSimStore((s) => s.trackFlight);
   const setDrawOriginCode = useSimStore((s) => s.setDrawOriginCode);
   const toggleDrawMode = useSimStore((s) => s.toggleDrawMode);
-  const setRouteBuilder = useSimStore((s) => s.setRouteBuilder);
-  const setActiveTab = useSimStore((s) => s.setActiveTab);
+  const openModal = useSimStore((s) => s.openModal);
   const updateMapState = useSimStore((s) => s.updateMapState);
   const setRivalTrafficCap = useSimStore((s) => s.setRivalTrafficCap);
   const worldIntel = useSimStore((s) => s.worldIntel);
@@ -134,7 +219,11 @@ export const MapViewport: React.FC<MapViewportProps> = ({
 
   const isTr = lang === 'tr';
   const lod = useMemo(() => resolveLodProfile(mapState.lodMode), [mapState.lodMode]);
-  const palette = useMemo(() => getMapPalette(theme), [theme]);
+  const paletteKey = useMemo(
+    () => resolvePaletteKey(mapState.style, theme),
+    [mapState.style, theme],
+  );
+  const palette = useMemo(() => getMapPalette(paletteKey), [paletteKey]);
 
   const hubCode = gameState?.airline.hubCode ?? 'IST';
   const routes = gameState?.routes ?? EMPTY_ROUTES;
@@ -152,64 +241,6 @@ export const MapViewport: React.FC<MapViewportProps> = ({
     return set;
   }, [hubCode, routes]);
 
-  // Ref mirroring latest palette/tracking/LOD for non-React 60Hz/10Hz flight buffer callbacks
-  const flightRenderCtxRef = useRef({
-    palette,
-    lod,
-    theme,
-    showRivalTraffic: mapState.layers.rivalTraffic,
-    trackedFlightIndex,
-    trackFlight,
-  });
-  flightRenderCtxRef.current = {
-    palette,
-    lod,
-    theme,
-    showRivalTraffic: mapState.layers.rivalTraffic,
-    trackedFlightIndex,
-    trackFlight,
-  };
-
-  const pushDeckLayers = useCallback(() => {
-    const overlay = overlayRef.current;
-    if (!overlay) return;
-    const ctx = flightRenderCtxRef.current;
-    const nextLayers: Layer[] = [...staticLayersRef.current];
-
-    if (ctx.showRivalTraffic) {
-      const rivalLatest = getLatestRivalFlightBuffer();
-      const rivalLayer = buildRivalTrafficLayer({
-        data: {
-          buffer: rivalLatest.buffer,
-          count: rivalLatest.count,
-          version: rivalFlightVersionRef.current,
-        },
-        palette: ctx.palette,
-        lod: ctx.lod,
-        theme: ctx.theme,
-      });
-      if (rivalLayer) nextLayers.push(rivalLayer);
-    }
-
-    const latest = getLatestFlightBuffer();
-    const flightLayer = buildLiveFlightLayer({
-      data: {
-        buffer: latest.buffer,
-        count: latest.count,
-        version: flightVersionRef.current,
-      },
-      palette: ctx.palette,
-      trackedFlightIndex: ctx.trackedFlightIndex,
-      onClickFlightIndex: (idx) => {
-        ctx.trackFlight(null, idx);
-      },
-    });
-    if (flightLayer) nextLayers.push(flightLayer);
-
-    overlay.setProps({ layers: nextLayers });
-  }, []);
-
-  // Build static deck.gl layers whenever data/filter/style/zoom changes (never at 60Hz)
   const effectivePreviewPair = useMemo(() => {
     const origin = mapState.drawOriginCode;
     const dest = drawDestCode ?? hoverDestCode;
@@ -229,7 +260,7 @@ export const MapViewport: React.FC<MapViewportProps> = ({
 
   const handleAirportClick = useCallback(
     (code: string) => {
-      // Two-Tap Touch Route Drawing workflow
+      setTooltip(null);
       if (mapState.drawMode) {
         if (!mapState.drawOriginCode) {
           setDrawOriginCode(code);
@@ -256,9 +287,9 @@ export const MapViewport: React.FC<MapViewportProps> = ({
     if (onConfirmRoutePair) {
       onConfirmRoutePair(from, to);
     } else {
-      setRouteBuilder({ open: true, from, to });
-      setActiveTab('routes');
+      openModal('routeStudio', { fromCode: from, toCode: to });
     }
+    setTooltip(null);
     setDrawDestCode(null);
     setHoverDestCode(null);
     setDrawOriginCode(null);
@@ -267,18 +298,23 @@ export const MapViewport: React.FC<MapViewportProps> = ({
     mapState.drawOriginCode,
     drawDestCode,
     onConfirmRoutePair,
-    setRouteBuilder,
-    setActiveTab,
+    openModal,
     setDrawOriginCode,
     toggleDrawMode,
   ]);
 
   const handleCancelDraw = useCallback(() => {
+    setTooltip(null);
     setDrawDestCode(null);
     setHoverDestCode(null);
     setDrawOriginCode(null);
     toggleDrawMode(false);
   }, [setDrawOriginCode, toggleDrawMode]);
+
+  // Immediately clear any floating hover tooltip when selection changes (fixes stuck tooltip bug)
+  useEffect(() => {
+    setTooltip(null);
+  }, [selectedAirportCode, selectedRouteId]);
 
   // Clear destination preview when draw mode exits
   useEffect(() => {
@@ -287,6 +323,103 @@ export const MapViewport: React.FC<MapViewportProps> = ({
       setHoverDestCode(null);
     }
   }, [mapState.drawMode]);
+
+  // Track latest interactive callbacks & state in refs so MapLibre event listeners never go stale
+  const latestRef = useRef({
+    palette,
+    paletteKey,
+    projection: mapState.projection,
+    offlineOnly,
+    lod,
+    airportFilter: mapState.airportFilter,
+    showRivalTraffic: mapState.layers.rivalTraffic,
+    drawMode: mapState.drawMode,
+    drawOriginCode: mapState.drawOriginCode,
+    drawDestCode,
+    trackedFlightIndex,
+    handleAirportClick,
+    selectRoute,
+    trackFlight,
+    updateMapState,
+  });
+  latestRef.current = {
+    palette,
+    paletteKey,
+    projection: mapState.projection,
+    offlineOnly,
+    lod,
+    airportFilter: mapState.airportFilter,
+    showRivalTraffic: mapState.layers.rivalTraffic,
+    drawMode: mapState.drawMode,
+    drawOriginCode: mapState.drawOriginCode,
+    drawDestCode,
+    trackedFlightIndex,
+    handleAirportClick,
+    selectRoute,
+    trackFlight,
+    updateMapState,
+  };
+
+  // Keep latest static GeoJSON snapshots in a ref so style reloads re-hydrate immediately
+  const geoDataRef = useRef<{
+    terminator: GeoJSON.FeatureCollection;
+    weather: GeoJSON.FeatureCollection;
+    range: GeoJSON.FeatureCollection;
+    airspaceZones: GeoJSON.FeatureCollection;
+    airspaceHatches: GeoJSON.FeatureCollection;
+    airspaceDetours: GeoJSON.FeatureCollection;
+    demandHalos: GeoJSON.FeatureCollection;
+    hsr: GeoJSON.FeatureCollection;
+    rivalRoutes: GeoJSON.FeatureCollection;
+    playerRoutes: GeoJSON.FeatureCollection;
+    previewRoute: GeoJSON.FeatureCollection;
+    airports: GeoJSON.FeatureCollection;
+  }>({
+    terminator: EMPTY_FC,
+    weather: EMPTY_FC,
+    range: EMPTY_FC,
+    airspaceZones: EMPTY_FC,
+    airspaceHatches: EMPTY_FC,
+    airspaceDetours: EMPTY_FC,
+    demandHalos: EMPTY_FC,
+    hsr: EMPTY_FC,
+    rivalRoutes: EMPTY_FC,
+    playerRoutes: EMPTY_FC,
+    previewRoute: EMPTY_FC,
+    airports: EMPTY_FC,
+  });
+
+  const syncAllSourcesToMap = useCallback((map: MapLibreMap) => {
+    const g = geoDataRef.current;
+    setGeoJsonSource(map, SRC.terminator, g.terminator);
+    setGeoJsonSource(map, SRC.weather, g.weather);
+    setGeoJsonSource(map, SRC.range, g.range);
+    setGeoJsonSource(map, SRC.airspaceZones, g.airspaceZones);
+    setGeoJsonSource(map, SRC.airspaceHatches, g.airspaceHatches);
+    setGeoJsonSource(map, SRC.airspaceDetours, g.airspaceDetours);
+    setGeoJsonSource(map, SRC.demandHalos, g.demandHalos);
+    setGeoJsonSource(map, SRC.hsr, g.hsr);
+    setGeoJsonSource(map, SRC.rivalRoutes, g.rivalRoutes);
+    setGeoJsonSource(map, SRC.playerRoutes, g.playerRoutes);
+    setGeoJsonSource(map, SRC.previewRoute, g.previewRoute);
+    setGeoJsonSource(map, SRC.airports, g.airports);
+
+    const ctx = latestRef.current;
+    const latest = getLatestFlightBuffer();
+    updateLiveFlightsSource(map, latest.buffer, latest.count, ctx.trackedFlightIndex);
+
+    if (ctx.showRivalTraffic) {
+      const rivalLatest = getLatestRivalFlightBuffer();
+      updateRivalFlightsSource(
+        map,
+        rivalLatest.buffer,
+        rivalLatest.count,
+        ctx.lod.maxAmbientRivalPlanes,
+      );
+    } else {
+      setGeoJsonSource(map, SRC.rivalFlights, EMPTY_FC);
+    }
+  }, []);
 
   // Track online/offline transitions for automatic Natural Earth fallback
   useEffect(() => {
@@ -300,7 +433,7 @@ export const MapViewport: React.FC<MapViewportProps> = ({
     };
   }, []);
 
-  // Lazy-load Natural Earth 1:50m offline countries once
+  // Lazy-load Natural Earth 1:50m offline countries & terrain border overlay once
   useEffect(() => {
     let alive = true;
     loadOfflineCountriesGeoJson()
@@ -310,20 +443,19 @@ export const MapViewport: React.FC<MapViewportProps> = ({
         setOfflineReady(true);
       })
       .catch(() => {
-        // Ignore gracefully; ocean background + graticule remain usable
+        // Ocean background + graticule remain usable
       });
     return () => {
       alive = false;
     };
   }, []);
 
-  // Initialize MapLibre GL + deck.gl MapboxOverlay once
+  // Initialize MapLibre GL v5 once (ZERO deck.gl overlay!)
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
 
     let map: MapLibreMap | null = null;
-    let overlay: MapboxOverlay | null = null;
     let detachRecovery: (() => void) | null = null;
     let sleep: IdleSleepController | null = null;
 
@@ -346,19 +478,11 @@ export const MapViewport: React.FC<MapViewportProps> = ({
         attributionControl: false,
         pixelRatio: clampDevicePixelRatio(lod),
         antialias: lod.enableAntialias,
+        localIdeographFontFamily: 'sans-serif',
       } as maplibregl.MapOptions);
       styleAppliedKeyRef.current = initialStyleKey;
-
-      overlay = new MapboxOverlay({
-        interleaved: true,
-        layers: [],
-      });
-
-      map.addControl(overlay as unknown as maplibregl.IControl);
       mapRef.current = map;
-      overlayRef.current = overlay;
     } catch (err) {
-      // Gracefully fall back to 2D Canvas Natural Earth renderer when WebGL is disabled/unavailable
       if (typeof console !== 'undefined') {
         console.warn('[SkyLine Map] WebGL unavailable; activating 2D atlas fallback.', err);
       }
@@ -366,45 +490,180 @@ export const MapViewport: React.FC<MapViewportProps> = ({
       return;
     }
 
-    // On-Demand Idle Sleep Controller
     sleep = new IdleSleepController(() => {
       map?.triggerRepaint();
-      pushDeckLayers();
     });
     sleep.setPaused(paused);
     sleepRef.current = sleep;
 
-    const applyProjection = () => {
-      try {
-        const spec: ProjectionSpecification = {
-          type: mapState.projection === '3d' ? 'globe' : 'mercator',
-        };
-        map?.setProjection(spec);
-      } catch {
-        // Fallback silently on environments without globe projection support
-      }
+    const hydrateStyle = () => {
+      if (!map) return;
+      styleLoadedRef.current = true;
+      const ctx = latestRef.current;
+      applyGlobeAtmosphere(map, ctx.projection, ctx.paletteKey);
+      ensureOverlayLayers(
+        map,
+        ctx.palette,
+        ctx.paletteKey,
+        !ctx.offlineOnly,
+        ctx.lod.showAirportLabelsAtLowZoom,
+        ctx.airportFilter,
+      );
+      syncAllSourcesToMap(map);
+      sleep?.requestRender();
     };
-    map.on('style.load', applyProjection);
+
+    map.on('style.load', hydrateStyle);
 
     map.on('movestart', () => {
       sleep?.setCameraAnimating(true);
+      setTooltip(null);
     });
     map.on('moveend', () => {
       sleep?.setCameraAnimating(false);
-      if (!map) return;
-      const z = map.getZoom();
-      if (Math.abs(z - lastZoomRef.current) >= 0.35) {
-        lastZoomRef.current = z;
-        setZoomBucket(z);
-      }
-    });
-    map.on('mousemove', (e) => {
-      if ((e.originalEvent as PointerEvent).pointerType === 'touch') return;
-      updateMapState({ cursorCoords: { lat: e.lngLat.lat, lon: e.lngLat.lng } });
     });
 
-    // Attach WebGL context loss/restore recovery for iOS Safari / Android Chrome
+    // Rock-solid native click picking on BOTH 2D Mercator & 3D Globe
+    map.on('click', (e) => {
+      if (!map || !styleLoadedRef.current) return;
+      setTooltip(null);
+      const { x, y } = e.point;
+      const ctx = latestRef.current;
+
+      // 1. Airport dot (generous ±12px bounding box around hit + circle layers)
+      const hitAirport = pickBestAirport(map, x, y, 12);
+      if (hitAirport) {
+        ctx.handleAirportClick(hitAirport);
+        return;
+      }
+
+      // 2. Live player aircraft (±10px)
+      if (map.getLayer(LYR.liveFlightsHit)) {
+        try {
+          const flightHits = map.queryRenderedFeatures(
+            [
+              [x - 10, y - 10],
+              [x + 10, y + 10],
+            ],
+            { layers: [LYR.liveFlightsHit] },
+          );
+          if (flightHits.length > 0) {
+            const idx = Number((flightHits[0].properties as { flightIndex?: number })?.flightIndex);
+            if (Number.isFinite(idx)) {
+              ctx.trackFlight(null, idx);
+              return;
+            }
+          }
+        } catch {
+          // Ignore pick errors during style transition
+        }
+      }
+
+      // 3. Player route line (±6px)
+      if (map.getLayer(LYR.playerRoutesHit)) {
+        try {
+          const routeHits = map.queryRenderedFeatures(
+            [
+              [x - 6, y - 6],
+              [x + 6, y + 6],
+            ],
+            { layers: [LYR.playerRoutesHit] },
+          );
+          if (routeHits.length > 0) {
+            const rid = (routeHits[0].properties as { id?: string })?.id;
+            if (rid) {
+              ctx.selectRoute(rid);
+            }
+          }
+        } catch {
+          // Ignore pick errors during style transition
+        }
+      }
+    });
+
+    // Lightweight desktop hover tooltip + cursor state
+    map.on('mousemove', (e) => {
+      if (!map || !styleLoadedRef.current) return;
+      const pe = e.originalEvent as PointerEvent;
+      if (pe.pointerType === 'touch') return;
+
+      const ctx = latestRef.current;
+      const now = performance.now();
+      if (now - lastCursorPushRef.current >= CURSOR_COORDS_MIN_MS) {
+        lastCursorPushRef.current = now;
+        ctx.updateMapState({ cursorCoords: { lat: e.lngLat.lat, lon: e.lngLat.lng } });
+      }
+
+      const { x, y } = e.point;
+      const canvas = map.getCanvas();
+      const hitCode = pickBestAirport(map, x, y, 8);
+      if (hitCode) {
+        const ap = AIRPORT_MAP[hitCode];
+        if (ap) {
+          canvas.style.cursor = 'pointer';
+          if (
+            ctx.drawMode &&
+            ctx.drawOriginCode &&
+            !ctx.drawDestCode &&
+            hitCode !== ctx.drawOriginCode
+          ) {
+            setHoverDestCode(hitCode);
+          }
+          setTooltip({
+            kind: 'airport',
+            label: `${ap.code} · ${ap.city}`,
+            sub: `${ap.name} · ${ap.runwayM}m`,
+            x,
+            y,
+          });
+          return;
+        }
+      }
+
+      if (ctx.drawMode) {
+        setHoverDestCode(null);
+      }
+
+      if (map.getLayer(LYR.playerRoutesHit)) {
+        try {
+          const rHits = map.queryRenderedFeatures(
+            [
+              [x - 5, y - 5],
+              [x + 5, y + 5],
+            ],
+            { layers: [LYR.playerRoutesHit] },
+          );
+          if (rHits.length > 0) {
+            const p = rHits[0].properties as {
+              from?: string;
+              to?: string;
+              distKm?: number;
+              lfPct?: number;
+            };
+            canvas.style.cursor = 'pointer';
+            setTooltip({
+              kind: 'route',
+              label: `${p.from ?? ''} ↔ ${p.to ?? ''}`,
+              sub: `${p.distKm ?? 0} km · LF ${p.lfPct ?? 0}%`,
+              x,
+              y,
+            });
+            return;
+          }
+        } catch {
+          // Ignore pick errors
+        }
+      }
+
+      canvas.style.cursor = ctx.drawMode ? 'crosshair' : 'grab';
+      setTooltip(null);
+    });
+
     const canvas = map.getCanvas();
+    const clearHover = () => setTooltip(null);
+    canvas.addEventListener('mouseleave', clearHover);
+    canvas.addEventListener('mouseout', clearHover);
+
     detachRecovery = attachWebGLContextRecovery(canvas, {
       onLost: () => setContextLost(true),
       onRestored: () => {
@@ -413,50 +672,41 @@ export const MapViewport: React.FC<MapViewportProps> = ({
       },
     });
 
-    // Direct non-React subscription to Worker's Float32Array flight buffer (Invariant 1!)
+    // Direct non-React subscription to Worker's Float32Array player flight buffer (Invariant 1!)
     const unsubFlights = subscribeFlightBuffer((buf, count) => {
       if (buf.length < count * FLIGHT_BUFFER_STRIDE && count > 0) return;
-      flightVersionRef.current += 1;
+      if (!map || !styleLoadedRef.current) return;
+      updateLiveFlightsSource(map, buf, count, latestRef.current.trackedFlightIndex);
       sleep?.requestRender();
-      if (overlayRef.current) {
-        pushDeckLayers();
-      }
     });
 
-    // Direct non-React subscription to Worker's ambient global rival flight buffer (Invariant 1!)
+    // Direct non-React subscription to Worker's ambient rival flight buffer (throttled ~8Hz)
     const unsubRivalFlights = subscribeRivalFlightBuffer((buf, count) => {
       if (buf.length < count * RIVAL_FLIGHT_BUFFER_STRIDE && count > 0) return;
-      rivalFlightVersionRef.current += 1;
+      if (!map || !styleLoadedRef.current) return;
+      const ctx = latestRef.current;
+      if (!ctx.showRivalTraffic) return;
+      const now = performance.now();
+      if (now - lastRivalPushRef.current < RIVAL_UPDATE_MIN_MS) return;
+      lastRivalPushRef.current = now;
+      updateRivalFlightsSource(map, buf, count, ctx.lod.maxAmbientRivalPlanes);
       sleep?.requestRender();
-      if (overlayRef.current && flightRenderCtxRef.current.showRivalTraffic) {
-        pushDeckLayers();
-      }
     });
 
     return () => {
       unsubFlights();
       unsubRivalFlights();
+      canvas.removeEventListener('mouseleave', clearHover);
+      canvas.removeEventListener('mouseout', clearHover);
       detachRecovery?.();
       sleep?.dispose();
       sleepRef.current = null;
-      if (map && overlay) {
-        try {
-          map.removeControl(overlay as unknown as maplibregl.IControl);
-        } catch {
-          // Already detached
-        }
-      }
-      try {
-        overlay?.finalize();
-      } catch {
-        // Ignore
-      }
+      styleLoadedRef.current = false;
       try {
         map?.remove();
       } catch {
         // Ignore
       }
-      overlayRef.current = null;
       mapRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -465,6 +715,10 @@ export const MapViewport: React.FC<MapViewportProps> = ({
   // Keep Worker ambient rival traffic cap synced with Mobile Auto-LOD & layer toggle
   useEffect(() => {
     setRivalTrafficCap(lod.maxAmbientRivalPlanes, mapState.layers.rivalTraffic);
+    const map = mapRef.current;
+    if (map && styleLoadedRef.current && !mapState.layers.rivalTraffic) {
+      setGeoJsonSource(map, SRC.rivalFlights, EMPTY_FC);
+    }
   }, [lod.maxAmbientRivalPlanes, mapState.layers.rivalTraffic, setRivalTrafficCap]);
 
   // Keep Idle Sleep Controller synced with simulation paused state
@@ -472,13 +726,14 @@ export const MapViewport: React.FC<MapViewportProps> = ({
     sleepRef.current?.setPaused(paused);
   }, [paused]);
 
-  // Update MapLibre style & offline GeoJSON cleanly when style/theme/connectivity changes
+  // Update MapLibre style & offline/border GeoJSON cleanly when style/theme/connectivity changes
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
     const styleKey = `${mapState.style}:${theme}:${offlineOnly ? 1 : 0}:${offlineGeoRef.current ? 1 : 0}`;
     if (styleAppliedKeyRef.current === styleKey) return;
     styleAppliedKeyRef.current = styleKey;
+    styleLoadedRef.current = false;
     const styleSpec = buildMapLibreStyle(
       mapState.style,
       theme,
@@ -493,18 +748,11 @@ export const MapViewport: React.FC<MapViewportProps> = ({
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    try {
-      const spec: ProjectionSpecification = {
-        type: mapState.projection === '3d' ? 'globe' : 'mercator',
-      };
-      map.setProjection(spec);
-      sleepRef.current?.requestRender();
-    } catch {
-      // Ignore on unsupported mock environments
-    }
-  }, [mapState.projection]);
+    applyGlobeAtmosphere(map, mapState.projection, paletteKey);
+    sleepRef.current?.requestRender();
+  }, [mapState.projection, paletteKey]);
 
-  // Rebuild static deck.gl layers when data/layers/filter/LOD/zoom change
+  // Rebuild static GeoJSON sources cleanly whenever data/layers/filter/LOD change
   useEffect(() => {
     const layerMode: 'network' | 'profit' | 'demand' = mapState.layers.heatmap
       ? 'profit'
@@ -520,105 +768,55 @@ export const MapViewport: React.FC<MapViewportProps> = ({
           ? { originCode: rangeOrigin, rangeKm: 3500 }
           : null;
 
-    const overlays = buildOverlayLayers({
-      showRange: mapState.layers.range || Boolean(rangePreviewKm),
-      rangePreview: rangePayload,
-      showWeather: mapState.layers.weather,
-      regionWeather,
-      airports: AIRPORT_MAP,
-      clock,
-      palette,
-      lod: mapState.layers.solar ? lod : { ...lod, showTerminator: false },
-    });
-
-    const arcs = buildRouteArcLayers({
+    const air = buildAirspaceGeoJson(
+      mapState.layers.airspace,
+      paletteKey,
+      liveAirspaceZones,
       routes,
-      rivals,
-      airports: AIRPORT_MAP,
-      palette,
-      lod,
-      showNetwork: mapState.layers.network,
-      showRivals: mapState.layers.rivals,
-      layerMode,
-      selectedRouteId,
-      highlightedRivalId: null,
-      previewPair: effectivePreviewPair,
-      onClickRoute: (routeId) => selectRoute(routeId),
-      onHoverRoute: (routeId, x, y) => {
-        if (!routeId) {
-          setTooltip(null);
-          return;
-        }
-        const rt = routes.find((r) => r.id === routeId);
-        if (!rt) return;
-        const lf = Math.round((rt.lastDayStats?.loadFactor ?? 0) * 100);
-        setTooltip({
-          kind: 'route',
-          label: `${rt.from} ↔ ${rt.to}`,
-          sub: `${rt.distKm} km · LF ${lf}%`,
-          x,
-          y,
-        });
-      },
-    });
+      AIRPORT_MAP,
+    );
 
-    const apLayers = buildAirportLayers({
-      airports: AIRPORTS,
-      servedCodes,
-      hubCode,
-      selectedAirportCode,
-      drawOriginCode: mapState.drawOriginCode,
-      zoom: zoomBucket,
-      filter: mapState.airportFilter,
-      palette,
-      lod,
-      onClickAirport: handleAirportClick,
-      onHoverAirport: (code, x, y) => {
-        if (!code) {
-          setTooltip(null);
-          if (mapState.drawMode) setHoverDestCode(null);
-          return;
-        }
-        const ap = AIRPORT_MAP[code];
-        if (!ap) return;
-        if (mapState.drawMode && mapState.drawOriginCode && !drawDestCode && code !== mapState.drawOriginCode) {
-          setHoverDestCode(code);
-        }
-        setTooltip({
-          kind: 'airport',
-          label: `${ap.code} · ${ap.city}`,
-          sub: `${ap.name} · ${ap.runwayM}m`,
-          x,
-          y,
-        });
-      },
-    });
+    const nextGeo = {
+      terminator: buildTerminatorGeoJson(clock, mapState.layers.solar && lod.showTerminator),
+      weather: buildWeatherGeoJson(mapState.layers.weather, regionWeather, palette, lod),
+      range: buildRangeGeoJson(
+        mapState.layers.range || Boolean(rangePreviewKm),
+        rangePayload,
+        AIRPORT_MAP,
+      ),
+      airspaceZones: air.zones,
+      airspaceHatches: air.hatches,
+      airspaceDetours: air.detours,
+      demandHalos: buildDemandHalosGeoJson(mapState.layers.demand, AIRPORTS, paletteKey),
+      hsr: buildHsrGeoJson(mapState.layers.hsr, AIRPORT_MAP),
+      rivalRoutes: buildRivalRoutesGeoJson(rivals, AIRPORT_MAP, palette, lod, mapState.layers.rivals),
+      playerRoutes: buildPlayerRoutesGeoJson(
+        routes,
+        AIRPORT_MAP,
+        palette,
+        lod,
+        mapState.layers.network,
+        layerMode,
+        selectedRouteId,
+      ),
+      previewRoute: buildPreviewRouteGeoJson(effectivePreviewPair, AIRPORT_MAP, lod),
+      airports: buildAirportsGeoJson(
+        AIRPORTS,
+        servedCodes,
+        hubCode,
+        selectedAirportCode,
+        mapState.drawOriginCode,
+        mapState.airportFilter,
+      ),
+    };
+    geoDataRef.current = nextGeo;
 
-    const catchmentLayers = buildCatchmentLayers({
-      showHsr: mapState.layers.hsr,
-      showDemandHalos: mapState.layers.demand,
-      airports: AIRPORTS,
-      airportMap: AIRPORT_MAP,
-      theme,
-    });
-
-    const airspaceLayers = buildAirspaceLayers({
-      showAirspace: mapState.layers.airspace,
-      theme,
-      liveZones: liveAirspaceZones,
-      routes,
-      airports: AIRPORT_MAP,
-    });
-
-    staticLayersRef.current = [
-      ...overlays,
-      ...airspaceLayers,
-      ...catchmentLayers,
-      ...arcs,
-      ...apLayers,
-    ] as Layer[];
-    pushDeckLayers();
-    sleepRef.current?.requestRender();
+    const map = mapRef.current;
+    if (map && styleLoadedRef.current) {
+      syncDynamicFilters(map, mapState.airportFilter, lod.showAirportLabelsAtLowZoom);
+      syncAllSourcesToMap(map);
+      sleepRef.current?.requestRender();
+    }
   }, [
     routes,
     rivals,
@@ -628,24 +826,27 @@ export const MapViewport: React.FC<MapViewportProps> = ({
     clock.dayOfMonth,
     mapState.layers,
     mapState.airportFilter,
-    mapState.drawMode,
     mapState.drawOriginCode,
-    drawDestCode,
     effectivePreviewPair,
     selectedAirportCode,
     selectedRouteId,
     hubCode,
     servedCodes,
-    zoomBucket,
     palette,
-    theme,
+    paletteKey,
     lod,
     rangePreviewKm,
     liveAirspaceZones,
-    handleAirportClick,
-    selectRoute,
-    pushDeckLayers,
+    syncAllSourcesToMap,
   ]);
+
+  // Refresh tracked plane icon highlight immediately when trackedFlightIndex changes
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleLoadedRef.current) return;
+    const latest = getLatestFlightBuffer();
+    updateLiveFlightsSource(map, latest.buffer, latest.count, trackedFlightIndex);
+  }, [trackedFlightIndex]);
 
   // Lazily request live WorldIntel (airspaceZones, etc.) when airspace overlay is enabled
   useEffect(() => {
@@ -654,12 +855,13 @@ export const MapViewport: React.FC<MapViewportProps> = ({
     }
   }, [mapState.layers.airspace, worldIntel, gameState, requestWorldIntel]);
 
-  // Smooth flyTo when focusRequest arrives
+  // Smooth flyTo when focusRequest arrives (always clears stuck hover tooltip)
   useEffect(() => {
     const req = mapState.focusRequest;
     const map = mapRef.current;
     if (!req || !map || req.nonce === lastFocusNonceRef.current) return;
     lastFocusNonceRef.current = req.nonce;
+    setTooltip(null);
 
     if (req.code && AIRPORT_MAP[req.code]) {
       const ap = AIRPORT_MAP[req.code];
@@ -669,7 +871,7 @@ export const MapViewport: React.FC<MapViewportProps> = ({
     }
   }, [mapState.focusRequest]);
 
-  // Desktop Shift+Drag convenience toggle for Draw Mode
+  // Desktop Shift+Drag convenience toggle & Escape cancel for Draw Mode
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Shift' && !e.repeat && document.activeElement?.tagName !== 'INPUT') {
@@ -692,6 +894,7 @@ export const MapViewport: React.FC<MapViewportProps> = ({
     mapRef.current?.zoomOut({ duration: 250 });
   }, []);
   const handleResetView = useCallback(() => {
+    setTooltip(null);
     const hub = AIRPORT_MAP[hubCode];
     mapRef.current?.flyTo({
       center: hub ? [hub.lon, hub.lat] : DEFAULT_CENTER,
@@ -751,7 +954,7 @@ export const MapViewport: React.FC<MapViewportProps> = ({
       const geo = offlineGeoRef.current;
       if (geo) {
         ctx.strokeStyle = palette.border;
-        ctx.lineWidth = 0.6;
+        ctx.lineWidth = 0.65;
         for (let i = 0; i < geo.features.length; i++) {
           const f = geo.features[i];
           ctx.fillStyle = palette.landShades[f.properties.shadeIdx % palette.landShades.length];
@@ -772,8 +975,8 @@ export const MapViewport: React.FC<MapViewportProps> = ({
       }
 
       // Player routes
-      ctx.strokeStyle = `rgba(${palette.routeMid[0]}, ${palette.routeMid[1]}, ${palette.routeMid[2]}, 0.85)`;
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = `rgba(${palette.routeMid[0]}, ${palette.routeMid[1]}, ${palette.routeMid[2]}, 0.9)`;
+      ctx.lineWidth = 2.0;
       for (let i = 0; i < routes.length; i++) {
         const a = AIRPORT_MAP[routes[i].from];
         const b = AIRPORT_MAP[routes[i].to];
@@ -798,10 +1001,13 @@ export const MapViewport: React.FC<MapViewportProps> = ({
           : isServed
             ? palette.apServed
             : palette.apHigh;
-        ctx.fillStyle = `rgba(${col[0]}, ${col[1]}, ${col[2]}, 0.92)`;
+        ctx.fillStyle = `rgba(${col[0]}, ${col[1]}, ${col[2]}, 0.95)`;
+        ctx.strokeStyle = `rgba(${palette.apStroke[0]}, ${palette.apStroke[1]}, ${palette.apStroke[2]}, 0.95)`;
+        ctx.lineWidth = 1.4;
         ctx.beginPath();
-        ctx.arc(x, y, isHub ? 5 : isServed ? 3.5 : 2.2, 0, Math.PI * 2);
+        ctx.arc(x, y, isHub ? 6.5 : isServed ? 5.2 : 4.2, 0, Math.PI * 2);
         ctx.fill();
+        ctx.stroke();
       }
     };
 
@@ -879,7 +1085,7 @@ export const MapViewport: React.FC<MapViewportProps> = ({
               className="btn xs ok"
               onClick={handleConfirmDrawnRoute}
             >
-              {isTr ? 'Onayla' : 'Confirm'}
+              {isTr ? 'Rota Stüdyosu' : 'Open Studio'}
             </button>
           )}
           <button

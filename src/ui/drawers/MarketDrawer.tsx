@@ -9,6 +9,7 @@ import {
   isAircraftInProduction,
   type AircraftType,
 } from '../../data';
+import { formatFamilyName } from '../../data/search';
 import { renderProfile } from '../../art/aircraftArt';
 import {
   DRY_LEASE_DISCOUNTS,
@@ -48,6 +49,8 @@ MemoMarketProfile.displayName = 'MemoMarketProfile';
 
 /**
  * Virtualized 209-Aircraft Market Drawer:
+ * - Human-readable aircraft family names via `formatFamilyName`
+ * - "New OEM" defaults to currently in-production aircraft for simulated year (with "Show Discontinued" toggle)
  * - STOL (<1200m), classic, freighter, family filters
  * - EIS production window badges & OEM Relationship Standing volume-discount banner
  * - Selectable Dry Lease Terms (6 / 12 / 24 / 48 mo) + Lease Buyout & Renewal actions
@@ -55,6 +58,8 @@ MemoMarketProfile.displayName = 'MemoMarketProfile';
  */
 export const MarketDrawer: React.FC = () => {
   const t = useT();
+  const lang = useSimStore((s) => s.lang);
+  const isTr = lang === 'tr';
   const gameState = useSimStore((s) => s.gameState);
   const theme = useSimStore((s) => s.theme);
   const selectedAirportCode = useSimStore((s) => s.selectedAirportCode);
@@ -72,7 +77,7 @@ export const MarketDrawer: React.FC = () => {
   const [mfr, setMfr] = useState<MarketMfr>('all');
   const [familyFilter, setFamilyFilter] = useState<string>('all');
   const [query, setQuery] = useState('');
-  const [hideDiscontinued, setHideDiscontinued] = useState(false);
+  const [showDiscontinued, setShowDiscontinued] = useState(false);
   const [leaseTerm, setLeaseTerm] = useState<DryLeaseTermMonths>(24);
   const [engineChoice, setEngineChoice] = useState<Record<string, string>>({});
   const [qtyChoice, setQtyChoice] = useState<Record<string, number>>({});
@@ -85,12 +90,14 @@ export const MarketDrawer: React.FC = () => {
   const refAirportCode = selectedAirportCode || gameState?.airline.hubCode || 'IST';
   const refAirport = AIRPORT_MAP[refAirportCode];
 
-  // Collect unique families for dropdown
+  // Collect unique families sorted by localized human-readable label
   const uniqueFamilies = useMemo(() => {
     const s = new Set<string>();
     for (const tp of AIRCRAFT_TYPES) s.add(tp.familyId);
-    return Array.from(s).sort();
-  }, []);
+    return Array.from(s)
+      .map((id) => ({ id, label: formatFamilyName(id, lang) }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [lang]);
 
   // OEM Relationship Standing for active manufacturer filter (or top fleet OEM)
   const activeOem = mfr === 'Airbus' || mfr === 'Boeing' || mfr === 'Embraer' || mfr === 'ATR' ? mfr : 'Airbus';
@@ -118,16 +125,18 @@ export const MarketDrawer: React.FC = () => {
       if (mfr === 'other' && (tp.manufacturer === 'Airbus' || tp.manufacturer === 'Boeing' || tp.manufacturer === 'Embraer' || tp.manufacturer === 'ATR')) return false;
       else if (mfr !== 'all' && mfr !== 'other' && tp.manufacturer !== mfr) return false;
       if (familyFilter !== 'all' && tp.familyId !== familyFilter) return false;
-      if (marketTab === 'new' && hideDiscontinued && !isAircraftInProduction(tp, currentYear)) {
+      // Default to in-production aircraft in New OEM tab unless user opts in or picked Classic
+      if (marketTab === 'new' && !showDiscontinued && cat !== 'classic' && !isAircraftInProduction(tp, currentYear)) {
         return false;
       }
       if (q) {
-        const hay = `${tp.name} ${tp.manufacturer} ${tp.id} ${tp.familyId} ${tp.ccqGroup}`.toLowerCase();
+        const famLabel = formatFamilyName(tp.familyId, lang);
+        const hay = `${tp.name} ${tp.manufacturer} ${tp.id} ${tp.familyId} ${famLabel} ${tp.ccqGroup}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [cat, mfr, familyFilter, query, marketTab, hideDiscontinued, currentYear]);
+  }, [cat, mfr, familyFilter, query, marketTab, showDiscontinued, currentYear, lang]);
 
   const filteredUsed = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -140,12 +149,13 @@ export const MarketDrawer: React.FC = () => {
       else if (mfr !== 'all' && mfr !== 'other' && tp.manufacturer !== mfr) return false;
       if (familyFilter !== 'all' && tp.familyId !== familyFilter) return false;
       if (q) {
-        const hay = `${tp.name} ${tp.manufacturer} ${tp.id} ${u.fromBankrupt ?? ''}`.toLowerCase();
+        const famLabel = formatFamilyName(tp.familyId, lang);
+        const hay = `${tp.name} ${tp.manufacturer} ${tp.id} ${famLabel} ${u.fromBankrupt ?? ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [usedMarket, cat, mfr, familyFilter, query]);
+  }, [usedMarket, cat, mfr, familyFilter, query, lang]);
 
   const itemCount = marketTab === 'used' ? filteredUsed.length : filteredTypes.length;
 
@@ -169,6 +179,7 @@ export const MarketDrawer: React.FC = () => {
   };
 
   const virtualItems = virtualizer.getVirtualItems();
+  const moUnit = isTr ? ' ay' : 'm';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 7, flex: 1, minHeight: 0 }}>
@@ -189,25 +200,38 @@ export const MarketDrawer: React.FC = () => {
       {marketTab === 'new' && oemStanding && (
         <div
           className="info-strip small"
-          style={{ flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}
+          style={{ flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}
         >
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
             <Award size={13} />
             <span>
-              <b>{activeOem}</b> Standing: <b>{oemStanding.volumeDiscountPct}%</b> vol. disc ·{' '}
-              <b>−{oemStanding.priorityLeadDaysBonus}d</b> lead time
+              {isTr ? (
+                <>
+                  <b>{activeOem}</b> İlişki: <b>%{oemStanding.volumeDiscountPct}</b> hacim ind. ·{' '}
+                  <b>−{oemStanding.priorityLeadDaysBonus}g</b> teslim
+                </>
+              ) : (
+                <>
+                  <b>{activeOem}</b> Standing: <b>{oemStanding.volumeDiscountPct}%</b> vol. disc ·{' '}
+                  <b>−{oemStanding.priorityLeadDaysBonus}d</b> lead time
+                </>
+              )}
             </span>
           </span>
-          <span className="tag blue mono">{oemStanding.fleetCount} in fleet</span>
+          <span className="tag blue mono">
+            {isTr ? `${oemStanding.fleetCount} filoda` : `${oemStanding.fleetCount} in fleet`}
+          </span>
         </div>
       )}
 
       {/* Dry Lease Term selector + Active lease renewals/buyouts */}
       {marketTab === 'lease' && (
         <div className="card" style={{ padding: '6px 8px', gap: 5, flexShrink: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-            <span className="small muted" style={{ fontWeight: 700 }}>Dry Lease Term</span>
-            <div className="seg-switch compact">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+            <span className="small muted" style={{ fontWeight: 700 }}>
+              {isTr ? 'Kuru Kiralama Süresi' : 'Dry Lease Term'}
+            </span>
+            <div className="seg-switch compact" style={{ flexWrap: 'wrap' }}>
               {DRY_LEASE_TERMS.map((tm) => (
                 <button
                   key={tm}
@@ -215,7 +239,7 @@ export const MarketDrawer: React.FC = () => {
                   className={leaseTerm === tm ? 'active' : ''}
                   onClick={() => setLeaseTerm(tm)}
                 >
-                  {tm}m {DRY_LEASE_DISCOUNTS[tm] > 0 ? `(−${Math.round(DRY_LEASE_DISCOUNTS[tm] * 100)}%)` : ''}
+                  {tm}{moUnit} {DRY_LEASE_DISCOUNTS[tm] > 0 ? `(−${Math.round(DRY_LEASE_DISCOUNTS[tm] * 100)}%)` : ''}
                 </button>
               ))}
             </div>
@@ -228,7 +252,7 @@ export const MarketDrawer: React.FC = () => {
                 return (
                   <div key={ac.id} className="ops-subrow mono">
                     <span>
-                      <b>{ac.reg}</b> · {ac.leaseDaysLeft ?? 360}d left
+                      <b>{ac.reg}</b> · {ac.leaseDaysLeft ?? 360} {isTr ? 'gün kaldı' : 'd left'}
                     </span>
                     <span className="asg-btns">
                       <button
@@ -237,16 +261,20 @@ export const MarketDrawer: React.FC = () => {
                         style={{ padding: '1px 5px', fontSize: 9.5 }}
                         onClick={() => renewLease(ac.id, leaseTerm)}
                       >
-                        <RefreshCw size={9} /> +{leaseTerm}m
+                        <RefreshCw size={9} /> +{leaseTerm}{moUnit}
                       </button>
                       <button
                         type="button"
                         className="btn xs primary"
                         style={{ padding: '1px 5px', fontSize: 9.5 }}
                         onClick={() => buyoutLease(ac.id)}
-                        title={`Buyout for ${fmtCompactMoney(quote.buyoutPrice)}`}
+                        title={
+                          isTr
+                            ? `Satın alma bedeli: ${fmtCompactMoney(quote.buyoutPrice)}`
+                            : `Buyout for ${fmtCompactMoney(quote.buyoutPrice)}`
+                        }
                       >
-                        Buy {fmtCompactMoney(quote.buyoutPrice)}
+                        {isTr ? 'Satın Al' : 'Buy'} {fmtCompactMoney(quote.buyoutPrice)}
                       </button>
                     </span>
                   </div>
@@ -299,7 +327,7 @@ export const MarketDrawer: React.FC = () => {
             { id: 'narrow', label: t('catNarrow') },
             { id: 'wide', label: t('catWide') },
             { id: 'cargo', label: t('catCargo') },
-            { id: 'classic', label: 'Classic' },
+            { id: 'classic', label: isTr ? 'Klasik' : 'Classic' },
           ] as const).map((c) => (
             <button
               key={c.id}
@@ -327,18 +355,18 @@ export const MarketDrawer: React.FC = () => {
           <select
             value={familyFilter}
             onChange={(e) => setFamilyFilter(e.target.value)}
-            style={{ width: 'auto', minWidth: 96, padding: '2px 5px', fontSize: 10, marginLeft: 'auto' }}
-            aria-label="Filter by family"
+            style={{ width: 'auto', minWidth: 112, maxWidth: 170, padding: '2px 5px', fontSize: 10, marginLeft: 'auto' }}
+            aria-label={isTr ? 'Uçak ailesine göre filtrele' : 'Filter by family'}
           >
-            <option value="all">All Families</option>
+            <option value="all">{isTr ? 'Tüm Aileler' : 'All Families'}</option>
             {uniqueFamilies.map((f) => (
-              <option key={f} value={f}>{f}</option>
+              <option key={f.id} value={f.id}>{f.label}</option>
             ))}
           </select>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <div style={{ position: 'relative', flex: 1 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <div style={{ position: 'relative', flex: 1, minWidth: 150 }}>
             <Search
               size={13}
               style={{
@@ -354,7 +382,7 @@ export const MarketDrawer: React.FC = () => {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={`${t('marketSearchPh')} (${AIRCRAFT_TYPES.length} types)`}
+              placeholder={`${t('marketSearchPh')} (${AIRCRAFT_TYPES.length} ${isTr ? 'tip' : 'types'})`}
               style={{ paddingLeft: 28, paddingTop: 5, paddingBottom: 5 }}
             />
           </div>
@@ -362,10 +390,10 @@ export const MarketDrawer: React.FC = () => {
             <label className="toggle-row small muted" style={{ fontSize: 10, whiteSpace: 'nowrap' }}>
               <input
                 type="checkbox"
-                checked={hideDiscontinued}
-                onChange={(e) => setHideDiscontinued(e.target.checked)}
+                checked={showDiscontinued}
+                onChange={(e) => setShowDiscontinued(e.target.checked)}
               />
-              <span>EIS {currentYear}</span>
+              <span>{isTr ? 'Üretimi Bitenleri Göster' : 'Show Discontinued'}</span>
             </label>
           )}
           <span className="muted small mono" style={{ whiteSpace: 'nowrap' }}>
@@ -409,7 +437,7 @@ export const MarketDrawer: React.FC = () => {
                             {u.fromBankrupt && <span className="tag low">{u.fromBankrupt}</span>}
                           </div>
                           <div className="sub">
-                            {t('age')}: {u.ageYears.toFixed(1)}y · {Math.round(u.condition)}%
+                            {t('age')}: {u.ageYears.toFixed(1)} {isTr ? 'yıl' : 'y'} · {Math.round(u.condition)}%
                             {eng ? ` · ${eng.name}` : ''}
                           </div>
                         </div>
@@ -477,7 +505,7 @@ export const MarketDrawer: React.FC = () => {
 
               const prodLabel =
                 tp.inProductionTo === null
-                  ? `${tp.inProductionFrom}–present`
+                  ? `${tp.inProductionFrom}–${isTr ? 'günümüz' : 'present'}`
                   : `${tp.inProductionFrom}–${tp.inProductionTo}`;
 
               return (
@@ -519,7 +547,9 @@ export const MarketDrawer: React.FC = () => {
                       <div className="right-col">
                         <div className="profit-badge mono">{priceLabel}</div>
                         {marketTab === 'lease' && DRY_LEASE_DISCOUNTS[leaseTerm] > 0 && (
-                          <div className="small pos mono">{leaseTerm}m term</div>
+                          <div className="small pos mono">
+                            {isTr ? `${leaseTerm} ay vade` : `${leaseTerm}m term`}
+                          </div>
                         )}
                       </div>
                     </div>
@@ -544,8 +574,12 @@ export const MarketDrawer: React.FC = () => {
                         <span>
                           {refAirportCode}:{' '}
                           {!perf.allowed
-                            ? `Requires ${perf.requiredRunwayM}m rwy (${refAirport?.runwayM}m)`
-                            : `Hot/High cap ${Math.round(perf.payloadCapPct)}% (${perf.maxPaxCapped} pax)`}
+                            ? isTr
+                              ? `${perf.requiredRunwayM}m pist gerekir (${refAirport?.runwayM}m)`
+                              : `Requires ${perf.requiredRunwayM}m rwy (${refAirport?.runwayM}m)`
+                            : isTr
+                              ? `Sıcak/Yüksek limit %${Math.round(perf.payloadCapPct)} (${perf.maxPaxCapped} ylc)`
+                              : `Hot/High cap ${Math.round(perf.payloadCapPct)}% (${perf.maxPaxCapped} pax)`}
                         </span>
                       </div>
                     )}
@@ -585,7 +619,7 @@ export const MarketDrawer: React.FC = () => {
                           </span>
                           <span className="muted">
                             <Plane size={10} style={{ display: 'inline', verticalAlign: 'middle' }} />{' '}
-                            {tp.familyId}
+                            {formatFamilyName(tp.familyId, lang)}
                           </span>
                         </div>
                       </>
@@ -611,7 +645,9 @@ export const MarketDrawer: React.FC = () => {
                         <div className="engine-meta mono">
                           {discount > 0 && (
                             <span className="tag green">
-                              −{Math.round(discount * 100)}% total
+                              {isTr
+                                ? `−%${Math.round(discount * 100)} toplam`
+                                : `−${Math.round(discount * 100)}% total`}
                             </span>
                           )}
                           <span>
@@ -619,7 +655,7 @@ export const MarketDrawer: React.FC = () => {
                           </span>
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
                             <Clock size={10} />
-                            {leadMin}–{leadMax}d OEM
+                            {leadMin}–{leadMax}{isTr ? 'g' : 'd'} OEM
                           </span>
                         </div>
                       </>
@@ -648,7 +684,7 @@ export const MarketDrawer: React.FC = () => {
                             className="btn xs ok"
                             onClick={() => leaseAircraft(tp.id, engObj?.id, leaseTerm)}
                           >
-                            {t('leaseNow')} ({leaseTerm}m)
+                            {t('leaseNow')} ({leaseTerm}{moUnit})
                           </button>
                         )}
                         {marketTab === 'new' && (
@@ -658,14 +694,20 @@ export const MarketDrawer: React.FC = () => {
                             disabled={!inProd}
                             title={
                               !inProd
-                                ? `Discontinued in ${tp.inProductionTo} — check Used Market or Lease`
+                                ? isTr
+                                  ? `${tp.inProductionTo} yılında üretimi bitti — 2. El veya Kiralama'ya bakın`
+                                  : `Discontinued in ${tp.inProductionTo} — check Used Market or Lease`
                                 : undefined
                             }
                             onClick={() => buyAircraft(tp.id, qty, engObj?.id)}
                           >
                             <CalendarDays size={11} />
                             <span>
-                              {inProd ? `${t('orderAircraftBtn')} (${qty}×)` : 'Used / Lease Only'}
+                              {inProd
+                                ? `${t('orderAircraftBtn')} (${qty}×)`
+                                : isTr
+                                  ? 'Sadece 2. El / Kira'
+                                  : 'Used / Lease Only'}
                             </span>
                           </button>
                         )}

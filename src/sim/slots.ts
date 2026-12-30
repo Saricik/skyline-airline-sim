@@ -5,6 +5,7 @@
  * ZERO react, react-dom, DOM, or window.FL imports.
  */
 
+import { getAirportSlotLevel as getCanonicalSlotLevel } from '../data/worldData';
 import type {
   AirportRef,
   HourlyBankCongestion,
@@ -12,26 +13,16 @@ import type {
   SlotPortfolio,
 } from './types';
 
-/** Authoritative IATA Level 3 Slot-Coordinated mega-hubs & constrained city airports. */
-export const LEVEL_3_SLOT_AIRPORTS = new Set<string>([
-  'LHR', 'LGW', 'STN', 'LTN', 'LCY', 'MAN',
-  'CDG', 'ORY', 'AMS', 'FRA', 'MUC', 'DUS', 'BER', 'HAM',
-  'MAD', 'BCN', 'FCO', 'MXP', 'LIN', 'LIS', 'ZRH', 'GVA', 'VIE', 'CPH', 'BRU', 'DUB', 'ATH', 'PRG', 'WAW', 'OSL', 'ARN', 'HEL',
-  'IST', 'SAW', 'AYT',
-  'JFK', 'LGA', 'EWR', 'DCA', 'LAX', 'SFO', 'ORD', 'ATL', 'BOS', 'MIA', 'SEA', 'YYZ', 'MEX', 'GRU',
-  'DXB', 'DOH', 'AUH', 'TLV', 'CAI', 'JNB',
-  'HND', 'NRT', 'ICN', 'PEK', 'PKX', 'PVG', 'SHA', 'CAN', 'HKG', 'TPE', 'SIN', 'BKK', 'KUL', 'DEL', 'BOM', 'CGK', 'MNL', 'SGN', 'SYD', 'MEL',
-]);
-
 /** Classify airport into IATA Slot Tier: 1 (Open), 2 (Facilitated), 3 (Coordinated). */
 export function getAirportSlotLevel(airport: AirportRef | null | undefined): SlotLevel {
   if (!airport) return 1;
-  if (airport.slotLevel === 1 || airport.slotLevel === 2 || airport.slotLevel === 3) {
-    return airport.slotLevel;
-  }
-  if (LEVEL_3_SLOT_AIRPORTS.has(airport.code)) return 3;
-  if (airport.trafficTier >= 2 || (airport.annualPaxM || 0) >= 2.5) return 2;
-  return 1;
+  const trafficTier: 1 | 2 | 3 =
+    airport.trafficTier >= 3 ? 3 : airport.trafficTier === 2 ? 2 : 1;
+  return getCanonicalSlotLevel({
+    code: airport.code,
+    trafficTier,
+    annualPaxM: airport.annualPaxM,
+  });
 }
 
 /** Hourly movement capacity derived from airport slotCap. */

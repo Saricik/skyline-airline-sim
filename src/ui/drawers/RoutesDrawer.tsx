@@ -11,21 +11,19 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   ArrowUpDown,
   BarChart2,
+  CalendarClock,
   LayoutGrid,
   List,
   PenTool,
   Plus,
   Search,
-  ShieldAlert,
-  Target,
   TrainFront,
   Trash2,
   TrendingUp,
 } from 'lucide-react';
 import { AIRCRAFT_MAP, AIRPORT_MAP, getAirportSlotLevel, getHsrCorridor } from '../../data';
-import { evaluateAirFreedom } from '../../sim/airspace';
 import { pairKey } from '../../sim/indexes';
-import type { Aircraft, AirportRef, OverbookingPct, Rival, RmPolicy, Route } from '../../sim/types';
+import type { Aircraft, OverbookingPct, Rival, RmPolicy, Route } from '../../sim/types';
 import { fmtCompactMoney, fmtDist } from '../../i18n/i18n';
 import { useSimStore, useT } from '../../store/useSimStore';
 
@@ -50,7 +48,7 @@ interface RouteRowData {
   lf: number;
   be: number;
   beGap: number;
-  otp: number;
+  otp: number | null;
   bizPax: number;
   tourPax: number;
   connectPax: number;
@@ -79,10 +77,10 @@ const SORT_PRESETS: Array<{ id: string; desc: boolean; label: string; trLabel: s
   { id: 'distKm', desc: true, label: 'Distance', trLabel: 'Mesafe' },
 ];
 
-const RM_POLICIES: Array<{ id: RmPolicy; label: string }> = [
-  { id: 'yield', label: 'Yield' },
-  { id: 'balanced', label: 'Balanced' },
-  { id: 'load', label: 'Load' },
+const RM_POLICIES: Array<{ id: RmPolicy; label: string; trLabel: string }> = [
+  { id: 'yield', label: 'Yield', trLabel: 'Getiri' },
+  { id: 'balanced', label: 'Balanced', trLabel: 'Dengeli' },
+  { id: 'load', label: 'Load', trLabel: 'Doluluk' },
 ];
 
 const OVERBOOKING_OPTIONS: readonly OverbookingPct[] = [0, 2, 5];
@@ -96,26 +94,16 @@ export const RoutesDrawer: React.FC = () => {
   const routes = useSimStore((s) => s.gameState?.routes) ?? EMPTY_ROUTES;
   const fleet = useSimStore((s) => s.gameState?.fleet) ?? EMPTY_FLEET;
   const rivals = useSimStore((s) => s.gameState?.rivals) ?? EMPTY_RIVALS;
-  const hubCode = useSimStore((s) => s.gameState?.airline.hubCode ?? '');
   const selectedRouteId = useSimStore((s) => s.selectedRouteId);
   const drawMode = useSimStore((s) => s.mapState.drawMode);
-  const autoOpenPlanner = useSimStore((s) => s.mapState.autoOpenPlanner);
-  const routeBuilder = useSimStore((s) => s.routeBuilder);
 
   const toggleDrawMode = useSimStore((s) => s.toggleDrawMode);
-  const updateMapState = useSimStore((s) => s.updateMapState);
-  const setRouteBuilder = useSimStore((s) => s.setRouteBuilder);
-  const openRoute = useSimStore((s) => s.openRoute);
   const closeRoute = useSimStore((s) => s.closeRoute);
   const autoOptimizeFares = useSimStore((s) => s.autoOptimizeFares);
   const setRmPolicy = useSimStore((s) => s.setRmPolicy);
-  const requestFifthFreedom = useSimStore((s) => s.requestFifthFreedom);
-  const worldIntel = useSimStore((s) => s.worldIntel);
   const openModal = useSimStore((s) => s.openModal);
   const selectRoute = useSimStore((s) => s.selectRoute);
   const requestMapFocus = useSimStore((s) => s.requestMapFocus);
-  const assignAircraft = useSimStore((s) => s.assignAircraft);
-  const toast = useSimStore((s) => s.toast);
 
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<RouteFilter>('all');
@@ -123,6 +111,7 @@ export const RoutesDrawer: React.FC = () => {
   const [sorting, setSorting] = useState<SortingState>([{ id: 'profit', desc: true }]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const isTr = lang === 'tr';
 
   const capByRoute = useMemo(() => {
     const map = new Map<string, { freq: number; hasPax: boolean; hasCargo: boolean; cargoCap: number }>();
@@ -180,7 +169,8 @@ export const RoutesDrawer: React.FC = () => {
       const profit = st?.profit ?? 0;
       const lf = st?.loadFactor ?? 0;
       const be = st?.breakEvenLF ?? 0;
-      const otp = st?.otpPct ?? 0;
+      const rawOtp = st?.otpPct;
+      const otp = freq > 0 && typeof rawOtp === 'number' && rawOtp > 0 ? Math.round(rawOtp) : null;
       const rmPolicy: RmPolicy = (r.rmPolicy as RmPolicy) || 'balanced';
       const overbookingPct: OverbookingPct =
         r.overbookingPct === 2 || r.overbookingPct === 5 ? r.overbookingPct : 0;
@@ -228,23 +218,27 @@ export const RoutesDrawer: React.FC = () => {
   const columns = useMemo(
     () => [
       columnHelper.accessor('pairLabel', {
-        header: 'Route',
+        header: isTr ? 'Rota' : 'Route',
         cell: (info) => {
           const row = info.row.original;
           return (
             <div style={{ display: 'flex', alignItems: 'center', gap: 3, minWidth: 0 }}>
               <span className="mono" style={{ fontWeight: 700 }}>{row.pairLabel}</span>
-              {row.freq === 0 && <span className="tag amber" title="Unassigned">!</span>}
-              {row.hasPriceWar && <span className="tag low" title="Price War">W</span>}
-              {row.hsrMinutes !== null && <span className="tag amber" title={`HSR ${row.hsrMinutes}m`}>R</span>}
-              {row.maxSlotLevel === 3 && <span className="tag blue" title="IATA Level 3 Slot">L3</span>}
-              {row.isCargoOnly && <span className="tag cargo" title="Cargo">C</span>}
+              {row.freq === 0 && <span className="tag amber" title={isTr ? 'Atanmamış' : 'Unassigned'}>!</span>}
+              {row.hasPriceWar && <span className="tag low" title={isTr ? 'Fiyat Savaşı' : 'Price War'}>W</span>}
+              {row.hsrMinutes !== null && (
+                <span className="tag amber" title={`${isTr ? 'YHT' : 'HSR'} ${row.hsrMinutes}${isTr ? 'dk' : 'm'}`}>
+                  R
+                </span>
+              )}
+              {row.maxSlotLevel === 3 && <span className="tag blue" title={isTr ? 'IATA Seviye 3 Slot' : 'IATA Level 3 Slot'}>L3</span>}
+              {row.isCargoOnly && <span className="tag cargo" title={isTr ? 'Kargo' : 'Cargo'}>C</span>}
             </div>
           );
         },
       }),
       columnHelper.accessor('lf', {
-        header: 'LF%',
+        header: isTr ? 'Dol.%' : 'LF%',
         cell: (info) => {
           const row = info.row.original;
           const cls = row.freq === 0 ? 'muted' : row.lf >= row.be ? 'pos' : 'neg';
@@ -256,19 +250,23 @@ export const RoutesDrawer: React.FC = () => {
         },
       }),
       columnHelper.accessor('be', {
-        header: 'BE%',
+        header: isTr ? 'BB%' : 'BE%',
         cell: (info) => <span className="mono muted">{info.getValue()}%</span>,
       }),
-      columnHelper.accessor('otp', {
-        header: 'OTP',
-        cell: (info) => <span className="mono">{info.getValue()}%</span>,
+      columnHelper.accessor((row) => row.otp ?? -1, {
+        id: 'otp',
+        header: isTr ? 'Zmn' : 'OTP',
+        cell: (info) => {
+          const v = info.row.original.otp;
+          return <span className="mono">{v !== null ? `${v}%` : '—'}</span>;
+        },
       }),
       columnHelper.accessor('distKm', {
-        header: 'Dist',
+        header: isTr ? 'Mes' : 'Dist',
         cell: (info) => <span className="mono muted">{Math.round(info.getValue())}</span>,
       }),
       columnHelper.accessor('profit', {
-        header: 'Profit',
+        header: isTr ? 'Kâr' : 'Profit',
         cell: (info) => {
           const v = info.getValue();
           return (
@@ -279,7 +277,7 @@ export const RoutesDrawer: React.FC = () => {
         },
       }),
     ],
-    [],
+    [isTr],
   );
 
   const table = useReactTable({
@@ -299,7 +297,7 @@ export const RoutesDrawer: React.FC = () => {
   const rowVirtualizer = useVirtualizer({
     count: sortedRows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => (viewMode === 'grid' ? 28 : 172),
+    estimateSize: () => (viewMode === 'grid' ? 28 : 178),
     overscan: 8,
   });
 
@@ -315,87 +313,28 @@ export const RoutesDrawer: React.FC = () => {
     });
   };
 
-  const handleQuickAssign = (route: Route) => {
-    const tpCheck = fleet.find((ac) => {
-      if ((ac.groundedDays || 0) > 0) return false;
-      const tp = AIRCRAFT_MAP[ac.typeId];
-      if (!tp) return false;
-      if (route.distKm > tp.rangeKm) return false;
-      const minRwy = Math.min(AIRPORT_MAP[route.from]?.runwayM ?? 9999, AIRPORT_MAP[route.to]?.runwayM ?? 9999);
-      return minRwy >= tp.minRunwayM;
-    });
-    if (!tpCheck) {
-      toast(t('noFreeAircraft'), 'warn');
-      return;
-    }
-    assignAircraft(tpCheck.id, route.id, 1, 'morning');
-  };
-
-  const handleOpenInlineRoute = (e: React.FormEvent) => {
-    e.preventDefault();
-    const fromCode = (routeBuilder.from || hubCode).trim().toUpperCase();
-    const toCode = routeBuilder.to.trim().toUpperCase();
-    if (!AIRPORT_MAP[fromCode] || !AIRPORT_MAP[toCode] || fromCode === toCode) {
-      toast('Enter valid distinct airport codes (e.g. IST → LHR)', 'warn');
-      return;
-    }
-    openRoute(fromCode, toCode);
-    setRouteBuilder({ open: false, to: '' });
-  };
-
-  const intel = (worldIntel?.intel ?? {}) as {
-    openSkiesSandbox?: boolean;
-    fifthFreedomPermits?: string[];
-  };
-  const inlineFromCode = (routeBuilder.from || hubCode).trim().toUpperCase();
-  const inlineToCode = routeBuilder.to.trim().toUpperCase();
-  const inlineHsr =
-    routeBuilder.open && inlineFromCode && inlineToCode.length >= 3
-      ? getHsrCorridor(inlineFromCode, inlineToCode)
-      : undefined;
-  const inlineAirFreedom =
-    routeBuilder.open && AIRPORT_MAP[inlineFromCode] && AIRPORT_MAP[inlineToCode] && inlineFromCode !== inlineToCode
-      ? evaluateAirFreedom({
-          homeCountry: AIRPORT_MAP[hubCode]?.country ?? '',
-          fromAp: AIRPORT_MAP[inlineFromCode] as unknown as AirportRef,
-          toAp: AIRPORT_MAP[inlineToCode] as unknown as AirportRef,
-          openSkiesSandbox: Boolean(intel.openSkiesSandbox),
-          fifthFreedomPermits: intel.fifthFreedomPermits ?? [],
-        })
-      : null;
-
   const virtualItems = rowVirtualizer.getVirtualItems();
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 7, flex: 1, minHeight: 0 }}>
-      <div className="rb-btn-pair" style={{ flexShrink: 0 }}>
+      <button
+        type="button"
+        className="btn primary full"
+        style={{ flexShrink: 0, justifyContent: 'center', gap: 6, padding: '8px 10px', fontWeight: 700 }}
+        onClick={() => openModal('routeStudio')}
+      >
+        <Plus size={14} />
+        <span>{isTr ? 'Yeni Rota & Zaman Çizelgesi' : 'New Route & Timetable'}</span>
+      </button>
+
+      <div className="bulk-bar" style={{ flexWrap: 'wrap' }}>
         <button
           type="button"
-          className={`btn ${drawMode ? 'ok' : 'primary'}`}
+          className={`btn xs ${drawMode ? 'ok' : 'ghost'}`}
           onClick={() => toggleDrawMode()}
         >
-          <PenTool size={13} />
+          <PenTool size={12} />
           <span>{t('drawRouteBtn')}</span>
-        </button>
-        <button
-          type="button"
-          className="btn ghost"
-          onClick={() =>
-            setRouteBuilder({
-              open: !routeBuilder.open,
-              from: routeBuilder.from || hubCode,
-            })
-          }
-        >
-          <Plus size={13} />
-          <span>{routeBuilder.open ? t('close') : t('openNewRoute')}</span>
-        </button>
-      </div>
-
-      <div className="bulk-bar">
-        <button type="button" className="btn xs primary" onClick={() => openModal('scanner')}>
-          <Target size={12} />
-          <span>{t('oppScannerBtn')}</span>
         </button>
         {routes.length > 0 && (
           <button type="button" className="btn xs ghost" onClick={() => autoOptimizeFares()}>
@@ -403,93 +342,31 @@ export const RoutesDrawer: React.FC = () => {
             <span>{t('bulkOptFaresBtn')}</span>
           </button>
         )}
-        <div className="seg-switch compact ml-auto" role="group" aria-label="View density">
+        <div
+          className="seg-switch compact ml-auto"
+          role="group"
+          aria-label={isTr ? 'Görünüm yoğunluğu' : 'View density'}
+        >
           <button
             type="button"
             className={viewMode === 'cards' ? 'active' : ''}
             onClick={() => setViewMode('cards')}
-            title="Cards view"
+            title={isTr ? 'Kart görünümü' : 'Cards view'}
           >
             <LayoutGrid size={12} />
-            <span>Cards</span>
+            <span>{isTr ? 'Kartlar' : 'Cards'}</span>
           </button>
           <button
             type="button"
             className={viewMode === 'grid' ? 'active' : ''}
             onClick={() => setViewMode('grid')}
-            title="Compact grid view"
+            title={isTr ? 'Kompakt tablo görünümü' : 'Compact grid view'}
           >
             <List size={12} />
-            <span>Grid</span>
+            <span>{isTr ? 'Tablo' : 'Grid'}</span>
           </button>
         </div>
       </div>
-
-      {routeBuilder.open && (
-        <form className="card builder-card" onSubmit={handleOpenInlineRoute}>
-          <div className="card-title">{t('openNewRoute')}</div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 6 }}>
-            <input
-              type="text"
-              value={routeBuilder.from || hubCode}
-              onChange={(e) => setRouteBuilder({ from: e.target.value.toUpperCase() })}
-              placeholder="From (IST)"
-              maxLength={4}
-              className="mono"
-            />
-            <input
-              type="text"
-              value={routeBuilder.to}
-              onChange={(e) => setRouteBuilder({ to: e.target.value.toUpperCase() })}
-              placeholder="To (LHR)"
-              maxLength={4}
-              className="mono"
-            />
-            <button type="submit" className="btn ok xs">
-              Open
-            </button>
-          </div>
-          {inlineHsr && (
-            <div className="warn-strip small">
-              <TrainFront size={12} />
-              <span>
-                HSR Competition: {inlineHsr.railMinutes}m rail (${inlineHsr.railFareUsd}) · {inlineHsr.railFreqPerDay}×/day
-              </span>
-            </div>
-          )}
-          {inlineAirFreedom && inlineAirFreedom.requiresPermit && !inlineAirFreedom.allowed && (
-            <div className="warn-strip small" style={{ justifyContent: 'space-between' }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                <ShieldAlert size={12} />
-                <span>
-                  5th-Freedom Permit required ({fmtCompactMoney(inlineAirFreedom.permitFeeUsd)})
-                </span>
-              </span>
-              <button
-                type="button"
-                className="btn xs primary"
-                onClick={() => requestFifthFreedom(inlineFromCode, inlineToCode)}
-              >
-                Acquire
-              </button>
-            </div>
-          )}
-          {inlineAirFreedom && !inlineAirFreedom.requiresPermit && inlineAirFreedom.freedom === 'cabotage' && (
-            <div className="warn-strip small">
-              <ShieldAlert size={12} />
-              <span>Foreign domestic cabotage blocked (create a local subsidiary AOC).</span>
-            </div>
-          )}
-          <label className="toggle-row small muted">
-            <input
-              type="checkbox"
-              checked={autoOpenPlanner}
-              onChange={(e) => updateMapState({ autoOpenPlanner: e.target.checked })}
-            />
-            <span>{t('autoOpenPlanner')}</span>
-          </label>
-        </form>
-      )}
 
       {/* Sticky search, filter chips & sort controls */}
       <div
@@ -520,7 +397,7 @@ export const RoutesDrawer: React.FC = () => {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search IST, London, LHR..."
+              placeholder={isTr ? 'Ara: IST, İzmir, LHR...' : 'Search IST, London, LHR...'}
               style={{ paddingLeft: 28, paddingTop: 5, paddingBottom: 5 }}
             />
           </div>
@@ -537,7 +414,7 @@ export const RoutesDrawer: React.FC = () => {
               className={`chip-btn${filter === f.id ? ' active' : ''}`}
               onClick={() => setFilter(f.id)}
             >
-              {lang === 'tr' ? f.trLabel : f.label}
+              {isTr ? f.trLabel : f.label}
             </button>
           ))}
         </div>
@@ -556,7 +433,7 @@ export const RoutesDrawer: React.FC = () => {
                 style={{ padding: '2px 6px', fontSize: 10 }}
                 onClick={() => handleSortPreset(sp.id, sp.desc)}
               >
-                {lang === 'tr' ? sp.trLabel : sp.label} {active ? (activeSortDesc ? '↓' : '↑') : ''}
+                {isTr ? sp.trLabel : sp.label} {active ? (activeSortDesc ? '↓' : '↑') : ''}
               </button>
             );
           })}
@@ -567,16 +444,22 @@ export const RoutesDrawer: React.FC = () => {
       {routes.length === 0 ? (
         <div className="empty-state">{t('noRoutes')}</div>
       ) : sortedRows.length === 0 ? (
-        <div className="empty-state small">No routes match the current filter.</div>
+        <div className="empty-state small">
+          {isTr ? 'Geçerli filtreye uyan rota bulunamadı.' : 'No routes match the current filter.'}
+        </div>
       ) : viewMode === 'grid' ? (
-        <div ref={scrollRef} className="virtual-list-wrap" style={{ border: '1px solid var(--border)', borderRadius: 4, background: 'var(--bg-card)' }}>
+        <div
+          ref={scrollRef}
+          className="virtual-list-wrap"
+          style={{ border: '1px solid var(--border)', borderRadius: 4, background: 'var(--bg-card)' }}
+        >
           <div style={{ position: 'sticky', top: 0, zIndex: 2 }}>
             {table.getHeaderGroups().map((hg) => (
               <div
                 key={hg.id}
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: '1.5fr 0.85fr 0.55fr 0.78fr 62px',
+                  gridTemplateColumns: '1.45fr 0.85fr 0.52fr 0.76fr 78px',
                   alignItems: 'center',
                   height: 26,
                   padding: '0 6px',
@@ -607,7 +490,7 @@ export const RoutesDrawer: React.FC = () => {
                     {flexRender(header.column.columnDef.header, header.getContext())}
                   </button>
                 ))}
-                <span style={{ textAlign: 'right' }}>Act</span>
+                <span style={{ textAlign: 'right' }}>{isTr ? 'İşlem' : 'Act'}</span>
               </div>
             ))}
           </div>
@@ -633,7 +516,7 @@ export const RoutesDrawer: React.FC = () => {
                     height: 28,
                     transform: `translateY(${vi.start}px)`,
                     display: 'grid',
-                    gridTemplateColumns: '1.5fr 0.85fr 0.55fr 0.78fr 62px',
+                    gridTemplateColumns: '1.45fr 0.85fr 0.52fr 0.76fr 78px',
                     alignItems: 'center',
                     padding: '0 6px',
                     fontSize: 10.8,
@@ -662,7 +545,16 @@ export const RoutesDrawer: React.FC = () => {
                     <button
                       type="button"
                       className="icon-btn xs"
-                      style={{ width: 20, height: 20 }}
+                      style={{ width: 19, height: 19 }}
+                      onClick={() => openModal('routeStudio', { editRouteId: d.id })}
+                      title={isTr ? 'Filo & Çizelge' : 'Fleet & Timetable'}
+                    >
+                      <CalendarClock size={10} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn xs"
+                      style={{ width: 19, height: 19 }}
                       onClick={() => openModal('fare', { routeId: d.id })}
                       title={t('pricing')}
                     >
@@ -671,7 +563,7 @@ export const RoutesDrawer: React.FC = () => {
                     <button
                       type="button"
                       className="icon-btn xs"
-                      style={{ width: 20, height: 20 }}
+                      style={{ width: 19, height: 19 }}
                       onClick={() => openModal('routeAnalysis', { routeId: d.id })}
                       title={t('profitAnalysisBtn')}
                     >
@@ -680,7 +572,7 @@ export const RoutesDrawer: React.FC = () => {
                     <button
                       type="button"
                       className="icon-btn xs"
-                      style={{ width: 20, height: 20, color: 'var(--red)' }}
+                      style={{ width: 19, height: 19, color: 'var(--red)' }}
                       onClick={() => closeRoute(d.id)}
                       title={t('closeRoute')}
                     >
@@ -731,9 +623,15 @@ export const RoutesDrawer: React.FC = () => {
                           {d.isCargoOnly && <span className="tag cargo">{t('cargoOnlyRoute')}</span>}
                           {d.hasPriceWar && <span className="tag low">{t('priceWarBadge')}</span>}
                           {d.hsrMinutes !== null && (
-                            <span className="tag amber" title={`High-Speed Rail: ${d.hsrMinutes} min`}>
+                            <span
+                              className="tag amber"
+                              title={`${isTr ? 'Yüksek Hızlı Tren' : 'High-Speed Rail'}: ${d.hsrMinutes} ${isTr ? 'dk' : 'min'}`}
+                            >
                               <TrainFront size={9} style={{ display: 'inline', verticalAlign: 'middle', marginRight: 2 }} />
-                              HSR {Math.floor(d.hsrMinutes / 60)}h{String(d.hsrMinutes % 60).padStart(2, '0')}m
+                              {isTr ? 'YHT' : 'HSR'} {Math.floor(d.hsrMinutes / 60)}
+                              {isTr ? 'sa' : 'h'}
+                              {String(d.hsrMinutes % 60).padStart(2, '0')}
+                              {isTr ? 'dk' : 'm'}
                             </span>
                           )}
                           <span className={`tag mono${d.maxSlotLevel === 3 ? ' blue' : ''}`}>
@@ -741,7 +639,8 @@ export const RoutesDrawer: React.FC = () => {
                           </span>
                         </div>
                         <div className="sub">
-                          {d.fromCity} – {d.toCity} · {fmtDist(d.distKm)} · BE {d.be}% · OTP {d.otp}%
+                          {d.fromCity} – {d.toCity} · {fmtDist(d.distKm)} · {isTr ? 'BB' : 'BE'} {d.be}% · OTP{' '}
+                          {d.otp !== null ? `${d.otp}%` : '—'}
                         </div>
                       </div>
                       <div className="right-col">
@@ -816,7 +715,11 @@ export const RoutesDrawer: React.FC = () => {
                         }}
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <div className="seg-switch compact" role="group" aria-label="RM Policy">
+                        <div
+                          className="seg-switch compact"
+                          role="group"
+                          aria-label={isTr ? 'Gelir Yönetimi Politikası' : 'RM Policy'}
+                        >
                           {RM_POLICIES.map((p) => (
                             <button
                               key={p.id}
@@ -824,12 +727,12 @@ export const RoutesDrawer: React.FC = () => {
                               className={d.rmPolicy === p.id ? 'active' : ''}
                               onClick={() => setRmPolicy(d.id, p.id, d.overbookingPct)}
                             >
-                              {p.label}
+                              {isTr ? p.trLabel : p.label}
                             </button>
                           ))}
                         </div>
                         <div className="row-gap" style={{ fontSize: 10 }}>
-                          <span className="muted">OB:</span>
+                          <span className="muted">{isTr ? 'Fazla Satış:' : 'OB:'}</span>
                           {OVERBOOKING_OPTIONS.map((ob) => (
                             <button
                               key={ob}
@@ -845,7 +748,15 @@ export const RoutesDrawer: React.FC = () => {
                       </div>
                     )}
 
-                    <div className="card-foot" onClick={(e) => e.stopPropagation()}>
+                    <div className="card-foot" style={{ flexWrap: 'wrap' }} onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        className="btn xs ok"
+                        onClick={() => openModal('routeStudio', { editRouteId: d.id })}
+                      >
+                        <CalendarClock size={11} />
+                        <span>{isTr ? 'Filo & Çizelge' : 'Fleet & Timetable'}</span>
+                      </button>
                       <button
                         type="button"
                         className="btn xs ghost"
@@ -860,13 +771,6 @@ export const RoutesDrawer: React.FC = () => {
                       >
                         <BarChart2 size={11} />
                         <span>{t('profitAnalysisBtn')}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="btn xs ok"
-                        onClick={() => handleQuickAssign(d.route)}
-                      >
-                        {t('assignFromRoute')}
                       </button>
                       <button
                         type="button"

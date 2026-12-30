@@ -27,6 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import { AIRPORTS, AIRPORT_MAP } from '../../data/worldData';
+import { normalizeSearchText, searchAirportsSmart } from '../../data/search';
 import type { Route } from '../../sim/types';
 import { useSimStore, useT } from '../../store/useSimStore';
 import type { SimSpeed } from '../../worker/protocol';
@@ -133,7 +134,7 @@ export const CommandPalette: React.FC = () => {
 
   const items = useMemo<PaletteItem[]>(() => {
     const store = useSimStore.getState();
-    const q = query.trim().toLowerCase();
+    const q = normalizeSearchText(query);
 
     const actions: PaletteItem[] = [
       {
@@ -164,13 +165,13 @@ export const CommandPalette: React.FC = () => {
         run: () => store.openModal('fids'),
       },
       {
-        id: 'act-scanner',
+        id: 'act-route-studio',
         group: 'action',
-        title: lang === 'tr' ? 'Fırsat Tarayıcısını Aç' : 'Open Opportunity Scanner',
-        subtitle: 'Market',
-        keywords: 'scanner opportunity fırsat tara',
-        icon: <Search size={14} />,
-        run: () => store.openModal('scanner'),
+        title: lang === 'tr' ? 'Yeni Rota Stüdyosu' : 'New Route Studio',
+        subtitle: 'Route',
+        keywords: 'new route studio timetable schedule yeni rota oluştur çizelge',
+        icon: <RouteIcon size={14} />,
+        run: () => store.openModal('routeStudio'),
       },
       {
         id: 'act-saves',
@@ -261,7 +262,8 @@ export const CommandPalette: React.FC = () => {
     const matchedActions = q
       ? actions.filter(
           (a) =>
-            a.title.toLowerCase().includes(q) || a.keywords.toLowerCase().includes(q),
+            normalizeSearchText(a.title).includes(q) ||
+            normalizeSearchText(a.keywords).includes(q),
         )
       : actions.slice(0, 7);
 
@@ -271,10 +273,10 @@ export const CommandPalette: React.FC = () => {
         const a = AIRPORT_MAP[r.from];
         const b = AIRPORT_MAP[r.to];
         return (
-          r.from.toLowerCase().includes(q) ||
-          r.to.toLowerCase().includes(q) ||
-          (a && a.city.toLowerCase().includes(q)) ||
-          (b && b.city.toLowerCase().includes(q))
+          normalizeSearchText(r.from).includes(q) ||
+          normalizeSearchText(r.to).includes(q) ||
+          (a && normalizeSearchText(a.city).includes(q)) ||
+          (b && normalizeSearchText(b.city).includes(q))
         );
       })
       .slice(0, 6)
@@ -292,20 +294,12 @@ export const CommandPalette: React.FC = () => {
         },
       }));
 
-    // Fast top-12 airport search among all 5,233 airports
-    const matchedAirports: PaletteItem[] = [];
-    if (q.length >= 2) {
-      for (let i = 0; i < AIRPORTS.length && matchedAirports.length < 12; i++) {
-        const ap = AIRPORTS[i];
-        if (
-          ap.code.toLowerCase() === q ||
-          ap.code.toLowerCase().includes(q) ||
-          ap.city.toLowerCase().includes(q) ||
-          ap.name.toLowerCase().includes(q)
-        ) {
-          matchedAirports.push({
+    // Smart-ranked top-12 airport search across all 5,233 airports
+    const matchedAirports: PaletteItem[] =
+      q.length >= 2
+        ? searchAirportsSmart(AIRPORTS, query, 12).map((ap) => ({
             id: `ap-${ap.code}`,
-            group: 'airport',
+            group: 'airport' as const,
             title: `${ap.code} — ${ap.city} (${ap.country})`,
             subtitle: `${ap.name} · ${ap.runwayM}m`,
             keywords: '',
@@ -314,10 +308,8 @@ export const CommandPalette: React.FC = () => {
               store.selectAirport(ap.code);
               store.requestMapFocus({ code: ap.code, zoom: 5.5 });
             },
-          });
-        }
-      }
-    }
+          }))
+        : [];
 
     return [...matchedActions, ...matchedRoutes, ...matchedAirports];
   }, [query, routes, lang, t]);

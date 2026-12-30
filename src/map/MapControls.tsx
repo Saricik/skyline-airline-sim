@@ -96,147 +96,151 @@ export const MapControls: React.FC<MapControlsProps> = ({
   const isTr = lang === 'tr';
 
   return (
-    <div className="map-controls" aria-label={isTr ? 'Harita Kontrolleri' : 'Map Controls'}>
-      {/* Primary compact control pill */}
-      <div className="mc-style-bar">
-        <button
-          type="button"
-          className={`chip-btn${mapState.projection === '2d' ? ' active' : ''}`}
-          onClick={() => mapState.projection !== '2d' && toggleProjection()}
-          title={isTr ? '2B Mercator Atlas' : '2D Mercator Atlas'}
-        >
-          <MapIcon size={13} style={{ verticalAlign: 'middle', marginRight: 3 }} />
-          2D
-        </button>
-        <button
-          type="button"
-          className={`chip-btn${mapState.projection === '3d' ? ' active' : ''}`}
-          onClick={() => mapState.projection !== '3d' && toggleProjection()}
-          title={isTr ? '3B Küre' : '3D Globe'}
-        >
-          <Globe size={13} style={{ verticalAlign: 'middle', marginRight: 3 }} />
-          3D
-        </button>
-        <button
-          type="button"
-          className={`chip-btn${mapState.drawMode ? ' active' : ''}`}
-          onClick={() => toggleDrawMode()}
-          title={isTr ? 'İki dokunuşla rota çiz (D)' : 'Two-tap draw route (D)'}
-        >
-          <RouteIcon size={13} style={{ verticalAlign: 'middle', marginRight: 3 }} />
-          {isTr ? 'Çiz' : 'Draw'}
-        </button>
-        <button
-          type="button"
-          className={`icon-btn xs${expanded ? ' active' : ''}`}
-          onClick={() => setExpanded((v) => !v)}
-          aria-expanded={expanded}
-          aria-label={isTr ? 'Katmanlar ve ayarlar' : 'Layers and map settings'}
-          title={isTr ? 'Katmanlar ve ayarlar' : 'Layers and map settings'}
-          style={
-            expanded
-              ? { background: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }
-              : undefined
-          }
-        >
-          {expanded ? <X size={13} /> : <Layers size={13} />}
-        </button>
-      </div>
+    <>
+      <div className="map-controls" aria-label={isTr ? 'Harita Kontrolleri' : 'Map Controls'}>
+        {/* Primary compact control pill */}
+        <div className="mc-style-bar">
+          <button
+            type="button"
+            className={`chip-btn${mapState.projection === '2d' ? ' active' : ''}`}
+            onClick={() => mapState.projection !== '2d' && toggleProjection()}
+            title={isTr ? '2B Mercator Atlas' : '2D Mercator Atlas'}
+          >
+            <MapIcon size={13} style={{ verticalAlign: 'middle', marginRight: 3 }} />
+            2D
+          </button>
+          <button
+            type="button"
+            className={`chip-btn${mapState.projection === '3d' ? ' active' : ''}`}
+            onClick={() => mapState.projection !== '3d' && toggleProjection()}
+            title={isTr ? '3B Küre' : '3D Globe'}
+          >
+            <Globe size={13} style={{ verticalAlign: 'middle', marginRight: 3 }} />
+            3D
+          </button>
+          <button
+            type="button"
+            className={`chip-btn${mapState.drawMode ? ' active' : ''}`}
+            onClick={() => toggleDrawMode()}
+            title={isTr ? 'İki dokunuşla rota çiz (D)' : 'Two-tap draw route (D)'}
+          >
+            <RouteIcon size={13} style={{ verticalAlign: 'middle', marginRight: 3 }} />
+            {isTr ? 'Çiz' : 'Draw'}
+          </button>
+          <button
+            type="button"
+            className={`icon-btn xs${expanded ? ' active' : ''}`}
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            aria-label={isTr ? 'Katmanlar ve ayarlar' : 'Layers and map settings'}
+            title={isTr ? 'Katmanlar ve ayarlar' : 'Layers and map settings'}
+            style={
+              expanded
+                ? { background: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }
+                : undefined
+            }
+          >
+            {expanded ? <X size={13} /> : <Layers size={13} />}
+          </button>
+        </div>
 
-      {/* Expandable consolidated panel */}
-      {expanded && (
-        <div
-          className="card"
-          style={{
-            width: 'min(268px, calc(100vw - 24px))',
-            padding: '8px 10px',
-            gap: 8,
-            boxShadow: 'var(--shadow-lg)',
-          }}
-        >
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              <MapIcon size={11} /> {isTr ? 'Altlık Harita' : 'Basemap Style'}
-            </span>
-            <div className="seg-switch full compact">
-              {STYLE_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className={mapState.style === opt.id ? 'active' : undefined}
-                  onClick={() => updateMapState({ style: opt.id })}
-                >
-                  {isTr ? opt.labelTr : opt.labelEn}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              <Layers size={11} /> {isTr ? 'Katmanlar' : 'Layers'}
-            </span>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-              {LAYER_OPTIONS.map((opt) => {
-                const active = Boolean(mapState.layers[opt.key]);
-                return (
+        {/* Expandable consolidated panel (strictly above QuickStart & AirportCard) */}
+        {expanded && (
+          <div
+            className="card mc-popover"
+            style={{
+              width: 'min(276px, calc(100vw - 24px))',
+              padding: '9px 11px',
+              gap: 8,
+              boxShadow: 'var(--shadow-lg)',
+              maxHeight: 'calc(100dvh - 150px)',
+              overflowY: 'auto',
+            }}
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <MapIcon size={11} /> {isTr ? 'Altlık Harita' : 'Basemap Style'}
+              </span>
+              <div className="seg-switch full compact">
+                {STYLE_OPTIONS.map((opt) => (
                   <button
-                    key={opt.key}
+                    key={opt.id}
                     type="button"
-                    className={`chip-btn${active ? ' active' : ''}`}
-                    onClick={() => toggleMapLayer(opt.key)}
+                    className={mapState.style === opt.id ? 'active' : undefined}
+                    onClick={() => updateMapState({ style: opt.id })}
                   >
-                    {opt.key === 'weather' && (
-                      <CloudRain size={11} style={{ verticalAlign: 'middle', marginRight: 3 }} />
-                    )}
-                    {opt.key === 'solar' && (
-                      <SunMedium size={11} style={{ verticalAlign: 'middle', marginRight: 3 }} />
-                    )}
                     {isTr ? opt.labelTr : opt.labelEn}
                   </button>
-                );
-              })}
+                ))}
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <Layers size={11} /> {isTr ? 'Katmanlar' : 'Layers'}
+              </span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                {LAYER_OPTIONS.map((opt) => {
+                  const active = Boolean(mapState.layers[opt.key]);
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      className={`chip-btn${active ? ' active' : ''}`}
+                      onClick={() => toggleMapLayer(opt.key)}
+                    >
+                      {opt.key === 'weather' && (
+                        <CloudRain size={11} style={{ verticalAlign: 'middle', marginRight: 3 }} />
+                      )}
+                      {opt.key === 'solar' && (
+                        <SunMedium size={11} style={{ verticalAlign: 'middle', marginRight: 3 }} />
+                      )}
+                      {isTr ? opt.labelTr : opt.labelEn}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <SlidersHorizontal size={11} /> {isTr ? 'Havalimanı Filtresi' : 'Airport Filter'}
+              </span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                {FILTER_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`chip-btn${mapState.airportFilter === opt.id ? ' active' : ''}`}
+                    onClick={() => setAirportFilter(opt.id)}
+                  >
+                    {isTr ? opt.labelTr : opt.labelEn}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span className="card-title">LOD / {isTr ? 'Performans' : 'Performance'}</span>
+              <div className="seg-switch full compact">
+                {LOD_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={mapState.lodMode === opt.id ? 'active' : undefined}
+                    onClick={() => setLodMode(opt.id)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
+        )}
+      </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              <SlidersHorizontal size={11} /> {isTr ? 'Havalimanı Filtresi' : 'Airport Filter'}
-            </span>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-              {FILTER_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className={`chip-btn${mapState.airportFilter === opt.id ? ' active' : ''}`}
-                  onClick={() => setAirportFilter(opt.id)}
-                >
-                  {isTr ? opt.labelTr : opt.labelEn}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span className="card-title">LOD / {isTr ? 'Performans' : 'Performance'}</span>
-            <div className="seg-switch full compact">
-              {LOD_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className={mapState.lodMode === opt.id ? 'active' : undefined}
-                  onClick={() => setLodMode(opt.id)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Zoom & Reset buttons */}
-      <div className="mc-btns">
+      {/* Bottom-right Zoom & Reset buttons (always clear of AirportInspector & QuickStart) */}
+      <div className="mc-btns mc-btns-floating" aria-label={isTr ? 'Yakınlaştırma' : 'Zoom controls'}>
         <button
           type="button"
           className="mc-btn"
@@ -266,12 +270,12 @@ export const MapControls: React.FC<MapControlsProps> = ({
         </button>
       </div>
 
-      {/* Live cursor coordinates (desktop pointer) */}
+      {/* Live cursor coordinates (desktop pointer, anchored at bottom-right) */}
       {mapState.cursorCoords && (
-        <div className="mc-coords mono">
+        <div className="mc-coords mc-coords-floating mono">
           {mapState.cursorCoords.lat.toFixed(2)}°, {mapState.cursorCoords.lon.toFixed(2)}°
         </div>
       )}
-    </div>
+    </>
   );
 };

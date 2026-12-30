@@ -344,11 +344,17 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
 /* ==================== DESKTOP MAP CONTROLS & LEGEND ==================== */
 .map-controls {
   position: absolute; right: 12px; top: 12px;
-  display: flex; flex-direction: column; align-items: flex-end; gap: 6px; z-index: 18;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 6px; z-index: 26;
+}
+.mc-popover {
+  position: relative; z-index: 27;
 }
 .mc-btns {
   display: flex; flex-direction: column; background: var(--bg-bar);
   border: 1px solid var(--border-strong); border-radius: 4px; overflow: hidden; box-shadow: var(--shadow);
+}
+.mc-btns-floating {
+  position: absolute; right: 12px; bottom: 42px; z-index: 18;
 }
 .mc-btn {
   width: 28px; height: 28px; border: none; border-bottom: 1px solid var(--border);
@@ -359,6 +365,10 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
 .mc-coords {
   background: var(--bg-bar); border: 1px solid var(--border); border-radius: 3px;
   padding: 2px 7px; font-size: 10px; color: var(--text-muted); box-shadow: var(--shadow);
+}
+.mc-coords-floating {
+  position: absolute; right: 12px; bottom: 14px; z-index: 18;
+  pointer-events: none;
 }
 
 .map-legend {
@@ -387,12 +397,18 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
 .al-item.warn { border-color: var(--amber); } .al-item.bad { border-color: var(--red); } .al-item.ok { border-color: var(--green); }
 
 .airport-card {
-  position: absolute; top: 64px; right: 12px; bottom: auto; width: 316px;
-  max-height: calc(100% - 76px); overflow-y: auto;
+  position: absolute; top: 66px; right: 12px; bottom: auto; width: 316px;
+  max-height: calc(100% - 196px); overflow-y: auto;
   background: var(--bg-card); border: 1px solid var(--border-strong); border-radius: 5px;
-  padding: 10px 11px; z-index: 21; box-shadow: var(--shadow-lg); display: flex; flex-direction: column; gap: 8px;
+  padding: 0 11px 10px; z-index: 21; box-shadow: var(--shadow-lg); display: flex; flex-direction: column; gap: 8px;
 }
 .ac-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; }
+.airport-card .ac-head {
+  position: sticky; top: 0; z-index: 5;
+  background: var(--bg-panel);
+  margin: 0 -11px; padding: 10px 11px 8px;
+  border-bottom: 1px solid var(--border);
+}
 .ac-code { font-size: 14.5px; font-weight: 800; color: var(--accent); }
 .ac-code span { color: var(--text); font-size: 12.5px; font-weight: 700; }
 .ac-markets { display: flex; flex-direction: column; gap: 3px; }
@@ -963,6 +979,14 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
     top: 8px;
     max-width: none;
   }
+  .mc-btns-floating {
+    right: calc(8px + var(--safe-right));
+    bottom: calc(56px + env(safe-area-inset-bottom, 0px) + 12px);
+    z-index: 18;
+  }
+  .mc-coords-floating {
+    display: none;
+  }
   .airport-card,
   .flight-card {
     top: auto;
@@ -997,6 +1021,13 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
   .wizard-card,
   .modal-card {
     max-height: calc(100dvh - 16px - var(--safe-top) - var(--safe-bottom));
+  }
+}
+
+@media (min-width: 769px) {
+  .airport-card {
+    top: 66px !important;
+    max-height: calc(100% - 196px) !important;
   }
 }
 

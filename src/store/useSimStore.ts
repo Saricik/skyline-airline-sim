@@ -68,13 +68,13 @@ import type {
   LiveryUpdatePayload,
   MarketingScope,
   NewGameOptionsPayload,
-  OpportunityRow,
-  OpportunityScope,
   OverbookingPct,
   PartnershipTier,
   RmPolicy,
   RotationPayload,
   RouteFaresPayload,
+  RouteTimetableAllocation,
+  RouteTimetablePreviewPayload,
   SalaryTier,
   SimSpeed,
   SkipProgressPayload,
@@ -105,16 +105,23 @@ export type ModalType =
   | 'cabin'
   | 'fare'
   | 'routeAnalysis'
-  | 'scanner'
+  | 'routeStudio'
   | 'fids'
   | 'skipWeeks'
   | 'saves'
   | 'wizard'
   | 'news';
 
+export interface RouteStudioModalPayload {
+  fromCode?: string;
+  toCode?: string;
+  editRouteId?: string;
+  preselectAircraftId?: string;
+}
+
 export interface ActiveModal {
   type: ModalType;
-  payload?: Record<string, unknown>;
+  payload?: Record<string, unknown> & RouteStudioModalPayload;
 }
 
 export type MapProjection = '2d' | '3d';
@@ -180,9 +187,10 @@ export interface StationIndexEntry {
   dailyDeps: number;
 }
 
-export interface OpportunitiesSlice {
-  scope: OpportunityScope;
-  rows: OpportunityRow[];
+export interface RouteTimetablePreviewSlice {
+  fromCode: string;
+  toCode: string;
+  data: RouteTimetablePreviewPayload | null;
   loading: boolean;
 }
 
@@ -434,7 +442,7 @@ export interface SimStoreState {
   latestNews: StructuredNewsPayload[];
 
   // Async worker query slices
-  opportunities: OpportunitiesSlice | null;
+  routeTimetablePreview: RouteTimetablePreviewSlice | null;
   routePreview: RoutePreviewSlice | null;
   routeAnalysis: RouteAnalysisSlice | null;
   fids: FidsSlice | null;
@@ -525,7 +533,23 @@ export interface SimStoreState {
     automation?: AutomationUpdatePayload;
     quickStartDismissed?: boolean;
   }) => void;
-  scanOpportunities: (scope?: OpportunityScope, limit?: number) => void;
+  previewRouteTimetable: (payload: {
+    fromCode: string;
+    toCode: string;
+    fares?: Partial<RouteFaresPayload>;
+    allocations: RouteTimetableAllocation[];
+  }) => void;
+  openRouteWithTimetable: (payload: {
+    fromCode: string;
+    toCode: string;
+    fares?: Partial<RouteFaresPayload>;
+    allocations: RouteTimetableAllocation[];
+  }) => void;
+  updateRouteTimetable: (payload: {
+    routeId: string;
+    fares?: Partial<RouteFaresPayload>;
+    allocations: RouteTimetableAllocation[];
+  }) => void;
   previewRoute: (payload: {
     fromCode: string;
     toCode: string;
@@ -589,7 +613,7 @@ export interface SimStoreState {
   selectAirport: (code: string | null) => void;
   selectRoute: (routeId: string | null) => void;
   trackFlight: (flightId: string | null, flightIndex?: number | null) => void;
-  openModal: (type: ModalType, payload?: Record<string, unknown>) => void;
+  openModal: (type: ModalType, payload?: ActiveModal['payload']) => void;
   closeModal: () => void;
   setCrisisExpanded: (expanded: boolean) => void;
   setRouteBuilder: (partial: Partial<RouteBuilderState>) => void;
@@ -634,10 +658,10 @@ const DEFAULT_CLOCK: ClockTickPayload = {
 
 const DEFAULT_MAP_STATE: MapState = {
   projection: '2d',
-  style: getTheme() === 'dark' ? 'dark' : 'light',
+  style: 'terrain',
   layers: {
     network: true,
-    rivals: true,
+    rivals: false,
     rivalTraffic: true,
     demand: false,
     heatmap: false,
@@ -823,7 +847,16 @@ export const useSimStore = create<SimStoreState>((set, get) => {
           playMilestone();
           const lang = get().lang;
           for (const m of ev.milestonesUnlocked) {
-            get().toast(translate(lang, m.key), 'ok');
+            const msName = translate(lang, m.key);
+            get().toast(
+              msName === m.key
+                ? m.key
+                : translate(lang, 'milestoneUnlocked', {
+                    name: msName,
+                    reward: `$${Math.round(m.reward).toLocaleString('en-US')}`,
+                  }),
+              'ok',
+            );
           }
         }
 
@@ -869,11 +902,13 @@ export const useSimStore = create<SimStoreState>((set, get) => {
         break;
       }
 
-      case 'OPPORTUNITIES_RESULT': {
+      case 'ROUTE_TIMETABLE_PREVIEW_RESULT': {
+        const { type: _type, requestId: _reqId, ...data } = ev;
         set({
-          opportunities: {
-            scope: ev.scope,
-            rows: ev.opportunities,
+          routeTimetablePreview: {
+            fromCode: data.fromCode,
+            toCode: data.toCode,
+            data,
             loading: false,
           },
         });
@@ -1015,7 +1050,7 @@ export const useSimStore = create<SimStoreState>((set, get) => {
     stationsByCode: {},
     latestNews: [],
 
-    opportunities: null,
+    routeTimetablePreview: null,
     routePreview: null,
     routeAnalysis: null,
     fids: null,
@@ -1279,15 +1314,29 @@ export const useSimStore = create<SimStoreState>((set, get) => {
       sendCommand({ type: 'UPDATE_BRAND', ...payload });
     },
 
-    scanOpportunities: (scope = 'hub', limit = 40) => {
+    previewRouteTimetable: (payload) => {
       set({
-        opportunities: {
-          scope,
-          rows: get().opportunities?.rows ?? [],
+        routeTimetablePreview: {
+          fromCode: payload.fromCode,
+          toCode: payload.toCode,
+          data: get().routeTimetablePreview?.fromCode === payload.fromCode &&
+            get().routeTimetablePreview?.toCode === payload.toCode
+            ? get().routeTimetablePreview?.data ?? null
+            : null,
           loading: true,
         },
       });
-      sendCommand({ type: 'SCAN_OPPORTUNITIES', scope, limit });
+      sendCommand({ type: 'PREVIEW_ROUTE_TIMETABLE', ...payload });
+    },
+
+    openRouteWithTimetable: (payload) => {
+      sendCommand({ type: 'OPEN_ROUTE_WITH_TIMETABLE', ...payload });
+      playChime();
+    },
+
+    updateRouteTimetable: (payload) => {
+      sendCommand({ type: 'UPDATE_ROUTE_TIMETABLE', ...payload });
+      playChime();
     },
 
     previewRoute: (payload) => {

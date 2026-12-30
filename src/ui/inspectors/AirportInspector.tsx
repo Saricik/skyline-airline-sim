@@ -10,7 +10,7 @@
  * - Top O&D market pairs & Open Route quick actions
  */
 
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Building2, PlaneTakeoff, TrainFront, Tv, X } from 'lucide-react';
 import { AIRPORT_MAP, TOP_HUBS } from '../../data/worldData';
 import { getBaseDemand } from '../../sim/demand';
@@ -27,8 +27,6 @@ export const AirportInspector: React.FC = () => {
   const routesByPair = useSimStore((s) => s.routesByPair);
   const inspectionSlice = useSimStore((s) => s.airportInspection);
   const selectAirport = useSimStore((s) => s.selectAirport);
-  const setActiveTab = useSimStore((s) => s.setActiveTab);
-  const setRouteBuilder = useSimStore((s) => s.setRouteBuilder);
   const upgradeStation = useSimStore((s) => s.upgradeStation);
   const coinvestTerminal = useSimStore((s) => s.coinvestTerminal);
   const openModal = useSimStore((s) => s.openModal);
@@ -37,6 +35,13 @@ export const AirportInspector: React.FC = () => {
   const lang = useSimStore((s) => s.lang);
   const t = useT();
   const isTr = lang === 'tr';
+
+  const [confirmLounge, setConfirmLounge] = useState(false);
+
+  // Reset lounge confirmation when switching airports
+  useEffect(() => {
+    setConfirmLounge(false);
+  }, [code]);
 
   const ap = code ? AIRPORT_MAP[code] : undefined;
 
@@ -179,9 +184,8 @@ export const AirportInspector: React.FC = () => {
     (ap.trafficTier === 3 ? 3_800_000 : ap.trafficTier === 2 ? 2_200_000 : 1_200_000),
   );
 
-  const openBuilder = (from: string, to: string) => {
-    setActiveTab('routes');
-    setRouteBuilder({ open: true, from, to });
+  const openBuilder = (from: string, to?: string) => {
+    openModal('routeStudio', to ? { fromCode: from, toCode: to } : { fromCode: from });
   };
 
   const handleOpenFids = () => {
@@ -189,13 +193,26 @@ export const AirportInspector: React.FC = () => {
     openModal('fids', { airportCode: code, scope: 'airport' });
   };
 
+  const loungeCost = localData.loungeTier === 0 ? 1_200_000 : 2_100_000;
+
   return (
     <section
       className="airport-card bottom-sheet"
       aria-label={`${code} ${ap.city}`}
       style={{ height: 'auto', width: 344, maxHeight: 'calc(100dvh - 110px)', overflowY: 'auto' }}
     >
-      <div className="ac-head">
+      <div
+        className="ac-head"
+        style={{
+          position: 'sticky',
+          top: 0,
+          zIndex: 5,
+          background: 'var(--bg-panel, var(--panel, var(--surface)))',
+          paddingTop: 4,
+          paddingBottom: 6,
+          marginBottom: 4,
+        }}
+      >
         <div style={{ minWidth: 0 }}>
           <div className="ac-code">
             <span className="mono">{ap.code}</span>{' '}
@@ -220,6 +237,7 @@ export const AirportInspector: React.FC = () => {
         <button
           type="button"
           className="icon-btn xs"
+          style={{ flexShrink: 0 }}
           onClick={() => selectAirport(null)}
           title={t('close')}
           aria-label={t('close')}
@@ -422,7 +440,7 @@ export const AirportInspector: React.FC = () => {
         <button
           type="button"
           className="btn xs primary"
-          onClick={() => openBuilder(code, localData.topMarkets[0]?.code || 'LHR')}
+          onClick={() => openBuilder(code)}
         >
           <PlaneTakeoff size={12} /> {t('openFromHere')}
         </button>
@@ -439,13 +457,29 @@ export const AirportInspector: React.FC = () => {
           <Tv size={12} /> FIDS
         </button>
         {localData.served && localData.loungeTier < 2 && (
-          <button
-            type="button"
-            className="btn xs ghost ml-auto"
-            onClick={() => upgradeStation(code, 'lounge')}
-          >
-            {localData.loungeTier === 0 ? 'Lounge' : 'VIP'}
-          </button>
+          confirmLounge ? (
+            <button
+              type="button"
+              className="btn xs warn ml-auto"
+              onClick={() => {
+                upgradeStation(code, 'lounge');
+                setConfirmLounge(false);
+              }}
+              onBlur={() => setConfirmLounge(false)}
+            >
+              {isTr
+                ? `Onayla (${fmtCompactMoney(loungeCost)})?`
+                : `Confirm (${fmtCompactMoney(loungeCost)})?`}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn xs ghost ml-auto"
+              onClick={() => setConfirmLounge(true)}
+            >
+              {localData.loungeTier === 0 ? 'Lounge' : 'VIP'}
+            </button>
+          )
         )}
       </div>
     </section>

@@ -223,10 +223,56 @@ export function RouteAnalysisModal({ payload, onClose }: RouteAnalysisModalProps
     freshEst?.rivals ??
     routePreview?.preview?.rivals ??
     [];
-  const leakage: MarketLeakageBreakdown | null =
+  const rawLeakage: MarketLeakageBreakdown | null =
     (analysisPayload?.leakage as MarketLeakageBreakdown | null | undefined) ??
     st.leakage ??
     null;
+  const leakage: MarketLeakageBreakdown | null = (() => {
+    if (!rawLeakage) return null;
+    const carriedPax = Math.max(
+      0,
+      Math.round(st.directPax || (st.ecoPax ?? 0) + (st.bizPax ?? 0) + (st.firstPax ?? 0)),
+    );
+    const capSum =
+      rawLeakage.captured.directLocal +
+      rawLeakage.captured.ownHubFeed +
+      rawLeakage.captured.allianceFeed +
+      rawLeakage.captured.contractBlock;
+    if (capSum > 0 || carriedPax <= 0) return rawLeakage;
+    const tam = Math.max(carriedPax, rawLeakage.totalAddressableMarket || carriedPax);
+    const direct = Math.min(tam, carriedPax);
+    const remain = Math.max(0, tam - direct);
+    const origLeakedSum =
+      rawLeakage.leaked.nonstopRivals +
+      rawLeakage.leaked.oneStopRivalHubs +
+      rawLeakage.leaked.siblingCatchment +
+      rawLeakage.leaked.highSpeedRail +
+      rawLeakage.leaked.pricedOutOrSpilled;
+    const scale = origLeakedSum > 0 ? remain / origLeakedSum : 0;
+    const nonstopRivals = origLeakedSum > 0 ? Math.round(rawLeakage.leaked.nonstopRivals * scale) : 0;
+    const oneStopRivalHubs = origLeakedSum > 0 ? Math.round(rawLeakage.leaked.oneStopRivalHubs * scale) : 0;
+    const siblingCatchment = origLeakedSum > 0 ? Math.round(rawLeakage.leaked.siblingCatchment * scale) : 0;
+    const highSpeedRail = origLeakedSum > 0 ? Math.round(rawLeakage.leaked.highSpeedRail * scale) : 0;
+    const pricedOutOrSpilled = Math.max(
+      0,
+      remain - (nonstopRivals + oneStopRivalHubs + siblingCatchment + highSpeedRail),
+    );
+    return {
+      ...rawLeakage,
+      totalAddressableMarket: tam,
+      captured: {
+        ...rawLeakage.captured,
+        directLocal: direct,
+      },
+      leaked: {
+        nonstopRivals,
+        oneStopRivalHubs,
+        siblingCatchment,
+        highSpeedRail,
+        pricedOutOrSpilled,
+      },
+    };
+  })();
 
   const rmPolicy: RmPolicy = route.rmPolicy ?? 'balanced';
   const overbookingPct: OverbookingPct = route.overbookingPct ?? 0;
@@ -389,10 +435,11 @@ export function RouteAnalysisModal({ payload, onClose }: RouteAnalysisModalProps
           style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}
         >
           <span>
-            Yield <b>×{rmEffects.yieldMult.toFixed(2)}</b> · Demand <b>×{rmEffects.demandMult.toFixed(2)}</b>
+            {lang === 'tr' ? 'Getiri' : 'Yield'} <b>×{rmEffects.yieldMult.toFixed(2)}</b> ·{' '}
+            {lang === 'tr' ? 'Talep' : 'Demand'} <b>×{rmEffects.demandMult.toFixed(2)}</b>
           </span>
           <span className={rmEffects.deniedBoardingCompUsd > 0 ? 'amber-txt' : ''}>
-            DB Risk: <b>{fmtCompactMoney(rmEffects.deniedBoardingCompUsd)}/d</b>
+            {lang === 'tr' ? 'DB Tazm. Riski' : 'DB Risk'}: <b>{fmtCompactMoney(rmEffects.deniedBoardingCompUsd)}/d</b>
           </span>
         </div>
       </div>
@@ -549,7 +596,15 @@ export function RouteAnalysisModal({ payload, onClose }: RouteAnalysisModalProps
           <Trash2 size={13} />
           {t('closeRoute')}
         </button>
-        <div className="row-gap">
+        <div className="row-gap" style={{ flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn ghost"
+            onClick={() => openModal('routeStudio', { editRouteId: route.id })}
+          >
+            <GitBranch size={13} />
+            {lang === 'tr' ? 'Filo & Çizelge' : 'Fleet & Timetable'}
+          </button>
           <button
             type="button"
             className="btn ghost"

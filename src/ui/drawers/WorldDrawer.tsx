@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
-  ArrowUpDown,
   Building,
   FileSignature,
   Globe,
@@ -40,17 +39,17 @@ interface BoardEntry {
   isYou: boolean;
 }
 
-const TIER_FILTERS: Array<{ id: TierFilter; label: string }> = [
-  { id: 'all', label: 'All' },
-  { id: 't1', label: 'Tier 1' },
-  { id: 't2', label: 'Tier 2' },
-  { id: 't3', label: 'Tier 3 STOL' },
-  { id: 'cargo', label: 'Cargo' },
+const TIER_FILTERS: Array<{ id: TierFilter; en: string; tr: string }> = [
+  { id: 'all', en: 'All', tr: 'Tümü' },
+  { id: 't1', en: 'Tier 1', tr: 'Kademe 1' },
+  { id: 't2', en: 'Tier 2', tr: 'Kademe 2' },
+  { id: 't3', en: 'Tier 3 STOL', tr: 'Kademe 3 STOL' },
+  { id: 'cargo', en: 'Cargo', tr: 'Kargo' },
 ];
 
 /**
  * Promoted World & Rivals primary drawer (Phase 2 + Phase 3):
- * - Leaderboard (virtualized 454-carrier 3-tier global table with Tier/Cargo chips, search & sort)
+ * - Leaderboard (virtualized 454-carrier 3-tier global table with clickable column-header sort, Tier/Cargo chips & search)
  * - Alliances & Partnerships (Starline, OneSky, AeroTeam join/leave + gateway feed rules)
  * - Contracts (PSO Regional Subsidy Tenders, Tour-Operator Charter Blocks, Corporate B2B RFPs)
  * - Group & Marketing (Route/Hub Launch Marketing & Airline-Within-an-Airline Subsidiaries)
@@ -59,6 +58,7 @@ const TIER_FILTERS: Array<{ id: TierFilter; label: string }> = [
 export const WorldDrawer: React.FC = () => {
   const t = useT();
   const lang = useSimStore((s) => s.lang);
+  const isTr = lang === 'tr';
   const gameState = useSimStore((s) => s.gameState);
   const worldIntel = useSimStore((s) => s.worldIntel);
   const requestWorldIntel = useSimStore((s) => s.requestWorldIntel);
@@ -220,11 +220,16 @@ export const WorldDrawer: React.FC = () => {
     }
   };
 
+  const sortArrow = (s: LbSort) => (sortBy === s ? (sortDesc ? ' ↓' : ' ↑') : '');
+
   const handleLaunchMarketing = (e: React.FormEvent) => {
     e.preventDefault();
     const target = (mktTarget || gameState.airline.hubCode).trim().toUpperCase();
     if (!target) {
-      toast('Enter a target airport or route code', 'warn');
+      toast(
+        isTr ? 'Bir hedef havalimanı veya rota kodu girin.' : 'Enter a target airport or route code',
+        'warn',
+      );
       return;
     }
     launchMarketing(mktScope, target, mktDays);
@@ -234,10 +239,15 @@ export const WorldDrawer: React.FC = () => {
   const handleCreateSubsidiary = (e: React.FormEvent) => {
     e.preventDefault();
     const nm = subName.trim();
-    const iata = subIata.trim().toUpperCase();
+    const iata = subIata.trim().toUpperCase().replace(/[^A-Z]/g, '');
     const hub = (subHub || gameState.airline.hubCode).trim().toUpperCase();
     if (!nm || iata.length < 2) {
-      toast('Enter a subsidiary name and 2-letter IATA code', 'warn');
+      toast(
+        isTr
+          ? 'İştirak adı ve 2 harfli IATA kodu girin.'
+          : 'Enter a subsidiary name and 2-letter IATA code',
+        'warn',
+      );
       return;
     }
     createSubsidiary({
@@ -263,28 +273,48 @@ export const WorldDrawer: React.FC = () => {
   const playerAllianceId = intel.playerAllianceId ?? null;
   const allianceList = intel.alliances ?? [];
 
+  const headerBtnStyle = (active: boolean): React.CSSProperties => ({
+    border: 'none',
+    background: 'transparent',
+    color: active ? 'var(--accent)' : 'inherit',
+    font: 'inherit',
+    fontWeight: active ? 800 : 700,
+    cursor: 'pointer',
+    padding: 0,
+    textAlign: 'inherit',
+    whiteSpace: 'nowrap',
+  });
+
+  const scopeLabel = (scope: string) => {
+    if (!isTr) return scope.replace(/_/g, ' ');
+    if (scope === 'hub') return 'Merkez';
+    if (scope === 'route') return 'Rota';
+    if (scope === 'event_sponsorship') return 'Etkinlik';
+    return scope;
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 7, flex: 1, minHeight: 0 }}>
       <div className="seg-switch full" style={{ flexShrink: 0, overflowX: 'auto' }}>
         <button type="button" className={subTab === 'leaderboard' ? 'active' : ''} onClick={() => setSubTab('leaderboard')}>
           <Trophy size={11} />
-          <span>{lang === 'tr' ? 'Sıralama' : 'Ranks'}</span>
+          <span>{isTr ? 'Sıralama' : 'Ranks'}</span>
         </button>
         <button type="button" className={subTab === 'alliances' ? 'active' : ''} onClick={() => setSubTab('alliances')}>
           <Handshake size={11} />
-          <span>{lang === 'tr' ? 'İttifaklar' : 'Alliances'}</span>
+          <span>{isTr ? 'İttifaklar' : 'Alliances'}</span>
         </button>
         <button type="button" className={subTab === 'contracts' ? 'active' : ''} onClick={() => setSubTab('contracts')}>
           <FileSignature size={11} />
-          <span>{lang === 'tr' ? 'Sözleşmeler' : 'Contracts'}</span>
+          <span>{isTr ? 'Sözleşmeler' : 'Contracts'}</span>
         </button>
         <button type="button" className={subTab === 'group' ? 'active' : ''} onClick={() => setSubTab('group')}>
           <Building size={11} />
-          <span>{lang === 'tr' ? 'Grup' : 'Group'}</span>
+          <span>{isTr ? 'Grup' : 'Group'}</span>
         </button>
         <button type="button" className={subTab === 'events' ? 'active' : ''} onClick={() => setSubTab('events')}>
           <Newspaper size={11} />
-          <span>{lang === 'tr' ? 'Akış' : 'Feed'}</span>
+          <span>{isTr ? 'Akış' : 'Feed'}</span>
           {activeEvents.length > 0 && <span className="tag amber">{activeEvents.length}</span>}
         </button>
       </div>
@@ -294,28 +324,16 @@ export const WorldDrawer: React.FC = () => {
         <>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 5, flexShrink: 0 }}>
             <div className="chip-row" style={{ flexWrap: 'wrap' }}>
-              {TIER_FILTERS.map((tf) => {
-                const trLabel =
-                  tf.id === 'all'
-                    ? 'Tümü'
-                    : tf.id === 'cargo'
-                      ? 'Kargo'
-                      : tf.id === 't3'
-                        ? 'Kademe 3 STOL'
-                        : tf.id === 't2'
-                          ? 'Kademe 2'
-                          : 'Kademe 1';
-                return (
-                  <button
-                    key={tf.id}
-                    type="button"
-                    className={`chip-btn${tierFilter === tf.id ? ' active' : ''}`}
-                    onClick={() => setTierFilter(tf.id)}
-                  >
-                    {lang === 'tr' ? trLabel : tf.label}
-                  </button>
-                );
-              })}
+              {TIER_FILTERS.map((tf) => (
+                <button
+                  key={tf.id}
+                  type="button"
+                  className={`chip-btn${tierFilter === tf.id ? ' active' : ''}`}
+                  onClick={() => setTierFilter(tf.id)}
+                >
+                  {isTr ? tf.tr : tf.en}
+                </button>
+              ))}
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -335,31 +353,17 @@ export const WorldDrawer: React.FC = () => {
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search airline, hub (IST, LHR), strategy..."
+                  placeholder={
+                    isTr
+                      ? 'Havayolu, merkez (IST, LHR), strateji ara...'
+                      : 'Search airline, hub (IST, LHR), strategy...'
+                  }
                   style={{ paddingLeft: 28, paddingTop: 5, paddingBottom: 5 }}
                 />
               </div>
-              <span className="small muted mono">{board.length}</span>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-              <ArrowUpDown size={11} className="muted" />
-              {([
-                { id: 'profit', label: 'Wk Profit' },
-                { id: 'routes', label: 'Routes' },
-                { id: 'fleet', label: 'Fleet' },
-                { id: 'name', label: 'Name' },
-              ] as const).map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  className={`chip-btn${sortBy === s.id ? ' active' : ''}`}
-                  style={{ padding: '2px 6px', fontSize: 10 }}
-                  onClick={() => toggleSort(s.id)}
-                >
-                  {s.label} {sortBy === s.id ? (sortDesc ? '↓' : '↑') : ''}
-                </button>
-              ))}
+              <span className="small muted mono" style={{ whiteSpace: 'nowrap' }}>
+                {board.length}
+              </span>
             </div>
           </div>
 
@@ -368,10 +372,47 @@ export const WorldDrawer: React.FC = () => {
             className="virtual-list-wrap"
             style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 5 }}
           >
+            {/* Single clickable sort table header */}
             <div className="lb-row header" style={{ padding: '6px 8px', position: 'sticky', top: 0, zIndex: 2 }}>
-              <span># {t('colAirline')}</span>
-              <span>{t('fleet')}/{t('routes')}</span>
-              <span>{t('colWkProfit')}</span>
+              <button
+                type="button"
+                style={headerBtnStyle(sortBy === 'name')}
+                onClick={() => toggleSort('name')}
+                title={isTr ? 'Ada göre sırala' : 'Sort by name'}
+              >
+                # {t('colAirline')}
+                {sortArrow('name')}
+              </button>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                <button
+                  type="button"
+                  style={headerBtnStyle(sortBy === 'fleet')}
+                  onClick={() => toggleSort('fleet')}
+                  title={isTr ? 'Filo sayısına göre sırala' : 'Sort by fleet'}
+                >
+                  {t('fleet')}
+                  {sortArrow('fleet')}
+                </button>
+                <span className="muted">/</span>
+                <button
+                  type="button"
+                  style={headerBtnStyle(sortBy === 'routes')}
+                  onClick={() => toggleSort('routes')}
+                  title={isTr ? 'Rota sayısına göre sırala' : 'Sort by routes'}
+                >
+                  {t('routes')}
+                  {sortArrow('routes')}
+                </button>
+              </span>
+              <button
+                type="button"
+                style={headerBtnStyle(sortBy === 'profit')}
+                onClick={() => toggleSort('profit')}
+                title={isTr ? 'Haftalık kâra göre sırala' : 'Sort by weekly profit'}
+              >
+                {t('colWkProfit')}
+                {sortArrow('profit')}
+              </button>
               <span />
             </div>
 
@@ -411,7 +452,7 @@ export const WorldDrawer: React.FC = () => {
                           <span className="tag" style={{ flexShrink: 0 }}>T{b.tier}</span>
                         ) : null}
                         {b.bankrupt && <span className="tag low" style={{ flexShrink: 0 }}>{t('rivalBankruptBadge')}</span>}
-                        {b.wars > 0 && <span className="tag low" style={{ flexShrink: 0 }}>WAR</span>}
+                        {b.wars > 0 && <span className="tag low" style={{ flexShrink: 0 }}>{isTr ? 'SAVAŞ' : 'WAR'}</span>}
                       </span>
                       <span className="mono">{b.fleetCount}/{b.routesLen}</span>
                       <span className={`mono ${b.wkProfit >= 0 ? 'pos' : 'neg'}`}>{fmtCompactMoney(b.wkProfit)}</span>
@@ -444,7 +485,11 @@ export const WorldDrawer: React.FC = () => {
           <div className="card">
             <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
               <Globe size={13} />
-              <span>Global Alliances (Gateway Feed ≥ 3.8★, ≥ 82% OTP)</span>
+              <span>
+                {isTr
+                  ? 'Küresel İttifaklar (Bağlantı ≥ 3.8★, ≥ %82 OTP)'
+                  : 'Global Alliances (Gateway Feed ≥ 3.8★, ≥ 82% OTP)'}
+              </span>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {(allianceList.length > 0
@@ -461,11 +506,17 @@ export const WorldDrawer: React.FC = () => {
                     name: al.name,
                     color: al.color,
                     minRating: al.minRating,
-                    members: 12,
+                    members: -1,
                     isMember: playerAllianceId === al.id,
                   }))
               ).map((al) => {
                 const eligible = gameState.airline.rating >= al.minRating;
+                const memberText =
+                  al.members >= 0
+                    ? `${al.members} ${isTr ? 'havayolu' : 'airlines'}`
+                    : isTr
+                      ? 'Yükleniyor...'
+                      : 'Loading...';
                 return (
                   <div
                     key={al.id}
@@ -474,14 +525,14 @@ export const WorldDrawer: React.FC = () => {
                   >
                     <div>
                       <b>{al.name}</b>{' '}
-                      {al.isMember && <span className="tag green">Member</span>}
+                      {al.isMember && <span className="tag green">{isTr ? 'Üye' : 'Member'}</span>}
                       <div className="small muted mono">
-                        {al.members} airlines · Min ★ {al.minRating.toFixed(1)} · Gateway feed
+                        {memberText} · Min ★ {al.minRating.toFixed(1)} · {isTr ? 'Bağlantı akışı' : 'Gateway feed'}
                       </div>
                     </div>
                     {al.isMember ? (
                       <button type="button" className="btn xs danger-ghost" onClick={() => leaveAlliance()}>
-                        Leave
+                        {isTr ? 'Ayrıl' : 'Leave'}
                       </button>
                     ) : (
                       <button
@@ -490,7 +541,7 @@ export const WorldDrawer: React.FC = () => {
                         disabled={!eligible || Boolean(playerAllianceId)}
                         onClick={() => joinAlliance(al.id)}
                       >
-                        {eligible ? 'Join' : `★ ${al.minRating}`}
+                        {eligible ? (isTr ? 'Katıl' : 'Join') : `★ ${al.minRating}`}
                       </button>
                     )}
                   </div>
@@ -513,7 +564,7 @@ export const WorldDrawer: React.FC = () => {
                       {rv.name} <small className="muted mono">({rv.hub})</small>
                     </span>
                     {tier === 'codeshare' ? (
-                      <span className="tag green">Codeshare</span>
+                      <span className="tag green">{isTr ? 'Ortak Uçuş' : 'Codeshare'}</span>
                     ) : (
                       <span className="asg-btns">
                         {tier !== 'interline' ? (
@@ -524,7 +575,7 @@ export const WorldDrawer: React.FC = () => {
                           <span className="tag blue">Interline</span>
                         )}
                         <button type="button" className="btn xs primary" onClick={() => signPartnership(rv.id, 'codeshare')}>
-                          Codeshare
+                          {isTr ? 'Ortak Uçuş' : 'Codeshare'}
                         </button>
                       </span>
                     )}
@@ -540,22 +591,28 @@ export const WorldDrawer: React.FC = () => {
       {subTab === 'contracts' && (
         <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div className="card">
-            <div className="card-title">PSO / EAS Regional Lifeline Subsidies ({psoTenders.length})</div>
+            <div className="card-title">
+              {isTr
+                ? `PSO / EAS Bölgesel Kamu Hizmeti İhaleleri (${psoTenders.length})`
+                : `PSO / EAS Regional Lifeline Subsidies (${psoTenders.length})`}
+            </div>
             {psoTenders.length === 0 ? (
-              <div className="small muted">No open PSO tenders right now.</div>
+              <div className="small muted">
+                {isTr ? 'Şu an açık PSO ihalesi yok.' : 'No open PSO tenders right now.'}
+              </div>
             ) : (
               psoTenders.map((td) => (
                 <div key={td.id} className="asg-row" style={{ padding: '6px 8px' }}>
                   <div>
                     <b className="mono">{td.from} ↔ {td.to}</b>{' '}
-                    {td.awardedToPlayer && <span className="tag green">Active</span>}
+                    {td.awardedToPlayer && <span className="tag green">{isTr ? 'Aktif' : 'Active'}</span>}
                     <div className="small muted mono">
-                      +{fmtCompactMoney(td.subsidyPerFlightUsd)}/flt · {td.minWeeklyFreq}×/wk · ≥{td.minOtpPct}% OTP · {td.termMonths}m
+                      +{fmtCompactMoney(td.subsidyPerFlightUsd)}/{isTr ? 'uçuş' : 'flt'} · {td.minWeeklyFreq}×/{isTr ? 'hf' : 'wk'} · ≥{td.minOtpPct}% OTP · {td.termMonths}{isTr ? ' ay' : 'm'}
                     </div>
                   </div>
                   {!td.awardedToPlayer && (
                     <button type="button" className="btn xs ok" onClick={() => acceptPsoTender(td.id)}>
-                      Accept
+                      {isTr ? 'Kabul Et' : 'Accept'}
                     </button>
                   )}
                 </div>
@@ -564,22 +621,28 @@ export const WorldDrawer: React.FC = () => {
           </div>
 
           <div className="card">
-            <div className="card-title">Seasonal Tour-Operator Charters ({charterOffers.length})</div>
+            <div className="card-title">
+              {isTr
+                ? `Sezonluk Tur Operatörü Charter Blokları (${charterOffers.length})`
+                : `Seasonal Tour-Operator Charters (${charterOffers.length})`}
+            </div>
             {charterOffers.length === 0 ? (
-              <div className="small muted">No charter block offers available.</div>
+              <div className="small muted">
+                {isTr ? 'Şu an uygun charter blok teklifi yok.' : 'No charter block offers available.'}
+              </div>
             ) : (
               charterOffers.map((ch) => (
                 <div key={ch.id} className="asg-row" style={{ padding: '6px 8px' }}>
                   <div>
                     <b className="mono">{ch.hub} ↔ {ch.leisureAirport}</b>{' '}
-                    {ch.active && <span className="tag green">Signed</span>}
+                    {ch.active && <span className="tag green">{isTr ? 'İmzalandı' : 'Signed'}</span>}
                     <div className="small muted mono">
-                      {ch.seatAllocationPct}% block @ ${ch.fixedFarePerSeatUsd}/seat · {ch.seasonDays}d
+                      %{ch.seatAllocationPct} {isTr ? 'blok' : 'block'} @ ${ch.fixedFarePerSeatUsd}/{isTr ? 'koltuk' : 'seat'} · {ch.seasonDays}{isTr ? ' gün' : 'd'}
                     </div>
                   </div>
                   {!ch.active && (
                     <button type="button" className="btn xs primary" onClick={() => signCharterBlock(ch.id, ch.seatAllocationPct)}>
-                      Sign
+                      {isTr ? 'İmzala' : 'Sign'}
                     </button>
                   )}
                 </div>
@@ -588,22 +651,28 @@ export const WorldDrawer: React.FC = () => {
           </div>
 
           <div className="card">
-            <div className="card-title">Corporate B2B Travel RFPs ({corporateRfps.length})</div>
+            <div className="card-title">
+              {isTr
+                ? `Kurumsal B2B Seyahat İhaleleri (${corporateRfps.length})`
+                : `Corporate B2B Travel RFPs (${corporateRfps.length})`}
+            </div>
             {corporateRfps.length === 0 ? (
-              <div className="small muted">No active corporate RFPs.</div>
+              <div className="small muted">
+                {isTr ? 'Aktif kurumsal ihale yok.' : 'No active corporate RFPs.'}
+              </div>
             ) : (
               corporateRfps.map((rfp) => (
                 <div key={rfp.id} className="asg-row" style={{ padding: '6px 8px' }}>
                   <div>
                     <b>{rfp.corpName}</b> <span className="tag mono">{rfp.hubCode}</span>{' '}
-                    {rfp.active && <span className="tag green">Won</span>}
+                    {rfp.active && <span className="tag green">{isTr ? 'Kazanıldı' : 'Won'}</span>}
                     <div className="small muted mono">
-                      {rfp.guaranteedBizPaxPerDay} biz/d @ ${rfp.premiumFareUsd} · ≥{rfp.minDailyFreq}×/d · ≥{rfp.minOtpPct}% OTP
+                      {rfp.guaranteedBizPaxPerDay} {isTr ? 'iş/gün' : 'biz/d'} @ ${rfp.premiumFareUsd} · ≥{rfp.minDailyFreq}×/{isTr ? 'g' : 'd'} · ≥{rfp.minOtpPct}% OTP
                     </div>
                   </div>
                   {!rfp.active && (
                     <button type="button" className="btn xs primary" onClick={() => bidCorporateRfp(rfp.id)}>
-                      Bid
+                      {isTr ? 'Teklif Ver' : 'Bid'}
                     </button>
                   )}
                 </div>
@@ -619,7 +688,7 @@ export const WorldDrawer: React.FC = () => {
           <form className="card" onSubmit={handleLaunchMarketing} style={{ gap: 6 }}>
             <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
               <Megaphone size={13} />
-              <span>Launch Marketing Campaigns</span>
+              <span>{isTr ? 'Pazarlama Kampanyası Başlat' : 'Launch Marketing Campaigns'}</span>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 70px', gap: 5 }}>
               <select
@@ -627,9 +696,9 @@ export const WorldDrawer: React.FC = () => {
                 onChange={(e) => setMktScope(e.target.value as MarketingScope)}
                 style={{ fontSize: 11, padding: '4px 5px' }}
               >
-                <option value="hub">Hub Awareness</option>
-                <option value="route">Route Launch</option>
-                <option value="event_sponsorship">Event Sponsor</option>
+                <option value="hub">{isTr ? 'Merkez Bilinirliği' : 'Hub Awareness'}</option>
+                <option value="route">{isTr ? 'Rota Lansmanı' : 'Route Launch'}</option>
+                <option value="event_sponsorship">{isTr ? 'Etkinlik Sponsoru' : 'Event Sponsor'}</option>
               </select>
               <input
                 type="text"
@@ -643,20 +712,20 @@ export const WorldDrawer: React.FC = () => {
                 onChange={(e) => setMktDays(Number(e.target.value))}
                 style={{ fontSize: 11, padding: '4px 5px' }}
               >
-                <option value={30}>30d</option>
-                <option value={60}>60d</option>
-                <option value={90}>90d</option>
+                <option value={30}>{isTr ? '30g' : '30d'}</option>
+                <option value={60}>{isTr ? '60g' : '60d'}</option>
+                <option value={90}>{isTr ? '90g' : '90d'}</option>
               </select>
             </div>
             <button type="submit" className="btn xs ok full">
-              Launch Campaign
+              {isTr ? 'Kampanyayı Başlat' : 'Launch Campaign'}
             </button>
             {marketingCampaigns.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                 {marketingCampaigns.map((mc) => (
                   <div key={mc.id} className="ops-subrow mono">
-                    <span><b>{mc.target}</b> ({mc.scope})</span>
-                    <span className="tag green">+{Math.round(mc.awarenessBoost * 100)}% · {mc.daysLeft}d</span>
+                    <span><b>{mc.target}</b> ({scopeLabel(mc.scope)})</span>
+                    <span className="tag green">+{Math.round(mc.awarenessBoost * 100)}% · {mc.daysLeft}{isTr ? 'g' : 'd'}</span>
                   </div>
                 ))}
               </div>
@@ -666,21 +735,25 @@ export const WorldDrawer: React.FC = () => {
           <form className="card" onSubmit={handleCreateSubsidiary} style={{ gap: 6 }}>
             <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
               <Building size={13} />
-              <span>Airline Group Subsidiaries ({subsidiaries.length})</span>
+              <span>
+                {isTr
+                  ? `Grup İştirak Havayolları (${subsidiaries.length})`
+                  : `Airline Group Subsidiaries (${subsidiaries.length})`}
+              </span>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 0.6fr', gap: 5 }}>
               <input
                 type="text"
                 value={subName}
                 onChange={(e) => setSubName(e.target.value)}
-                placeholder="Name (e.g. SkyLine Express)"
+                placeholder={isTr ? 'Ad (örn. SkyLine Express)' : 'Name (e.g. SkyLine Express)'}
                 style={{ fontSize: 11, padding: '4px 6px' }}
               />
               <input
                 type="text"
                 maxLength={2}
                 value={subIata}
-                onChange={(e) => setSubIata(e.target.value.toUpperCase())}
+                onChange={(e) => setSubIata(e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 2))}
                 placeholder="IATA"
                 className="mono"
                 style={{ fontSize: 11, padding: '4px 6px' }}
@@ -692,7 +765,7 @@ export const WorldDrawer: React.FC = () => {
                 maxLength={4}
                 value={subHub}
                 onChange={(e) => setSubHub(e.target.value.toUpperCase())}
-                placeholder={`Hub (${gameState.airline.hubCode})`}
+                placeholder={`${isTr ? 'Merkez' : 'Hub'} (${gameState.airline.hubCode})`}
                 className="mono"
                 style={{ fontSize: 11, padding: '4px 6px' }}
               />
@@ -701,12 +774,12 @@ export const WorldDrawer: React.FC = () => {
                 onChange={(e) => setSubArchetype(e.target.value as SubsidiaryArchetype)}
                 style={{ fontSize: 11, padding: '4px 5px' }}
               >
-                <option value="regional_feeder">Regional Feeder</option>
-                <option value="ulcc_leisure">ULCC Leisure</option>
+                <option value="regional_feeder">{isTr ? 'Bölgesel Besleyici' : 'Regional Feeder'}</option>
+                <option value="ulcc_leisure">{isTr ? 'ULCC Tatil Taşıyıcısı' : 'ULCC Leisure'}</option>
               </select>
             </div>
             <button type="submit" className="btn xs primary full">
-              Capitalize Subsidiary AOC
+              {isTr ? 'İştirak AOC Kur' : 'Capitalize Subsidiary AOC'}
             </button>
             {subsidiaries.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -716,7 +789,11 @@ export const WorldDrawer: React.FC = () => {
                       <i style={{ display: 'inline-block', width: 7, height: 7, borderRadius: 2, background: sub.livery.primary, marginRight: 4 }} />
                       <b>{sub.name}</b> ({sub.iata} · {sub.hubCode})
                     </span>
-                    <span className="tag blue">{sub.archetype.replace('_', ' ')}</span>
+                    <span className="tag blue">
+                      {sub.archetype === 'regional_feeder'
+                        ? isTr ? 'Bölgesel Besleyici' : 'Regional Feeder'
+                        : isTr ? 'ULCC Tatil' : 'ULCC Leisure'}
+                    </span>
                   </div>
                 ))}
               </div>

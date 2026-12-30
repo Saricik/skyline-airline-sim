@@ -13,6 +13,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { AIRCRAFT_MAP, AIRPORT_MAP, getEngineById, WAVES } from '../../data';
+import { formatFamilyName } from '../../data/search';
 import { renderProfile } from '../../art/aircraftArt';
 import { computeAircraftCrewPlan } from '../../sim/crew';
 import { SimIndexes } from '../../sim/indexes';
@@ -28,26 +29,27 @@ type FleetFilter = 'all' | 'idle' | 'maintDue' | 'grounded' | 'leased' | 'cargo'
 type FleetSort = 'util' | 'condition' | 'age' | 'name';
 type ViewMode = 'cards' | 'grid';
 
-const FILTER_OPTIONS: Array<{ id: FleetFilter; label: string }> = [
-  { id: 'all', label: 'All' },
-  { id: 'idle', label: 'Idle' },
-  { id: 'maintDue', label: 'Maint Due' },
-  { id: 'grounded', label: 'Grounded/Refit' },
-  { id: 'leased', label: 'Leased' },
-  { id: 'cargo', label: 'Cargo' },
+const FILTER_OPTIONS: Array<{ id: FleetFilter; en: string; tr: string }> = [
+  { id: 'all', en: 'All', tr: 'Tümü' },
+  { id: 'idle', en: 'Idle', tr: 'Boşta' },
+  { id: 'maintDue', en: 'Maint Due', tr: 'Bakım Gerekli' },
+  { id: 'grounded', en: 'Grounded/Refit', tr: 'Yerde/Yenileme' },
+  { id: 'leased', en: 'Leased', tr: 'Kiralık' },
+  { id: 'cargo', en: 'Cargo', tr: 'Kargo' },
 ];
 
-const SORT_OPTIONS: Array<{ id: FleetSort; label: string }> = [
-  { id: 'util', label: 'Utilization' },
-  { id: 'condition', label: 'Condition' },
-  { id: 'age', label: 'Age' },
-  { id: 'name', label: 'Name' },
+const SORT_OPTIONS: Array<{ id: FleetSort; en: string; tr: string }> = [
+  { id: 'util', en: 'Utilization', tr: 'Kullanım' },
+  { id: 'condition', en: 'Condition', tr: 'Durum' },
+  { id: 'age', en: 'Age', tr: 'Yaş' },
+  { id: 'name', en: 'Name', tr: 'Ad' },
 ];
 
 interface FleetItemData {
   ac: Aircraft;
   name: string;
   familyId: string;
+  familyLabel: string;
   isFreighter: boolean;
   cargoTon: number;
   usedH: number;
@@ -85,6 +87,8 @@ MemoAircraftProfile.displayName = 'MemoAircraftProfile';
 
 export const FleetDrawer: React.FC = () => {
   const t = useT();
+  const lang = useSimStore((s) => s.lang);
+  const isTr = lang === 'tr';
   const gameState = useSimStore((s) => s.gameState);
   const routesById = useSimStore((s) => s.routesById);
   const theme = useSimStore((s) => s.theme);
@@ -204,7 +208,8 @@ export const FleetDrawer: React.FC = () => {
       if (filter === 'cargo' && !isFreighter) continue;
 
       const eng = getEngineById(ac.engineId);
-      const searchHay = `${ac.reg} ${tp.name} ${tp.id} ${tp.familyId} ${tp.manufacturer} ${eng?.name ?? ''} ${ac.baseCode} ${Array.from(stationSet).join(' ')}`.toLowerCase();
+      const familyLabel = formatFamilyName(tp.familyId, lang);
+      const searchHay = `${ac.reg} ${tp.name} ${tp.id} ${tp.familyId} ${familyLabel} ${tp.manufacturer} ${eng?.name ?? ''} ${ac.baseCode} ${Array.from(stationSet).join(' ')}`.toLowerCase();
       if (q && !searchHay.includes(q)) continue;
 
       const crewPlan = computeAircraftCrewPlan(
@@ -221,6 +226,7 @@ export const FleetDrawer: React.FC = () => {
         ac,
         name: tp.name,
         familyId: tp.familyId,
+        familyLabel,
         isFreighter,
         cargoTon: tp.cargoTon ?? 0,
         usedH,
@@ -260,7 +266,7 @@ export const FleetDrawer: React.FC = () => {
     });
 
     return list;
-  }, [gameState, fleet, routesById, indexes, query, filter, groupFilter, sortBy, sortDesc]);
+  }, [gameState, fleet, routesById, indexes, query, filter, groupFilter, sortBy, sortDesc, lang]);
 
   const rowVirtualizer = useVirtualizer({
     count: items.length,
@@ -288,11 +294,12 @@ export const FleetDrawer: React.FC = () => {
   };
 
   const commPct = commonality ? Math.round((commonality.maintCostMult - 1) * 100) : 0;
+  const h24Label = isTr ? '24s' : '24h';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 7, flex: 1, minHeight: 0 }}>
       {/* Top Bulk Bar + Commonality Badge */}
-      <div className="bulk-bar">
+      <div className="bulk-bar" style={{ flexWrap: 'wrap' }}>
         <button type="button" className="btn xs primary" onClick={() => maintainAllFleet(85)}>
           <Wrench size={12} />
           <span>{t('bulkMaintBtn')}</span>
@@ -303,21 +310,30 @@ export const FleetDrawer: React.FC = () => {
           onClick={() => setShowGroupBar((v) => !v)}
         >
           <Layers size={12} />
-          <span>Groups ({fleetGroups.length})</span>
+          <span>{isTr ? `Gruplar (${fleetGroups.length})` : `Groups (${fleetGroups.length})`}</span>
         </button>
         {commonality && fleet.length > 0 && (
           <span
             className={`tag mono ${commPct <= 0 ? 'green' : 'amber'}`}
-            title={`Unique CCQ families: ${commonality.uniqueFamilies} · Reserve ratio: ${Math.round(commonality.reserveCrewRatio * 100)}%`}
+            title={
+              isTr
+                ? `Benzersiz CCQ ailesi: ${commonality.uniqueFamilies} · Yedek ekip oranı: %${Math.round(commonality.reserveCrewRatio * 100)}`
+                : `Unique CCQ families: ${commonality.uniqueFamilies} · Reserve ratio: ${Math.round(commonality.reserveCrewRatio * 100)}%`
+            }
           >
-            Maint {commPct > 0 ? `+${commPct}%` : `${commPct}%`}
+            {isTr ? 'Bakım' : 'Maint'} {commPct > 0 ? `+${commPct}%` : `${commPct}%`}
           </span>
         )}
-        <div className="seg-switch compact ml-auto" role="group" aria-label="View density">
+        <div
+          className="seg-switch compact ml-auto"
+          role="group"
+          aria-label={isTr ? 'Görünüm yoğunluğu' : 'View density'}
+        >
           <button
             type="button"
             className={viewMode === 'cards' ? 'active' : ''}
             onClick={() => setViewMode('cards')}
+            title={isTr ? 'Kart görünümü' : 'Cards view'}
           >
             <LayoutGrid size={12} />
           </button>
@@ -325,6 +341,7 @@ export const FleetDrawer: React.FC = () => {
             type="button"
             className={viewMode === 'grid' ? 'active' : ''}
             onClick={() => setViewMode('grid')}
+            title={isTr ? 'Tablo görünümü' : 'Grid view'}
           >
             <List size={12} />
           </button>
@@ -334,14 +351,16 @@ export const FleetDrawer: React.FC = () => {
       {/* Fleet Groups & Policy Templates bar */}
       {showGroupBar && (
         <div className="card" style={{ padding: '7px 9px', gap: 6, flexShrink: 0 }}>
-          <div className="card-title">Fleet Groups &amp; Policy Templates</div>
+          <div className="card-title">
+            {isTr ? 'Filo Grupları & Politika Şablonları' : 'Fleet Groups & Policy Templates'}
+          </div>
           <div className="chip-row" style={{ flexWrap: 'wrap' }}>
             <button
               type="button"
               className={`chip-btn${groupFilter === 'all' ? ' active' : ''}`}
               onClick={() => setGroupFilter('all')}
             >
-              All ({fleet.length})
+              {isTr ? `Tümü (${fleet.length})` : `All (${fleet.length})`}
             </button>
             {fleetGroups.map((fg) => {
               const cnt = fleet.filter((a) => a.fleetGroupId === fg.id).length;
@@ -357,7 +376,7 @@ export const FleetDrawer: React.FC = () => {
                   <button
                     type="button"
                     className="tpl-del"
-                    title="Delete group"
+                    title={isTr ? 'Grubu sil' : 'Delete group'}
                     onClick={() => {
                       deleteFleetGroup(fg.id);
                       if (groupFilter === fg.id) setGroupFilter('all');
@@ -374,11 +393,11 @@ export const FleetDrawer: React.FC = () => {
               type="text"
               value={newGroupName}
               onChange={(e) => setNewGroupName(e.target.value)}
-              placeholder="New group (e.g. EU ULCC A320neo)"
+              placeholder={isTr ? 'Yeni grup (örn. AB ULCC A320neo)' : 'New group (e.g. EU ULCC A320neo)'}
               style={{ padding: '4px 7px', fontSize: 11 }}
             />
             <button type="submit" className="btn xs ok">
-              <Plus size={11} /> Add
+              <Plus size={11} /> {isTr ? 'Ekle' : 'Add'}
             </button>
           </form>
         </div>
@@ -412,7 +431,7 @@ export const FleetDrawer: React.FC = () => {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search TC-, A321neo, IST..."
+              placeholder={isTr ? 'Ara: TC-, A321neo, IST...' : 'Search TC-, A321neo, IST...'}
               style={{ paddingLeft: 28, paddingTop: 5, paddingBottom: 5 }}
             />
           </div>
@@ -429,7 +448,7 @@ export const FleetDrawer: React.FC = () => {
               className={`chip-btn${filter === f.id ? ' active' : ''}`}
               onClick={() => setFilter(f.id)}
             >
-              {f.label}
+              {isTr ? f.tr : f.en}
             </button>
           ))}
         </div>
@@ -446,7 +465,7 @@ export const FleetDrawer: React.FC = () => {
               style={{ padding: '2px 6px', fontSize: 10 }}
               onClick={() => toggleSort(so.id)}
             >
-              {so.label} {sortBy === so.id ? (sortDesc ? '↓' : '↑') : ''}
+              {isTr ? so.tr : so.en} {sortBy === so.id ? (sortDesc ? '↓' : '↑') : ''}
             </button>
           ))}
         </div>
@@ -454,9 +473,15 @@ export const FleetDrawer: React.FC = () => {
 
       {/* Virtualized fleet list */}
       {fleet.length === 0 ? (
-        <div className="empty-state">No aircraft in fleet yet. Visit Market to lease or order.</div>
+        <div className="empty-state">
+          {isTr
+            ? 'Filoda henüz uçak yok. Kiralamak veya sipariş vermek için Uçak Pazarı sekmesini açın.'
+            : 'No aircraft in fleet yet. Visit Market to lease or order.'}
+        </div>
       ) : items.length === 0 ? (
-        <div className="empty-state small">No aircraft match the current filter.</div>
+        <div className="empty-state small">
+          {isTr ? 'Geçerli filtreye uyan uçak bulunamadı.' : 'No aircraft match the current filter.'}
+        </div>
       ) : viewMode === 'grid' ? (
         <div
           ref={scrollRef}
@@ -481,11 +506,11 @@ export const FleetDrawer: React.FC = () => {
               color: 'var(--text-muted)',
             }}
           >
-            <span>Aircraft</span>
-            <span style={{ textAlign: 'right' }}>Util</span>
-            <span style={{ textAlign: 'right' }}>Cond</span>
-            <span style={{ textAlign: 'right' }}>Base</span>
-            <span style={{ textAlign: 'right' }}>Act</span>
+            <span>{isTr ? 'Uçak' : 'Aircraft'}</span>
+            <span style={{ textAlign: 'right' }}>{isTr ? 'Kull.' : 'Util'}</span>
+            <span style={{ textAlign: 'right' }}>{isTr ? 'Durum' : 'Cond'}</span>
+            <span style={{ textAlign: 'right' }}>{isTr ? 'Üs' : 'Base'}</span>
+            <span style={{ textAlign: 'right' }}>{isTr ? 'İşlem' : 'Act'}</span>
           </div>
           <div style={{ height: rowVirtualizer.getTotalSize(), position: 'relative', width: '100%' }}>
             {virtualItems.map((vi) => {
@@ -514,10 +539,10 @@ export const FleetDrawer: React.FC = () => {
                   <div style={{ display: 'flex', alignItems: 'center', gap: 4, overflow: 'hidden' }}>
                     <span className="mono" style={{ fontWeight: 700 }}>{ac.reg}</span>
                     <span className="small muted" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {item.name.replace('Airbus ', '').replace('Boeing ', '')}
+                      {item.name.replace(/^(Airbus|Boeing)\s+/i, '')}
                     </span>
                     {ac.p2fPending && <span className="tag cargo">P2F</span>}
-                    {item.grounded && <span className="tag amber">{ac.groundedDays}d</span>}
+                    {item.grounded && <span className="tag amber">{ac.groundedDays}{isTr ? 'g' : 'd'}</span>}
                     {!item.grounded && item.maintDue && <span className="tag low">M</span>}
                   </div>
                   <span className={`mono ${item.utilPct === 0 ? 'amber-txt' : ''}`} style={{ textAlign: 'right' }}>
@@ -535,7 +560,7 @@ export const FleetDrawer: React.FC = () => {
                       className="icon-btn xs"
                       style={{ width: 20, height: 20 }}
                       onClick={() => setPopoverState({ aircraftId: ac.id })}
-                      title="Assign route"
+                      title={isTr ? 'Rota ata' : 'Assign route'}
                     >
                       <Plus size={11} />
                     </button>
@@ -569,7 +594,7 @@ export const FleetDrawer: React.FC = () => {
                 ) : ac.ownership === 'lease' ? (
                   <span className="tag blue">
                     {t('ownershipLease')}
-                    {ac.leaseDaysLeft ? ` (${ac.leaseDaysLeft}d)` : ''}
+                    {ac.leaseDaysLeft ? ` (${ac.leaseDaysLeft}${isTr ? 'g' : 'd'})` : ''}
                   </span>
                 ) : (
                   <span className="tag green">{t('ownershipOwned')}</span>
@@ -601,13 +626,19 @@ export const FleetDrawer: React.FC = () => {
                             </span>
                           )}
                           {ac.p2fPending && (
-                            <span className="tag cargo">P2F Converting ({ac.p2fPending.daysLeft}d)</span>
+                            <span className="tag cargo">
+                              {isTr
+                                ? `P2F Dönüşüm (${ac.p2fPending.daysLeft}g)`
+                                : `P2F Converting (${ac.p2fPending.daysLeft}d)`}
+                            </span>
                           )}
                           {!item.isFreighter && !ac.configured && (
                             <span className="tag amber">{t('notConfiguredTag')}</span>
                           )}
                           {item.grounded && (
-                            <span className="tag amber">Refit {ac.groundedDays}d</span>
+                            <span className="tag amber">
+                              {isTr ? `Yenileme ${ac.groundedDays}g` : `Refit ${ac.groundedDays}d`}
+                            </span>
                           )}
                         </div>
                         <div className="sub">
@@ -615,7 +646,7 @@ export const FleetDrawer: React.FC = () => {
                           <b className={`mono ${ac.condition < 75 ? 'neg' : ''}`}>
                             {Math.round(ac.condition)}%
                           </b>{' '}
-                          · {ac.ageYears.toFixed(1)}y
+                          · {ac.ageYears.toFixed(1)} {isTr ? 'yıl' : 'y'}
                         </div>
                       </div>
                     </div>
@@ -632,7 +663,7 @@ export const FleetDrawer: React.FC = () => {
 
                     <div className="equip-tags">
                       <span className="tag mono">{item.engineName}</span>
-                      <span className="tag">{item.familyId}</span>
+                      <span className="tag">{item.familyLabel}</span>
                       {item.isFreighter ? (
                         <span className="tag cargo">
                           {t('cargoPayloadLbl')}: {item.cargoTon}t
@@ -646,8 +677,8 @@ export const FleetDrawer: React.FC = () => {
                       {item.crewSets > 1 && (
                         <span className="tag blue">{t('crewReliefBadge', { n: item.crewSets })}</span>
                       )}
-                      {item.aDue && <span className="tag amber">A-Check</span>}
-                      {item.cDue && <span className="tag low">C-Check</span>}
+                      {item.aDue && <span className="tag amber">{isTr ? 'A-Bakım' : 'A-Check'}</span>}
+                      {item.cDue && <span className="tag low">{isTr ? 'C-Bakım' : 'C-Check'}</span>}
                     </div>
 
                     {/* Phase 2: Secondary Operating Base & Fleet Group selectors */}
@@ -659,7 +690,7 @@ export const FleetDrawer: React.FC = () => {
                       }}
                     >
                       <label className="small muted" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                        <span>Base</span>
+                        <span>{isTr ? 'Üs' : 'Base'}</span>
                         <select
                           value={ac.baseCode || gameState?.airline.hubCode || ''}
                           onChange={(e) => setAircraftBase(ac.id, e.target.value)}
@@ -674,7 +705,7 @@ export const FleetDrawer: React.FC = () => {
                       </label>
                       {fleetGroups.length > 0 && (
                         <label className="small muted" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                          <span>Group</span>
+                          <span>{isTr ? 'Grup' : 'Group'}</span>
                           <select
                             value={ac.fleetGroupId || ''}
                             onChange={(e) =>
@@ -682,7 +713,7 @@ export const FleetDrawer: React.FC = () => {
                             }
                             style={{ padding: '2px 5px', fontSize: 10.5 }}
                           >
-                            <option value="">None</option>
+                            <option value="">{isTr ? 'Yok' : 'None'}</option>
                             {fleetGroups.map((fg) => (
                               <option key={fg.id} value={fg.id}>
                                 {fg.name}
@@ -698,7 +729,7 @@ export const FleetDrawer: React.FC = () => {
                         <span>
                           {t('cargoPayloadLbl')}: <b>{item.cargoTon}t</b>
                         </span>
-                        <span className="ml-auto muted">{fmtHours(item.usedH)} / 24h</span>
+                        <span className="ml-auto muted">{fmtHours(item.usedH, lang)} / {h24Label}</span>
                       </div>
                     ) : (
                       <div className="seat-strip mono">
@@ -716,7 +747,7 @@ export const FleetDrawer: React.FC = () => {
                         <span>
                           F: <b>{cab.first || 0}</b>
                         </span>
-                        <span className="ml-auto muted">{fmtHours(item.usedH)} / 24h</span>
+                        <span className="ml-auto muted">{fmtHours(item.usedH, lang)} / {h24Label}</span>
                       </div>
                     )}
 
@@ -819,7 +850,7 @@ export const FleetDrawer: React.FC = () => {
                       </button>
                     )}
 
-                    <div className="card-foot">
+                    <div className="card-foot" style={{ flexWrap: 'wrap' }}>
                       <button
                         type="button"
                         className="btn xs ghost"
@@ -838,13 +869,16 @@ export const FleetDrawer: React.FC = () => {
                         <button
                           type="button"
                           className="btn xs ghost"
-                          title={`30-day MRO P2F conversion to ${item.p2fTargetId.toUpperCase()} (${fmtCompactMoney(item.p2fCost)})`}
+                          title={
+                            isTr
+                              ? `30 günlük MRO P2F dönüşümü (${item.p2fTargetId.toUpperCase()} · ${fmtCompactMoney(item.p2fCost)})`
+                              : `30-day MRO P2F conversion to ${item.p2fTargetId.toUpperCase()} (${fmtCompactMoney(item.p2fCost)})`
+                          }
                           onClick={() => {
-                            if (
-                              window.confirm(
-                                `Convert ${ac.reg} to freighter (${item.p2fTargetId?.toUpperCase()})?\nCost: ${fmtCompactMoney(item.p2fCost)}\nDowntime: 30 days`,
-                              )
-                            ) {
+                            const msg = isTr
+                              ? `${ac.reg} uçağı kargo tipine (${item.p2fTargetId?.toUpperCase()}) dönüştürülsün mü?\nMaliyet: ${fmtCompactMoney(item.p2fCost)}\nYerde kalma süresi: 30 gün`
+                              : `Convert ${ac.reg} to freighter (${item.p2fTargetId?.toUpperCase()})?\nCost: ${fmtCompactMoney(item.p2fCost)}\nDowntime: 30 days`;
+                            if (window.confirm(msg)) {
                               convertP2F(ac.id);
                             }
                           }}
@@ -854,17 +888,28 @@ export const FleetDrawer: React.FC = () => {
                         </button>
                       )}
                       {coldChainIds.has(ac.id) ? (
-                        <span className="tag blue" title="Climate-controlled Cold-Chain ULD Kit installed">
-                          Cold-Chain
+                        <span
+                          className="tag blue"
+                          title={
+                            isTr
+                              ? 'İklim kontrollü Soğuk Zincir ULD Kiti kurulu'
+                              : 'Climate-controlled Cold-Chain ULD Kit installed'
+                          }
+                        >
+                          {isTr ? 'Soğuk Zincir' : 'Cold-Chain'}
                         </span>
                       ) : (
                         <button
                           type="button"
                           className="btn xs ghost"
-                          title="Install Cold-Chain ULD Kit (pharma & perishables cargo)"
+                          title={
+                            isTr
+                              ? 'Soğuk Zincir ULD Kiti kur (ilaç ve bozulabilir kargo)'
+                              : 'Install Cold-Chain ULD Kit (pharma & perishables cargo)'
+                          }
                           onClick={() => installColdChainKit(ac.id)}
                         >
-                          ❄️ Cold-Chain
+                          {isTr ? '❄️ Soğuk Zincir' : '❄️ Cold-Chain'}
                         </button>
                       )}
                       {ac.ownership === 'owned' && (

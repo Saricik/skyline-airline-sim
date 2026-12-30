@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Award, Download, Palette, Sparkles, Star, Upload } from 'lucide-react';
 import {
+  AIRCRAFT_MAP,
   AIRCRAFT_TYPES,
   AIRPORT_MAP,
   FFP_TIERS,
@@ -48,6 +49,7 @@ export const BrandDrawer: React.FC = () => {
   const t = useT();
   const gameState = useSimStore((s) => s.gameState);
   const lang = useSimStore((s) => s.lang);
+  const isTr = lang === 'tr';
   const theme = useSimStore((s) => s.theme);
   const updateLivery = useSimStore((s) => s.updateLivery);
   const updateBrand = useSimStore((s) => s.updateBrand);
@@ -135,7 +137,12 @@ export const BrandDrawer: React.FC = () => {
     a.download = `${gameState.airline.iata.toLowerCase()}-cabin-presets.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1200);
-    toast(`Exported ${cabinTemplates.length} cabin preset(s)`, 'ok');
+    toast(
+      isTr
+        ? `${cabinTemplates.length} kabin şablonu dışa aktarıldı`
+        : `Exported ${cabinTemplates.length} cabin preset(s)`,
+      'ok',
+    );
   };
 
   const handleImportPresets = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -148,7 +155,12 @@ export const BrandDrawer: React.FC = () => {
       };
       const arr = Array.isArray(parsed.presets) ? parsed.presets : [];
       if (arr.length === 0) {
-        toast('No cabin presets found in JSON file.', 'warn');
+        toast(
+          isTr
+            ? 'JSON dosyasında kabin şablonu bulunamadı.'
+            : 'No cabin presets found in JSON file.',
+          'warn',
+        );
         return;
       }
       let imported = 0;
@@ -158,9 +170,17 @@ export const BrandDrawer: React.FC = () => {
           imported += 1;
         }
       }
-      toast(`Imported ${imported} cabin preset(s)!`, 'ok');
+      toast(
+        isTr
+          ? `${imported} kabin şablonu içe aktarıldı!`
+          : `Imported ${imported} cabin preset(s)!`,
+        'ok',
+      );
     } catch {
-      toast('Invalid cabin preset JSON file.', 'bad');
+      toast(
+        isTr ? 'Geçersiz kabin şablonu JSON dosyası.' : 'Invalid cabin preset JSON file.',
+        'bad',
+      );
     } finally {
       if (importRef.current) importRef.current.value = '';
     }
@@ -208,7 +228,7 @@ export const BrandDrawer: React.FC = () => {
                 type="button"
                 className={`color-dot${liv.primary === c ? ' active' : ''}`}
                 style={{ background: c }}
-                aria-label={`Primary color ${c}`}
+                aria-label={`${isTr ? 'Ana renk' : 'Primary color'} ${c}`}
                 onClick={() => updateLivery({ primary: c })}
               />
             ))}
@@ -216,14 +236,14 @@ export const BrandDrawer: React.FC = () => {
               type="color"
               value={liv.primary}
               onChange={(e) => updateLivery({ primary: e.target.value })}
-              aria-label="Custom primary color"
+              aria-label={isTr ? 'Özel ana renk' : 'Custom primary color'}
               style={{ width: 28, height: 24, padding: 0, border: '1px solid var(--border-strong)', borderRadius: 3, cursor: 'pointer' }}
             />
           </div>
         </div>
 
         <div className="field">
-          <span>Secondary Accent Color</span>
+          <span>{isTr ? 'İkincil Vurgu Rengi' : 'Secondary Accent Color'}</span>
           <div className="color-row" style={{ alignItems: 'center' }}>
             {SECONDARY_PALETTE.map((c) => (
               <button
@@ -231,7 +251,7 @@ export const BrandDrawer: React.FC = () => {
                 type="button"
                 className={`color-dot${liv.secondary === c ? ' active' : ''}`}
                 style={{ background: c }}
-                aria-label={`Secondary accent color ${c}`}
+                aria-label={`${isTr ? 'İkincil vurgu rengi' : 'Secondary accent color'} ${c}`}
                 onClick={() => updateLivery({ secondary: c })}
               />
             ))}
@@ -239,15 +259,15 @@ export const BrandDrawer: React.FC = () => {
               type="color"
               value={liv.secondary || '#7dd3fc'}
               onChange={(e) => updateLivery({ secondary: e.target.value })}
-              aria-label="Custom secondary color"
+              aria-label={isTr ? 'Özel ikincil renk' : 'Custom secondary color'}
               style={{ width: 28, height: 24, padding: 0, border: '1px solid var(--border-strong)', borderRadius: 3, cursor: 'pointer' }}
             />
           </div>
         </div>
 
         <div className="field">
-          <span>Livery Motif (Classic &amp; Modern)</span>
-          <div className="chip-row">
+          <span>{isTr ? 'Boyama Motifi (Klasik & Modern)' : 'Livery Motif (Classic & Modern)'}</span>
+          <div className="chip-row" style={{ flexWrap: 'wrap' }}>
             {LIVERY_PATTERNS.map((pt) => (
               <button
                 key={pt.id}
@@ -264,8 +284,12 @@ export const BrandDrawer: React.FC = () => {
 
       {/* Shareable Cabin Presets JSON */}
       <div className="card">
-        <div className="card-head">
-          <div className="card-title">Shareable Cabin Presets ({cabinTemplates.length})</div>
+        <div className="card-head" style={{ flexWrap: 'wrap', gap: 6 }}>
+          <div className="card-title">
+            {isTr
+              ? `Paylaşılabilir Kabin Şablonları (${cabinTemplates.length})`
+              : `Shareable Cabin Presets (${cabinTemplates.length})`}
+          </div>
           <div className="row-gap">
             <button
               type="button"
@@ -274,7 +298,7 @@ export const BrandDrawer: React.FC = () => {
               disabled={cabinTemplates.length === 0}
             >
               <Download size={11} />
-              <span>Export JSON</span>
+              <span>{isTr ? 'JSON Dışa Aktar' : 'Export JSON'}</span>
             </button>
             <button
               type="button"
@@ -282,7 +306,7 @@ export const BrandDrawer: React.FC = () => {
               onClick={() => importRef.current?.click()}
             >
               <Upload size={11} />
-              <span>Import</span>
+              <span>{isTr ? 'İçe Aktar' : 'Import'}</span>
             </button>
             <input
               ref={importRef}
@@ -294,14 +318,21 @@ export const BrandDrawer: React.FC = () => {
           </div>
         </div>
         {cabinTemplates.length === 0 ? (
-          <div className="small muted">Save templates inside the Cabin Studio or import a shared JSON preset pack.</div>
+          <div className="small muted">
+            {isTr
+              ? "Kabin Stüdyosu'nda şablon kaydedin veya paylaşılan bir JSON şablon paketi içe aktarın."
+              : 'Save templates inside the Cabin Studio or import a shared JSON preset pack.'}
+          </div>
         ) : (
-          <div className="chip-row">
-            {cabinTemplates.map((tpl) => (
-              <span key={tpl.id} className="tag mono">
-                {tpl.name} ({tpl.typeId})
-              </span>
-            ))}
+          <div className="chip-row" style={{ flexWrap: 'wrap' }}>
+            {cabinTemplates.map((tpl) => {
+              const typeLabel = AIRCRAFT_MAP[tpl.typeId]?.name ?? tpl.typeId;
+              return (
+                <span key={tpl.id} className="tag mono">
+                  {tpl.name} ({typeLabel})
+                </span>
+              );
+            })}
           </div>
         )}
       </div>
@@ -310,11 +341,11 @@ export const BrandDrawer: React.FC = () => {
       <div className="card">
         <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
           <Sparkles size={13} />
-          <span>Onboard Service &amp; Ancillaries</span>
+          <span>{isTr ? 'Uçak İçi Hizmet & Ek Gelirler' : 'Onboard Service & Ancillaries'}</span>
         </div>
 
         <div className="field">
-          <span>Fleet IFE Tier</span>
+          <span>{isTr ? 'Filo Eğlence Sistemi (IFE)' : 'Fleet IFE Tier'}</span>
           <div className="diff-row">
             {[0, 1, 2].map((tier) => (
               <button
@@ -330,7 +361,7 @@ export const BrandDrawer: React.FC = () => {
         </div>
 
         <div className="field">
-          <span>Catering Mode</span>
+          <span>{isTr ? 'İkram Modeli' : 'Catering Mode'}</span>
           <div className="seg-switch compact full">
             {(['paid', 'light', 'full'] as CateringMode[]).map((cm) => (
               <button
@@ -339,7 +370,11 @@ export const BrandDrawer: React.FC = () => {
                 className={anc.cateringMode === cm ? 'active' : ''}
                 onClick={() => updateBrand({ ancillary: { cateringMode: cm } })}
               >
-                {cm === 'paid' ? 'Buy on Board' : cm === 'light' ? 'Light Snack' : 'Full Meal'}
+                {cm === 'paid'
+                  ? isTr ? 'Ücretli İkram' : 'Buy on Board'
+                  : cm === 'light'
+                    ? isTr ? 'Hafif İkram' : 'Light Snack'
+                    : isTr ? 'Tam Yemek' : 'Full Meal'}
               </button>
             ))}
           </div>
@@ -347,7 +382,7 @@ export const BrandDrawer: React.FC = () => {
 
         <div className="slider-group">
           <label>
-            <span className="small muted">Baggage Fee</span>
+            <span className="small muted">{isTr ? 'Bagaj Ücreti' : 'Baggage Fee'}</span>
             <b className="mono">${anc.baggageFee}</b>
             <input
               type="range"
@@ -361,7 +396,7 @@ export const BrandDrawer: React.FC = () => {
             />
           </label>
           <label>
-            <span className="small muted">Seat Select Fee</span>
+            <span className="small muted">{isTr ? 'Koltuk Seçim Ücreti' : 'Seat Select Fee'}</span>
             <b className="mono">${anc.seatFee}</b>
             <input
               type="range"
@@ -375,7 +410,7 @@ export const BrandDrawer: React.FC = () => {
             />
           </label>
           <label>
-            <span className="small muted">Wi-Fi Fee</span>
+            <span className="small muted">{isTr ? 'Wi-Fi Ücreti' : 'Wi-Fi Fee'}</span>
             <b className="mono">${anc.wifiFee}</b>
             <input
               type="range"
@@ -455,7 +490,7 @@ export const BrandDrawer: React.FC = () => {
                 </div>
               </div>
             </div>
-            <div className="card-foot">
+            <div className="card-foot" style={{ flexWrap: 'wrap' }}>
               {lg.loungeTier < 2 ? (
                 <button
                   type="button"
@@ -467,7 +502,7 @@ export const BrandDrawer: React.FC = () => {
                     : `${t('upgradeLounge')} ($2.1M)`}
                 </button>
               ) : (
-                <span className="tag green">VIP Lounge</span>
+                <span className="tag green">{isTr ? 'VIP Salon' : 'VIP Lounge'}</span>
               )}
               {!lg.fastTrack ? (
                 <button
@@ -475,10 +510,10 @@ export const BrandDrawer: React.FC = () => {
                   className="btn xs ghost"
                   onClick={() => upgradeStation(hb.code, 'fastTrack')}
                 >
-                  Fast-Track ($450K)
+                  {isTr ? 'Hızlı Geçiş ($450K)' : 'Fast-Track ($450K)'}
                 </button>
               ) : (
-                <span className="tag blue">Fast-Track</span>
+                <span className="tag blue">{isTr ? 'Hızlı Geçiş' : 'Fast-Track'}</span>
               )}
             </div>
           </div>

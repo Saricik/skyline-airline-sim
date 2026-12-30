@@ -4,9 +4,9 @@ import { useActiveModal, useSimStore, useT } from '../../store/useSimStore';
 import { CabinModal } from './CabinModal';
 import { FareModal } from './FareModal';
 import { RouteAnalysisModal } from './RouteAnalysisModal';
-import { OpportunityScannerModal } from './OpportunityScannerModal';
+import { RouteCreationModal } from './RouteCreationModal';
 import { AirportFidsModal } from './AirportFidsModal';
-import { SkipWeeksModal } from './SkipWeeksModal';
+import { SkipWeeksModal, formatStructuredNews } from './SkipWeeksModal';
 import { StartupWizard } from './StartupWizard';
 import { SaveManagerModal } from './SaveManagerModal';
 
@@ -38,7 +38,7 @@ function NewsArchiveModal({ onClose }: { onClose: () => void }) {
               <b className="mono">
                 {t('dayLabel')} {n.day}
               </b>{' '}
-              {lang === 'en' ? n.en || n.tr || n.key : n.tr || n.en || n.key}
+              {formatStructuredNews(n, lang)}
             </div>
           ))
         )}
@@ -56,7 +56,7 @@ function NewsArchiveModal({ onClose }: { onClose: () => void }) {
  * Isolated ModalHost: reads ONLY `activeModal` from Zustand and NEVER reads
  * or reacts to `pendingCrisis`. Incoming crises in `CrisisInbox` can never
  * unmount, reset, or wipe out an open Cabin Configurator, Fare Editor,
- * Route Analysis, Opportunity Scanner, FIDS, or Skip Weeks modal.
+ * Route Analysis, Route Studio, FIDS, or Skip Weeks modal.
  */
 export function ModalHost() {
   const activeModal = useActiveModal();
@@ -115,8 +115,8 @@ export function ModalHost() {
         return <FareModal payload={activeModal.payload} onClose={handleClose} />;
       case 'routeAnalysis':
         return <RouteAnalysisModal payload={activeModal.payload} onClose={handleClose} />;
-      case 'scanner':
-        return <OpportunityScannerModal payload={activeModal.payload} onClose={handleClose} />;
+      case 'routeStudio':
+        return <RouteCreationModal payload={activeModal.payload} onClose={handleClose} />;
       case 'fids':
         return <AirportFidsModal payload={activeModal.payload} onClose={handleClose} />;
       case 'skipWeeks':

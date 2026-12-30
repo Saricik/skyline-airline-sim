@@ -127,10 +127,21 @@ bindMobileAudioUnlock();
 
 // Register offline PWA Service Worker cleanly using relative subpath
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator && import.meta.env.PROD) {
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let swReloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController && !swReloading) {
+      swReloading = true;
+      window.location.reload();
+    }
+  });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch((err) => {
-      console.warn('[PWA] Service Worker registration skipped:', err);
-    });
+    navigator.serviceWorker
+      .register('./sw.js', { scope: './', updateViaCache: 'none' })
+      .then((reg) => reg.update().catch(() => {}))
+      .catch((err) => {
+        console.warn('[PWA] Service Worker registration skipped:', err);
+      });
   });
 }
 

@@ -340,6 +340,8 @@ export interface Assignment {
   wave: WaveId;
   /** Optional Phase 2 departure hour override (0-23) */
   depHour?: number;
+  /** Explicit per-frequency UTC departure hours (0-23), e.g. [7, 15] */
+  departureHours?: number[];
 }
 
 export interface Aircraft {
@@ -481,6 +483,8 @@ export interface Rival {
   color: string;
   hub: string;
   strategy: RivalStrategy | string;
+  tier?: 1 | 2 | 3;
+  isCargoOnly?: boolean;
   priceIndex: number;
   quality: number;
   cash: number;

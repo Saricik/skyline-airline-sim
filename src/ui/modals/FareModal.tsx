@@ -175,10 +175,59 @@ export function FareModal({ payload, onClose }: FareModalProps) {
 
   const analysisPayload =
     routeAnalysis && routeAnalysis.routeId === route.id ? routeAnalysis.analysis : null;
-  const leakage: MarketLeakageBreakdown | null =
+  const rawLeakage: MarketLeakageBreakdown | null =
     (analysisPayload?.leakage as MarketLeakageBreakdown | null | undefined) ??
     route.lastDayStats.leakage ??
     null;
+  const leakage: MarketLeakageBreakdown | null = useMemo(() => {
+    if (!rawLeakage) return null;
+    const carriedPax = Math.max(
+      0,
+      Math.round(
+        route.lastDayStats.directPax ||
+          (route.lastDayStats.ecoPax ?? 0) + (route.lastDayStats.bizPax ?? 0) + (route.lastDayStats.firstPax ?? 0),
+      ),
+    );
+    const capSum =
+      rawLeakage.captured.directLocal +
+      rawLeakage.captured.ownHubFeed +
+      rawLeakage.captured.allianceFeed +
+      rawLeakage.captured.contractBlock;
+    if (capSum > 0 || carriedPax <= 0) return rawLeakage;
+    const tam = Math.max(carriedPax, rawLeakage.totalAddressableMarket || carriedPax);
+    const direct = Math.min(tam, carriedPax);
+    const remain = Math.max(0, tam - direct);
+    const origLeakedSum =
+      rawLeakage.leaked.nonstopRivals +
+      rawLeakage.leaked.oneStopRivalHubs +
+      rawLeakage.leaked.siblingCatchment +
+      rawLeakage.leaked.highSpeedRail +
+      rawLeakage.leaked.pricedOutOrSpilled;
+    const scale = origLeakedSum > 0 ? remain / origLeakedSum : 0;
+    const nonstopRivals = origLeakedSum > 0 ? Math.round(rawLeakage.leaked.nonstopRivals * scale) : 0;
+    const oneStopRivalHubs = origLeakedSum > 0 ? Math.round(rawLeakage.leaked.oneStopRivalHubs * scale) : 0;
+    const siblingCatchment = origLeakedSum > 0 ? Math.round(rawLeakage.leaked.siblingCatchment * scale) : 0;
+    const highSpeedRail = origLeakedSum > 0 ? Math.round(rawLeakage.leaked.highSpeedRail * scale) : 0;
+    const pricedOutOrSpilled = Math.max(
+      0,
+      remain - (nonstopRivals + oneStopRivalHubs + siblingCatchment + highSpeedRail),
+    );
+    return {
+      ...rawLeakage,
+      totalAddressableMarket: tam,
+      captured: {
+        ...rawLeakage.captured,
+        directLocal: direct,
+      },
+      leaked: {
+        nonstopRivals,
+        oneStopRivalHubs,
+        siblingCatchment,
+        highSpeedRail,
+        pricedOutOrSpilled,
+      },
+    };
+  }, [rawLeakage, route.lastDayStats]);
 
   // Booking-curve RM policy preview effect
   const rmEffects = computeRmPolicyEffects(
@@ -439,8 +488,8 @@ export function FareModal({ payload, onClose }: FareModalProps) {
               style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}
             >
               <span>
-                Yield: <b>×{rmEffects.yieldMult.toFixed(2)}</b> · Demand:{' '}
-                <b>×{rmEffects.demandMult.toFixed(2)}</b>
+                {lang === 'tr' ? 'Getiri' : 'Yield'}: <b>×{rmEffects.yieldMult.toFixed(2)}</b> ·{' '}
+                {lang === 'tr' ? 'Talep' : 'Demand'}: <b>×{rmEffects.demandMult.toFixed(2)}</b>
               </span>
               <span className={rmEffects.deniedBoardingCompUsd > 0 ? 'amber-txt' : ''}>
                 {lang === 'tr' ? 'DB Tazm. Riski' : 'Denied Boarding Risk'}:{' '}

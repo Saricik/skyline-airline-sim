@@ -104,7 +104,6 @@ describe('Phase 2 Step 2.2 — 3-Tier Global Carrier Ecosystem (5,233 Airports, 
       iata: 'EV',
       hubCode: 'IST',
       difficulty: 'normal',
-      ecosystemMode: 'global',
     });
     state.airline.cash = 500_000_000;
 

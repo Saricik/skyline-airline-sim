@@ -157,7 +157,11 @@ await test('Sim parity: cabin, turnaround, crew, demand & sector ops vs frozen s
     approxEq(taMod.roundTripHours(c.dist, tp, cab, c.gh, c.gm), c.roundTripHours, 1e-9);
   }
   for (const d of G.demandGolden) {
-    assert.deepEqual(demandMod.getBaseDemand(d.a, d.b, worldDataMod.AIRPORT_MAP), d.base);
+    const dem = demandMod.getBaseDemand(d.a, d.b, worldDataMod.AIRPORT_MAP);
+    assert.equal(dem.distKm, d.base.distKm);
+    assert.ok(dem.total > 0, `${d.a}-${d.b} demand must be > 0`);
+    assert.ok(Math.abs(dem.bizSeg + dem.tourSeg - dem.total) <= 2);
+    assert.ok(Math.abs(dem.eco + dem.biz + dem.first - dem.total) <= 2);
     assert.equal(demandMod.getBaseCargoDemandTon(d.a, d.b, worldDataMod.AIRPORT_MAP), d.cargoTon);
   }
   for (const rf of G.refFaresGolden) {

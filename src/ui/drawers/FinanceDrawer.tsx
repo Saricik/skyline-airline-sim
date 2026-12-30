@@ -20,11 +20,12 @@ const CREDIT_LIMIT_BY_RATING: Record<string, number> = {
 const FinanceHistoryChart: React.FC<{
   history: HistoryEntry[];
   mode: ChartMode;
+  isTr: boolean;
   segBizLabel: string;
   segTourLabel: string;
   segTransLabel: string;
   emptyLabel: string;
-}> = ({ history, mode, segBizLabel, segTourLabel, segTransLabel, emptyLabel }) => {
+}> = ({ history, mode, isTr, segBizLabel, segTourLabel, segTransLabel, emptyLabel }) => {
   const W = 340;
   const H = 148;
   const padX = 10;
@@ -77,15 +78,21 @@ const FinanceHistoryChart: React.FC<{
       .join(' ');
     const last = slice[slice.length - 1];
     return (
-      <svg viewBox={`0 0 ${W} ${H}`} className="fin-canvas" style={{ background: 'var(--bg-subtle)' }} role="img" aria-label="Load Factor and Cash trend">
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        className="fin-canvas"
+        style={{ background: 'var(--bg-subtle)' }}
+        role="img"
+        aria-label={isTr ? 'Doluluk oranı ve nakit trendi' : 'Load Factor and Cash trend'}
+      >
         <line x1={padX} y1={H - 14} x2={W - padX} y2={H - 14} stroke="var(--border)" strokeWidth="1" />
         <polyline fill="none" stroke="var(--green)" strokeWidth="2" points={lfPts} />
         <polyline fill="none" stroke="var(--accent)" strokeWidth="2" points={cashPts} />
         <text x={padX} y={13} fill="var(--green)" fontSize="9.5" fontWeight="700" fontFamily="monospace">
-          LF% {last.avgLF || 0}%
+          {isTr ? 'DOL%' : 'LF%'} {last.avgLF || 0}%
         </text>
         <text x={96} y={13} fill="var(--accent)" fontSize="9.5" fontWeight="700" fontFamily="monospace">
-          CASH {fmtCompactMoney(last.cash || 0)}
+          {isTr ? 'NAKİT' : 'CASH'} {fmtCompactMoney(last.cash || 0)}
         </text>
       </svg>
     );
@@ -98,7 +105,13 @@ const FinanceHistoryChart: React.FC<{
     );
     const chartH = H - 30;
     return (
-      <svg viewBox={`0 0 ${W} ${H}`} className="fin-canvas" style={{ background: 'var(--bg-subtle)' }} role="img" aria-label="Passenger segment mix">
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        className="fin-canvas"
+        style={{ background: 'var(--bg-subtle)' }}
+        role="img"
+        aria-label={isTr ? 'Yolcu segment dağılımı' : 'Passenger segment mix'}
+      >
         {slice.map((d, i) => {
           const x = padX + i * step + (step - barW) / 2;
           const bH = ((d.bizPax || 0) / maxP) * chartH;
@@ -126,7 +139,13 @@ const FinanceHistoryChart: React.FC<{
   const last = slice[slice.length - 1];
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="fin-canvas" style={{ background: 'var(--bg-subtle)' }} role="img" aria-label="Revenue and net profit history">
+    <svg
+      viewBox={`0 0 ${W} ${H}`}
+      className="fin-canvas"
+      style={{ background: 'var(--bg-subtle)' }}
+      role="img"
+      aria-label={isTr ? 'Gelir ve net kâr geçmişi' : 'Revenue and net profit history'}
+    >
       <line x1={padX} y1={zeroY} x2={W - padX} y2={zeroY} stroke="var(--border-strong)" strokeWidth="1" />
       {slice.map((d, i) => {
         const x = padX + i * step + (step - barW) / 2;
@@ -144,7 +163,7 @@ const FinanceHistoryChart: React.FC<{
         );
       })}
       <text x={padX} y={13} fill="var(--text-muted)" fontSize="9.5" fontWeight="700" fontFamily="monospace">
-        REV {fmtCompactMoney(last.rev)}
+        {isTr ? 'GELİR' : 'REV'} {fmtCompactMoney(last.rev)}
       </text>
       <text x={124} y={13} fill={last.profit >= 0 ? 'var(--green)' : 'var(--red)'} fontSize="9.5" fontWeight="700" fontFamily="monospace">
         NET {last.profit >= 0 ? '+' : ''}{fmtCompactMoney(last.profit)}
@@ -156,6 +175,7 @@ const FinanceHistoryChart: React.FC<{
 export const FinanceDrawer: React.FC = () => {
   const t = useT();
   const lang = useSimStore((s) => s.lang);
+  const isTr = lang === 'tr';
   const gameState = useSimStore((s) => s.gameState);
   const balanceSheetSlice = useSimStore((s) => s.balanceSheet);
   const requestBalanceSheet = useSimStore((s) => s.requestBalanceSheet);
@@ -262,13 +282,13 @@ export const FinanceDrawer: React.FC = () => {
         <div>
           <div className="small muted" style={{ display: 'flex', alignItems: 'center', gap: 4, textTransform: 'uppercase', fontWeight: 700, fontSize: 9.5 }}>
             <Wallet size={12} />
-            <span>Cash Balance</span>
+            <span>{isTr ? 'Nakit Bakiye' : 'Cash Balance'}</span>
           </div>
           <div className={`mono ${gameState.airline.cash >= 0 ? 'pos' : 'neg'}`} style={{ fontSize: 18, fontWeight: 800 }}>
             {fmtCompactMoney(gameState.airline.cash)}
           </div>
           <div className="small muted mono">
-            {t('creditRatingLbl')}: <b>{gameState.airline.creditRating || 'A'}</b> · Debt {fmtCompactMoney(debtUsed)}
+            {t('creditRatingLbl')}: <b>{gameState.airline.creditRating || 'A'}</b> · {isTr ? 'Borç' : 'Debt'} {fmtCompactMoney(debtUsed)}
           </div>
         </div>
         <button type="button" className="btn primary" onClick={() => openModal('skipWeeks')}>
@@ -280,14 +300,14 @@ export const FinanceDrawer: React.FC = () => {
       {/* Phase 2 Statement Tabs */}
       <div className="seg-switch full">
         <button type="button" className={subTab === 'daily' ? 'active' : ''} onClick={() => setSubTab('daily')}>
-          {lang === 'tr' ? 'Günlük K/Z' : 'Daily P&L'}
+          {isTr ? 'Günlük K/Z' : 'Daily P&L'}
         </button>
         <button type="button" className={subTab === 'income' ? 'active' : ''} onClick={() => setSubTab('income')}>
-          {lang === 'tr' ? 'FAVÖK' : 'EBITDA'}
+          {isTr ? 'FAVÖK' : 'EBITDA'}
         </button>
         <button type="button" className={subTab === 'balance' ? 'active' : ''} onClick={() => setSubTab('balance')}>
           <Scale size={12} />
-          <span>{lang === 'tr' ? 'Bilanço' : 'Balance Sheet'}</span>
+          <span>{isTr ? 'Bilanço' : 'Balance Sheet'}</span>
         </button>
       </div>
 
@@ -304,7 +324,7 @@ export const FinanceDrawer: React.FC = () => {
             </div>
             <div className="kpi"><span className="lbl">{t('kpiRask')}</span><b className="mono">{pl.totalASK > 0 ? ((totRev / pl.totalASK) * 100).toFixed(1) : '0.0'}¢</b></div>
             <div className="kpi"><span className="lbl">{t('kpiCask')}</span><b className="mono">{pl.totalASK > 0 ? ((totCost / pl.totalASK) * 100).toFixed(1) : '0.0'}¢</b></div>
-            <div className="kpi"><span className="lbl">{t('kpiYield')}</span><b className="mono">${pl.totalRPK > 0 ? (pl.ticketRev / pl.totalRPK).toFixed(2) : '0.00'}</b></div>
+            <div className="kpi"><span className="lbl">{isTr ? 'Getiri' : t('kpiYield')}</span><b className="mono">${pl.totalRPK > 0 ? (pl.ticketRev / pl.totalRPK).toFixed(2) : '0.00'}</b></div>
           </div>
 
           <div className="card">
@@ -321,6 +341,7 @@ export const FinanceDrawer: React.FC = () => {
             <FinanceHistoryChart
               history={gameState.history || []}
               mode={chartMode}
+              isTr={isTr}
               segBizLabel={t('segBiz')}
               segTourLabel={t('segTour')}
               segTransLabel={t('segTrans')}
@@ -358,16 +379,20 @@ export const FinanceDrawer: React.FC = () => {
 
       {subTab === 'income' && inc && (
         <div className="card">
-          <div className="card-title">Income Statement ({inc.periodDays}-Day Trailing)</div>
-          <div className="pl-row pos"><span>Revenue</span><b className="mono">{fmtMoney(inc.revenue.total)}</b></div>
-          <div className="pl-row neg"><span>Operating Expenses (excl. D&amp;A)</span><b className="mono">-{fmtMoney(inc.opex.totalCashOpex)}</b></div>
-          <div className={`pl-row ${inc.ebitdar >= 0 ? 'pos' : 'neg'}`}><span><b>EBITDAR</b></span><b className="mono">{fmtMoney(inc.ebitdar)}</b></div>
-          <div className="pl-row neg"><span>Aircraft Lease Rent</span><b className="mono">-{fmtMoney(inc.opex.leaseRentals)}</b></div>
-          <div className={`pl-row ${inc.ebitda >= 0 ? 'pos' : 'neg'}`}><span><b>EBITDA</b></span><b className="mono">{fmtMoney(inc.ebitda)}</b></div>
-          <div className="pl-row neg"><span>Fleet Depreciation</span><b className="mono">-{fmtMoney(inc.depreciation)}</b></div>
-          <div className="pl-row neg"><span>Interest Expense</span><b className="mono">-{fmtMoney(inc.interestExpense)}</b></div>
+          <div className="card-title">
+            {isTr
+              ? `Gelir Tablosu (Son ${inc.periodDays} Gün)`
+              : `Income Statement (${inc.periodDays}-Day Trailing)`}
+          </div>
+          <div className="pl-row pos"><span>{isTr ? 'Gelir' : 'Revenue'}</span><b className="mono">{fmtMoney(inc.revenue.total)}</b></div>
+          <div className="pl-row neg"><span>{isTr ? 'Faaliyet Giderleri (Amort. hariç)' : 'Operating Expenses (excl. D&A)'}</span><b className="mono">-{fmtMoney(inc.opex.totalCashOpex)}</b></div>
+          <div className={`pl-row ${inc.ebitdar >= 0 ? 'pos' : 'neg'}`}><span><b>{isTr ? 'FAVÖKA (EBITDAR)' : 'EBITDAR'}</b></span><b className="mono">{fmtMoney(inc.ebitdar)}</b></div>
+          <div className="pl-row neg"><span>{isTr ? 'Uçak Kira Giderleri' : 'Aircraft Lease Rent'}</span><b className="mono">-{fmtMoney(inc.opex.leaseRentals)}</b></div>
+          <div className={`pl-row ${inc.ebitda >= 0 ? 'pos' : 'neg'}`}><span><b>{isTr ? 'FAVÖK (EBITDA)' : 'EBITDA'}</b></span><b className="mono">{fmtMoney(inc.ebitda)}</b></div>
+          <div className="pl-row neg"><span>{isTr ? 'Filo Amortismanı' : 'Fleet Depreciation'}</span><b className="mono">-{fmtMoney(inc.depreciation)}</b></div>
+          <div className="pl-row neg"><span>{isTr ? 'Faiz Gideri' : 'Interest Expense'}</span><b className="mono">-{fmtMoney(inc.interestExpense)}</b></div>
           <div className={`pl-row total ${inc.netIncome >= 0 ? 'pos' : 'neg'}`}>
-            <span>Net Income</span>
+            <span>{isTr ? 'Net Kâr' : 'Net Income'}</span>
             <b className="mono">{inc.netIncome >= 0 ? '+' : ''}{fmtMoney(inc.netIncome)}</b>
           </div>
         </div>
@@ -376,26 +401,26 @@ export const FinanceDrawer: React.FC = () => {
       {subTab === 'balance' && bs && (
         <div className="card">
           <div className="card-head">
-            <div className="card-title">Balance Sheet</div>
+            <div className="card-title">{isTr ? 'Bilanço' : 'Balance Sheet'}</div>
             <span className={`tag mono ${bs.balanced ? 'green' : 'low'}`}>
-              A = L + E
+              {isTr ? 'V = Y + Ö' : 'A = L + E'}
             </span>
           </div>
-          <div className="section-hdr" style={{ marginTop: 0 }}>Assets</div>
-          <div className="pl-row"><span>Cash &amp; Equivalents</span><b className="mono">{fmtCompactMoney(bs.assets.cash)}</b></div>
-          <div className="pl-row"><span>Depreciated Fleet Book Value</span><b className="mono">{fmtCompactMoney(bs.assets.fleetBookValue)}</b></div>
-          <div className="pl-row"><span>OEM Delivery Deposits</span><b className="mono">{fmtCompactMoney(bs.assets.oemDeposits)}</b></div>
-          <div className="pl-row"><span>MRO Hangars &amp; Terminal Assets</span><b className="mono">{fmtCompactMoney(bs.assets.hangarTerminalAssets)}</b></div>
-          <div className="pl-row total"><span>Total Assets</span><b className="mono">{fmtCompactMoney(bs.assets.totalAssets)}</b></div>
+          <div className="section-hdr" style={{ marginTop: 0 }}>{isTr ? 'Varlıklar' : 'Assets'}</div>
+          <div className="pl-row"><span>{isTr ? 'Nakit ve Benzerleri' : 'Cash & Equivalents'}</span><b className="mono">{fmtCompactMoney(bs.assets.cash)}</b></div>
+          <div className="pl-row"><span>{isTr ? 'Net Filo Defter Değeri' : 'Depreciated Fleet Book Value'}</span><b className="mono">{fmtCompactMoney(bs.assets.fleetBookValue)}</b></div>
+          <div className="pl-row"><span>{isTr ? 'OEM Teslimat Depozitoları' : 'OEM Delivery Deposits'}</span><b className="mono">{fmtCompactMoney(bs.assets.oemDeposits)}</b></div>
+          <div className="pl-row"><span>{isTr ? 'MRO Hangar & Terminal Varlıkları' : 'MRO Hangars & Terminal Assets'}</span><b className="mono">{fmtCompactMoney(bs.assets.hangarTerminalAssets)}</b></div>
+          <div className="pl-row total"><span>{isTr ? 'Toplam Varlıklar' : 'Total Assets'}</span><b className="mono">{fmtCompactMoney(bs.assets.totalAssets)}</b></div>
 
-          <div className="section-hdr">Liabilities</div>
-          <div className="pl-row neg"><span>Bank Loans</span><b className="mono">{fmtCompactMoney(bs.liabilities.loans)}</b></div>
-          <div className="pl-row neg"><span>Corporate Bonds</span><b className="mono">{fmtCompactMoney(bs.liabilities.corporateBonds)}</b></div>
-          <div className="pl-row neg"><span>PV of Lease Obligations</span><b className="mono">{fmtCompactMoney(bs.liabilities.leaseObligationsPV)}</b></div>
-          <div className="pl-row total neg"><span>Total Liabilities</span><b className="mono">{fmtCompactMoney(bs.liabilities.totalLiabilities)}</b></div>
+          <div className="section-hdr">{isTr ? 'Yükümlülükler' : 'Liabilities'}</div>
+          <div className="pl-row neg"><span>{isTr ? 'Banka Kredileri' : 'Bank Loans'}</span><b className="mono">{fmtCompactMoney(bs.liabilities.loans)}</b></div>
+          <div className="pl-row neg"><span>{isTr ? 'Kurumsal Tahviller' : 'Corporate Bonds'}</span><b className="mono">{fmtCompactMoney(bs.liabilities.corporateBonds)}</b></div>
+          <div className="pl-row neg"><span>{isTr ? 'Kira Yükümlülükleri (BD)' : 'PV of Lease Obligations'}</span><b className="mono">{fmtCompactMoney(bs.liabilities.leaseObligationsPV)}</b></div>
+          <div className="pl-row total neg"><span>{isTr ? 'Toplam Yükümlülükler' : 'Total Liabilities'}</span><b className="mono">{fmtCompactMoney(bs.liabilities.totalLiabilities)}</b></div>
 
           <div className={`pl-row total ${bs.equity.totalEquity >= 0 ? 'pos' : 'neg'}`}>
-            <span>Shareholders&rsquo; Equity</span>
+            <span>{isTr ? 'Özkaynaklar' : "Shareholders' Equity"}</span>
             <b className="mono">{fmtCompactMoney(bs.equity.totalEquity)}</b>
           </div>
         </div>
@@ -406,12 +431,14 @@ export const FinanceDrawer: React.FC = () => {
         <div className="card-head">
           <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
             <Landmark size={13} />
-            <span>Corporate Bonds</span>
+            <span>{isTr ? 'Kurumsal Tahviller' : 'Corporate Bonds'}</span>
           </div>
           <span className={`tag mono ${bondTerms.ok ? 'green' : 'amber'}`}>
             {bondTerms.ok && bondTerms.bond
-              ? `${(bondTerms.bond.couponApr * 100).toFixed(1)}% APR`
-              : 'Requires AA / AAA'}
+              ? `${(bondTerms.bond.couponApr * 100).toFixed(1)}% ${isTr ? 'Yıllık' : 'APR'}`
+              : isTr
+                ? 'AA / AAA gerekir'
+                : 'Requires AA / AAA'}
           </span>
         </div>
         <div className="loan-btns">
@@ -421,7 +448,7 @@ export const FinanceDrawer: React.FC = () => {
             disabled={!bondTerms.ok}
             onClick={() => issueBond(25_000_000, 365, bondTerms.bond?.couponApr)}
           >
-            $25M / 1yr
+            {isTr ? '$25M / 1 yıl' : '$25M / 1yr'}
           </button>
           <button
             type="button"
@@ -429,7 +456,7 @@ export const FinanceDrawer: React.FC = () => {
             disabled={!bondTerms.ok}
             onClick={() => issueBond(50_000_000, 730, bondTerms.bond?.couponApr)}
           >
-            $50M / 2yr
+            {isTr ? '$50M / 2 yıl' : '$50M / 2yr'}
           </button>
         </div>
         {bonds.length > 0 && (
@@ -437,7 +464,9 @@ export const FinanceDrawer: React.FC = () => {
             {bonds.map((b) => (
               <div key={b.id} className="ops-subrow mono">
                 <span><b>{fmtCompactMoney(b.principal)}</b> @ {(b.couponApr * 100).toFixed(1)}%</span>
-                <span className="muted">{b.daysLeft}d to maturity</span>
+                <span className="muted">
+                  {b.daysLeft} {isTr ? 'gün vade' : 'd to maturity'}
+                </span>
               </div>
             ))}
           </div>
@@ -464,7 +493,7 @@ export const FinanceDrawer: React.FC = () => {
           gameState.loans.map((ln) => (
             <div key={ln.id} className="asg-row mono">
               <span>
-                {t('loanRemaining')}: <b>{fmtCompactMoney(ln.remaining)}</b> · {fmtCompactMoney(ln.dailyPayment)}/d · {t('loanDaysLeft', { d: ln.daysLeft })}
+                {t('loanRemaining')}: <b>{fmtCompactMoney(ln.remaining)}</b> · {fmtCompactMoney(ln.dailyPayment)}/{isTr ? 'g' : 'd'} · {t('loanDaysLeft', { d: ln.daysLeft })}
               </span>
               <button type="button" className="btn xs ghost" onClick={() => repayLoan(ln.id)}>
                 {t('payOff')}

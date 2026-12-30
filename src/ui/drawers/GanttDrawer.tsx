@@ -9,18 +9,10 @@ import type { AircraftTypeRef, AirportRef, CompiledLeg, RotationPattern, WaveId 
 import { getWeekdays } from '../../i18n/i18n';
 import { useClock, useSimStore, useT } from '../../store/useSimStore';
 import { HubBankHistogram } from '../charts/HubBankHistogram';
-import { RouteAssignPopover } from './RouteAssignPopover';
 
 type GanttMode = 'daily' | 'weekly';
 
 const HOURS = ['00', '04', '08', '12', '16', '20', '24'];
-
-function hourToWave(hour: number): WaveId {
-  if (hour >= 4 && hour < 11) return 'morning';
-  if (hour >= 11 && hour < 16) return 'midday';
-  if (hour >= 16 && hour < 21) return 'evening';
-  return 'night';
-}
 
 function fmtUtcMin(minOfDay: number): string {
   const m = ((Math.round(minOfDay) % 1440) + 1440) % 1440;
@@ -96,7 +88,8 @@ function wrapSegment(
  * - Embeds `HubBankHistogram` above timeline
  * - Multi-Leg Rotation Builder (`Triangle` / `Tag-On` / `W-Pattern`)
  * - Live isolated UTC playhead
- * - Clicking an empty idle gap opens `<RouteAssignPopover />`
+ * - Fixed daily (24h) vs weekly (168h) idle hours calculation
+ * - Clicking an empty idle gap opens Route Studio preselecting the aircraft
  */
 export const GanttDrawer: React.FC = () => {
   const t = useT();
@@ -105,6 +98,7 @@ export const GanttDrawer: React.FC = () => {
   const lang = useSimStore((s) => s.lang);
   const assignRotation = useSimStore((s) => s.assignRotation);
   const removeRotation = useSimStore((s) => s.removeRotation);
+  const openModal = useSimStore((s) => s.openModal);
   const toast = useSimStore((s) => s.toast);
 
   const [mode, setMode] = useState<GanttMode>('daily');
@@ -114,11 +108,8 @@ export const GanttDrawer: React.FC = () => {
   const [rotWave, setRotWave] = useState<WaveId>('morning');
   const [rotRoute1, setRotRoute1] = useState('');
   const [rotRoute2, setRotRoute2] = useState('');
-  const [assignTarget, setAssignTarget] = useState<{
-    aircraftId: string;
-    wave: WaveId;
-    anchorLabel: string;
-  } | null>(null);
+
+  const isTr = lang === 'tr';
 
   const palette =
     theme === 'dark'
@@ -144,7 +135,7 @@ export const GanttDrawer: React.FC = () => {
     const hub = gameState.airline.hubCode;
     for (const leg of compiled.legs) {
       const depH = Math.floor((((leg.startMin % 1440) + 1440) % 1440) / 60) % 24;
-      const arrH = Math.floor((((leg.startMin + leg.legMin) % 1440) + 1440) % 1440 / 60) % 24;
+      const arrH = Math.floor(((((leg.startMin + leg.legMin) % 1440) + 1440) % 1440) / 60) % 24;
       if (leg.from === hub) dep[depH] += 1;
       if (leg.to === hub) arr[arrH] += 1;
     }
@@ -160,22 +151,9 @@ export const GanttDrawer: React.FC = () => {
   const routes = gameState.routes || [];
   const isWeek = mode === 'weekly';
 
-  const handleTrackClick = (
-    e: React.MouseEvent<HTMLDivElement>,
-    aircraftId: string,
-    groundedDays: number,
-  ) => {
+  const handleTrackClick = (aircraftId: string, groundedDays: number) => {
     if (groundedDays > 0) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const relX = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
-    const clickedHour = isWeek ? Math.floor((relX * 7 - Math.floor(relX * 7)) * 24) : Math.floor(relX * 24);
-    const wave = hourToWave(clickedHour);
-    const hh = String(clickedHour).padStart(2, '0');
-    setAssignTarget({
-      aircraftId,
-      wave,
-      anchorLabel: `${hh}:00 UTC`,
-    });
+    openModal('routeStudio', { preselectAircraftId: aircraftId });
   };
 
   const handleAddRotation = (e: React.FormEvent) => {
@@ -183,7 +161,12 @@ export const GanttDrawer: React.FC = () => {
     const acId = rotAcId || fleet[0]?.id;
     const rIds = [rotRoute1, rotRoute2].filter(Boolean);
     if (!acId || rIds.length < 2) {
-      toast('Select an aircraft and 2 routes to build a rotation.', 'warn');
+      toast(
+        isTr
+          ? 'Rotasyon oluşturmak için 1 uçak ve 2 rota seçin.'
+          : 'Select an aircraft and 2 routes to build a rotation.',
+        'warn',
+      );
       return;
     }
     assignRotation(acId, {
@@ -212,7 +195,7 @@ export const GanttDrawer: React.FC = () => {
           onClick={() => setShowRotBuilder((v) => !v)}
         >
           <GitBranch size={12} />
-          <span>Rotations</span>
+          <span>{isTr ? 'Rotasyonlar' : 'Rotations'}</span>
         </button>
         <div className="gantt-legend">
           <span><i className="sw" style={{ background: palette[0] }} />{t('ganttFlight')}</span>
@@ -234,7 +217,11 @@ export const GanttDrawer: React.FC = () => {
       {/* Multi-Leg Rotation Builder (Triangle / Tag-On / W-Pattern) */}
       {showRotBuilder && (
         <form className="card" onSubmit={handleAddRotation} style={{ gap: 6 }}>
-          <div className="card-title">Multi-Leg Rotation Builder (Triangle / Tag-On / W-Pattern)</div>
+          <div className="card-title">
+            {isTr
+              ? 'Çok Bacaklı Rotasyon Oluşturucu (Üçgen / Tag-On / W-Desen)'
+              : 'Multi-Leg Rotation Builder (Triangle / Tag-On / W-Pattern)'}
+          </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
             <select
               value={rotAcId || fleet[0]?.id || ''}
@@ -243,7 +230,7 @@ export const GanttDrawer: React.FC = () => {
             >
               {fleet.map((ac) => (
                 <option key={ac.id} value={ac.id}>
-                  {ac.reg} ({AIRCRAFT_MAP[ac.typeId]?.name.replace('Airbus ', '').replace('Boeing ', '')})
+                  {ac.reg} ({AIRCRAFT_MAP[ac.typeId]?.name.replace(/^(Airbus|Boeing)\s+/i, '')})
                 </option>
               ))}
             </select>
@@ -252,9 +239,9 @@ export const GanttDrawer: React.FC = () => {
               onChange={(e) => setRotPattern(e.target.value as RotationPattern)}
               style={{ fontSize: 11, padding: '4px 6px' }}
             >
-              <option value="triangle">Triangle (A→B→C→A)</option>
-              <option value="tag_on">Tag-On (A→B→C→B→A)</option>
-              <option value="w_pattern">ULCC W-Pattern</option>
+              <option value="triangle">{isTr ? 'Üçgen (A→B→C→A)' : 'Triangle (A→B→C→A)'}</option>
+              <option value="tag_on">{isTr ? 'Bağlantılı Tag-On (A→B→C→B→A)' : 'Tag-On (A→B→C→B→A)'}</option>
+              <option value="w_pattern">{isTr ? 'ULCC W-Deseni' : 'ULCC W-Pattern'}</option>
             </select>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 6 }}>
@@ -263,7 +250,7 @@ export const GanttDrawer: React.FC = () => {
               onChange={(e) => setRotRoute1(e.target.value)}
               style={{ fontSize: 11, padding: '4px 6px' }}
             >
-              <option value="">Leg 1 route...</option>
+              <option value="">{isTr ? '1. bacak rota...' : 'Leg 1 route...'}</option>
               {routes.map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.from} ↔ {r.to}
@@ -275,7 +262,7 @@ export const GanttDrawer: React.FC = () => {
               onChange={(e) => setRotRoute2(e.target.value)}
               style={{ fontSize: 11, padding: '4px 6px' }}
             >
-              <option value="">Leg 2 route...</option>
+              <option value="">{isTr ? '2. bacak rota...' : 'Leg 2 route...'}</option>
               {routes.map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.from} ↔ {r.to}
@@ -283,7 +270,7 @@ export const GanttDrawer: React.FC = () => {
               ))}
             </select>
             <button type="submit" className="btn xs ok">
-              <Plus size={11} /> Add
+              <Plus size={11} /> {isTr ? 'Ekle' : 'Add'}
             </button>
           </div>
           <div className="wave-bar">
@@ -327,7 +314,7 @@ export const GanttDrawer: React.FC = () => {
             const acLegs = acLegIndices.map((idx) => schedule!.legs[idx]).filter(Boolean);
             const rotations = ac.rotations ?? [];
 
-            let usedH = 0;
+            let dailyUsedH = 0;
             for (const asg of ac.assignments || []) {
               const r = indexes.getRoute(asg.routeId);
               if (!r) continue;
@@ -338,11 +325,21 @@ export const GanttDrawer: React.FC = () => {
                 AIRPORT_MAP as unknown as Record<string, AirportRef>,
                 r,
               );
-              usedH +=
+              dailyUsedH +=
                 roundTripHours(r.distKm, tp as unknown as AircraftTypeRef, ac.cabin, gh, gm) *
                 asg.freqPerDay;
             }
-            const freeWeekH = Math.max(0, Math.round((24 - usedH) * 7));
+            const dailyIdleH = Math.max(0, 24 - dailyUsedH);
+            const weeklyUsedH = dailyUsedH * 7;
+            const weeklyIdleH = Math.max(0, 168 - weeklyUsedH);
+            const idleText = isWeek
+              ? isTr
+                ? `${Math.round(weeklyIdleH)}sa boşta / 168s`
+                : `${Math.round(weeklyIdleH)}h free / 168h`
+              : isTr
+                ? `${dailyIdleH.toFixed(1)}sa boşta / 24s`
+                : `${dailyIdleH.toFixed(1)}h free / 24h`;
+
             const routeColorMap = new Map<string, string>();
             let colorCursor = 0;
             const getRouteColor = (routeId: string) => {
@@ -362,9 +359,15 @@ export const GanttDrawer: React.FC = () => {
                 leftPct: 0,
                 widthPct: 100,
                 label: ac.p2fPending
-                  ? `P2F CONVERSION (${ac.p2fPending.daysLeft}d)`
-                  : `HANGAR REFIT / AOG (${ac.groundedDays}d)`,
-                title: `Grounded for ${ac.groundedDays} day(s)`,
+                  ? isTr
+                    ? `P2F DÖNÜŞÜM (${ac.p2fPending.daysLeft}g)`
+                    : `P2F CONVERSION (${ac.p2fPending.daysLeft}d)`
+                  : isTr
+                    ? `HANGAR / AOG (${ac.groundedDays}g)`
+                    : `HANGAR REFIT / AOG (${ac.groundedDays}d)`,
+                title: isTr
+                  ? `${ac.groundedDays} gün yerde`
+                  : `Grounded for ${ac.groundedDays} day(s)`,
                 bg: 'var(--amber)',
                 kind: 'maint',
               });
@@ -384,7 +387,14 @@ export const GanttDrawer: React.FC = () => {
                 const dStart = (((lastLeg.startMin + lastLeg.legMin) % 1440) / 1440) * 100;
                 const dWidth = Math.max(1.2, (ac.lastDelayMin / 1440) * 100);
                 segments.push(
-                  ...wrapSegment(dStart, dWidth, '', `${t('ganttDelay')}: ${ac.lastDelayMin}m`, 'var(--red)', 'delay'),
+                  ...wrapSegment(
+                    dStart,
+                    dWidth,
+                    '',
+                    `${t('ganttDelay')}: ${ac.lastDelayMin}${isTr ? 'dk' : 'm'}`,
+                    'var(--red)',
+                    'delay',
+                  ),
                 );
               }
             } else {
@@ -397,12 +407,12 @@ export const GanttDrawer: React.FC = () => {
                     leftPct: bl + 0.4,
                     widthPct: dw * 0.26,
                     label: '',
-                    title: 'Weekly line maintenance',
+                    title: isTr ? 'Haftalık hat bakımı' : 'Weekly line maintenance',
                     bg: 'var(--amber)',
                     kind: 'maint',
                   });
                 }
-                const fp = Math.min(0.95, usedH / 24);
+                const fp = Math.min(0.95, dailyUsedH / 24);
                 if (fp > 0) {
                   const lo = isM ? dw * 0.34 : 0.4;
                   const av = Math.max(0.5, dw - lo - 0.5);
@@ -411,7 +421,9 @@ export const GanttDrawer: React.FC = () => {
                     leftPct: bl + lo,
                     widthPct: bw,
                     label: bw > 4.6 ? `${Math.round(fp * 100)}%` : '',
-                    title: `${Math.round(fp * 100)}% utilized (${usedH.toFixed(1)}h/d)`,
+                    title: isTr
+                      ? `%${Math.round(fp * 100)} kullanım (${dailyUsedH.toFixed(1)}sa/g)`
+                      : `${Math.round(fp * 100)}% utilized (${dailyUsedH.toFixed(1)}h/d)`,
                     bg: palette[0],
                     kind: 'flight',
                   });
@@ -435,18 +447,22 @@ export const GanttDrawer: React.FC = () => {
                   <div className="g-label">
                     <b className="mono">{ac.reg}</b>
                     <small className="muted">
-                      {tp.name.replace('Airbus ', '').replace('Boeing ', '')}
+                      {tp.name.replace(/^(Airbus|Boeing)\s+/i, '')}
                     </small>
                     {rotations.length > 0 && (
                       <div style={{ display: 'flex', gap: 2, flexWrap: 'wrap', marginTop: 1 }}>
                         {rotations.map((rot) => (
-                          <span key={rot.id} className="tag blue" style={{ fontSize: 8.5, padding: '0 3px', display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                          <span
+                            key={rot.id}
+                            className="tag blue"
+                            style={{ fontSize: 8.5, padding: '0 3px', display: 'inline-flex', alignItems: 'center', gap: 2 }}
+                          >
                             {rot.pattern === 'triangle' ? '△' : rot.pattern === 'w_pattern' ? 'W' : '→'}
                             <button
                               type="button"
                               onClick={() => removeRotation(ac.id, rot.id)}
                               style={{ border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', padding: 0, display: 'inline-flex' }}
-                              title="Remove rotation"
+                              title={isTr ? 'Rotasyonu kaldır' : 'Remove rotation'}
                             >
                               <Trash2 size={8} />
                             </button>
@@ -458,9 +474,17 @@ export const GanttDrawer: React.FC = () => {
 
                   <div
                     className="g-track"
-                    onClick={(e) => handleTrackClick(e, ac.id, ac.groundedDays || 0)}
+                    onClick={() => handleTrackClick(ac.id, ac.groundedDays || 0)}
                     style={{ cursor: (ac.groundedDays || 0) > 0 ? 'not-allowed' : 'cell' }}
-                    title={(ac.groundedDays || 0) > 0 ? 'Aircraft grounded' : 'Click idle gap to assign a route/wave'}
+                    title={
+                      (ac.groundedDays || 0) > 0
+                        ? isTr
+                          ? 'Uçak yerde'
+                          : 'Aircraft grounded'
+                        : isTr
+                          ? 'Rota & çizelge eklemek için boş alana tıklayın'
+                          : 'Click idle gap to open Route Studio for this aircraft'
+                    }
                   >
                     {segments.map((seg, i) => (
                       <div
@@ -474,14 +498,19 @@ export const GanttDrawer: React.FC = () => {
                         }}
                         title={seg.title}
                         onClick={(e) => {
-                          if (seg.kind === 'flight') e.stopPropagation();
+                          if (seg.kind === 'flight') {
+                            e.stopPropagation();
+                            if (seg.leg?.routeId) {
+                              openModal('routeStudio', { editRouteId: seg.leg.routeId });
+                            }
+                          }
                         }}
                       >
                         {seg.kind === 'maint' && isWeek ? <Wrench size={10} /> : seg.label}
                       </div>
                     ))}
 
-                    {!isWeek && cp.reliefNeeded && usedH > 9.5 && (ac.groundedDays || 0) === 0 && (
+                    {!isWeek && cp.reliefNeeded && dailyUsedH > 9.5 && (ac.groundedDays || 0) === 0 && (
                       <div className="g-crew-swap mono" style={{ left: `${swapLeft.toFixed(1)}%` }} title={t('crewSwapLbl')}>
                         {cp.setsNeeded >= 3 ? 'E1→E2→E3' : 'E1→E2'}
                       </div>
@@ -491,10 +520,9 @@ export const GanttDrawer: React.FC = () => {
                   </div>
 
                   <div className="g-util mono">
-                    <b>{Math.min(100, Math.round((usedH / 24) * 100))}%</b>
-                    <small className="muted">
-                      {freeWeekH}
-                      {t('ganttHoursFree')}
+                    <b>{Math.min(100, Math.round((dailyUsedH / 24) * 100))}%</b>
+                    <small className="muted" style={{ fontSize: 8.6, lineHeight: 1.15, whiteSpace: 'nowrap' }}>
+                      {idleText}
                     </small>
                   </div>
                 </div>
@@ -502,15 +530,6 @@ export const GanttDrawer: React.FC = () => {
             );
           })}
         </div>
-      )}
-
-      {assignTarget && (
-        <RouteAssignPopover
-          aircraftId={assignTarget.aircraftId}
-          initialWave={assignTarget.wave}
-          anchorLabel={assignTarget.anchorLabel}
-          onClose={() => setAssignTarget(null)}
-        />
       )}
     </div>
   );

@@ -34,7 +34,6 @@ import {
   type ClockTickPayload,
   type FidsRow,
   type FidsScope,
-  type OpportunityRow,
   type SimSpeed,
   type StructuredNewsPayload,
   type WorkerActionResult,
@@ -564,7 +563,9 @@ async function handleCommand(cmd: WorkerCommand): Promise<void> {
     case 'SET_SPEED': {
       if (!assertHasState(cmd)) return;
       engine.state!.clock.speed = toSimSpeed(cmd.speed);
+      if (!engine.state!.activeCrisis) engine.state!.clock.paused = false;
       emitClockTick();
+      emitFlightBuffer();
       scheduleAutosave();
       syncLoopState();
       break;
@@ -892,16 +893,50 @@ async function handleCommand(cmd: WorkerCommand): Promise<void> {
       break;
     }
 
-    case 'SCAN_OPPORTUNITIES': {
+    case 'PREVIEW_ROUTE_TIMETABLE': {
       if (!assertHasState(cmd)) return;
-      const scope = cmd.scope ?? 'hub';
-      const opportunities = engine.scanOpportunities({ scope, limit: cmd.limit }) as OpportunityRow[];
-      postEvent({
-        type: 'OPPORTUNITIES_RESULT',
-        requestId: reqId,
-        scope,
-        opportunities,
+      const preview = engine.previewRouteTimetable({
+        fromCode: cmd.fromCode,
+        toCode: cmd.toCode,
+        fares: cmd.fares,
+        allocations: cmd.allocations || [],
       });
+      if (!preview) {
+        postError('INVALID_ROUTE', `Could not preview timetable for ${cmd.fromCode}-${cmd.toCode}.`, cmd.type, reqId);
+        return;
+      }
+      postEvent({
+        type: 'ROUTE_TIMETABLE_PREVIEW_RESULT',
+        requestId: reqId,
+        ...preview,
+      });
+      break;
+    }
+
+    case 'OPEN_ROUTE_WITH_TIMETABLE': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.openRouteWithTimetable({
+        fromCode: cmd.fromCode,
+        toCode: cmd.toCode,
+        fares: cmd.fares,
+        allocations: cmd.allocations || [],
+      });
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      emitFlightBuffer();
+      scheduleAutosave();
+      break;
+    }
+
+    case 'UPDATE_ROUTE_TIMETABLE': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.updateRouteTimetable({
+        routeId: cmd.routeId,
+        fares: cmd.fares,
+        allocations: cmd.allocations || [],
+      });
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      emitFlightBuffer();
+      scheduleAutosave();
       break;
     }
 

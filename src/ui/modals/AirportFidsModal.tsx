@@ -22,14 +22,16 @@ interface DisplayFidsRow extends Omit<FidsRow, 'direction'> {
   displayStatus: DisplayStatus;
 }
 
-function mapStatusBadge(row: FidsRow, seed: number): DisplayStatus {
+function mapStatusBadge(row: FidsRow, seed: number, dir: 'DEP' | 'ARR'): DisplayStatus {
   if (row.statusKey === 'stBoarding') return 'BOARDING';
   if (row.statusKey === 'stClimbing' || row.statusKey === 'stCruising' || row.statusKey === 'stDescending') {
     return 'AIRBORNE';
   }
-  if (row.statusKey === 'stTurnaround') return 'TURNAROUND';
+  if (row.statusKey === 'stTurnaround') return dir === 'ARR' ? 'TURNAROUND' : 'BOARDING';
   if (row.statusKey === 'stDelayed') return 'DELAYED';
-  return seed % 11 === 0 ? 'DELAYED' : seed % 4 === 0 ? 'TURNAROUND' : 'BOARDING';
+  if (seed % 11 === 0) return 'DELAYED';
+  if (dir === 'ARR' && seed % 5 === 0) return 'TURNAROUND';
+  return seed % 2 === 0 ? 'AIRBORNE' : 'BOARDING';
 }
 
 function statusBadgeClass(status: DisplayStatus): string {
@@ -160,14 +162,13 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
         carrierColor: r.carrierColor || (r.isPlayer ? playerColor : '#64748b'),
         carrierTier: r.carrierTier ?? (r.isPlayer ? 1 : 2),
         scheduledTime: r.scheduledTime || formatScheduledTime(seed, minuteOfDay),
-        displayStatus: mapStatusBadge(r, seed),
+        displayStatus: mapStatusBadge(r, seed, dir),
       });
     }
 
     // 2. Fallback augmentation if worker only returned player rows (e.g. non-ecosystem legacy save)
     const hasRivalRows = out.some((r) => !r.isPlayer);
     if (!hasRivalRows && scope !== 'player' && gameState?.rivals?.length) {
-      const statuses: DisplayStatus[] = ['AIRBORNE', 'BOARDING', 'TURNAROUND', 'DELAYED'];
       const acPool = [
         'A320neo',
         'A321neo',
@@ -190,57 +191,84 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
               : playerHubs.has(rt.from) || playerHubs.has(rt.to);
           if (!hit) continue;
 
-          const h = hashSeed(`${rv.iata}_${rt.from}_${rt.to}_${minuteBucket}`);
-          const callsign = `${rv.iata}${100 + (h % 890)}`;
-          const isDep =
-            scope === 'airport' ? rt.from === targetAirport : playerHubs.has(rt.from);
-          const dir: 'DEP' | 'ARR' = isDep ? 'DEP' : 'ARR';
-          const key = `${callsign}_${rt.from}_${rt.to}_${dir}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
+          // Emit BOTH outbound DEP and return ARR legs symmetrically around the airport/hub
+          const legs: Array<{ from: string; to: string; dir: 'DEP' | 'ARR'; legOffset: number }> = [];
+          if (scope === 'airport') {
+            const other = rt.from === targetAirport ? rt.to : rt.from;
+            legs.push({ from: targetAirport, to: other, dir: 'DEP', legOffset: 0 });
+            legs.push({ from: other, to: targetAirport, dir: 'ARR', legOffset: 17 });
+          } else {
+            const hubEnd = playerHubs.has(rt.from) ? rt.from : rt.to;
+            const otherEnd = hubEnd === rt.from ? rt.to : rt.from;
+            legs.push({ from: hubEnd, to: otherEnd, dir: 'DEP', legOffset: 0 });
+            legs.push({ from: otherEnd, to: hubEnd, dir: 'ARR', legOffset: 17 });
+          }
 
-          const st = statuses[h % statuses.length];
-          const gateTerm = String.fromCharCode(65 + (h % 4));
-          const gateNum = 1 + (h % 48);
-          const acName = acPool[h % acPool.length];
-          const cap = acName.includes('350') || acName.includes('777') ? 310 : acName.includes('330') || acName.includes('787') ? 270 : acName.includes('E195') ? 120 : 180;
-          const lf = 58 + (h % 36);
-          const tier: CarrierTier = rv.strategy === 'regional' ? 2 : 1;
+          for (const leg of legs) {
+            const h = hashSeed(`${rv.iata}_${leg.from}_${leg.to}_${leg.dir}_${minuteBucket}`);
+            const callsign = `${rv.iata}${100 + ((h + leg.legOffset) % 890)}`;
+            const key = `${callsign}_${leg.from}_${leg.to}_${leg.dir}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
 
-          out.push({
-            uid: key,
-            callsign,
-            from: rt.from,
-            to: rt.to,
-            reg: `${rv.iata}-${10 + (h % 89)}`,
-            typeId: acName.toLowerCase(),
-            typeName: acName,
-            isFreighter: false,
-            cargoTon: 0,
-            cargoOnboardTon: 0,
-            gate: `${gateTerm}${gateNum}`,
-            lf,
-            seatsTotal: cap,
-            paxOnboard: Math.round((cap * lf) / 100),
-            statusKey:
-              st === 'AIRBORNE'
-                ? 'stCruising'
-                : st === 'TURNAROUND'
-                  ? 'stTurnaround'
-                  : st === 'DELAYED'
-                    ? 'stDelayed'
-                    : 'stBoarding',
-            progress: st === 'AIRBORNE' ? 15 + (h % 75) : 0,
-            carrierIata: rv.iata,
-            carrierName: rv.name,
-            carrierColor: rv.color || '#64748b',
-            carrierTier: tier,
-            scheduledTime: formatScheduledTime(h, minuteOfDay),
-            isPlayer: false,
-            flightIndex: null,
-            direction: dir,
-            displayStatus: st,
-          });
+            const st: DisplayStatus =
+              h % 11 === 0
+                ? 'DELAYED'
+                : leg.dir === 'ARR' && h % 5 === 0
+                  ? 'TURNAROUND'
+                  : h % 2 === 0
+                    ? 'AIRBORNE'
+                    : 'BOARDING';
+            const gateTerm = String.fromCharCode(65 + (h % 4));
+            const gateNum = 1 + (h % 48);
+            const acName = acPool[h % acPool.length];
+            const cap =
+              acName.includes('350') || acName.includes('777')
+                ? 310
+                : acName.includes('330') || acName.includes('787')
+                  ? 270
+                  : acName.includes('E195')
+                    ? 120
+                    : 180;
+            const lf = 58 + (h % 36);
+            const tier: CarrierTier = rv.strategy === 'regional' ? 2 : 1;
+
+            out.push({
+              uid: key,
+              callsign,
+              from: leg.from,
+              to: leg.to,
+              reg: `${rv.iata}-${10 + (h % 89)}`,
+              typeId: acName.toLowerCase(),
+              typeName: acName,
+              isFreighter: false,
+              cargoTon: 0,
+              cargoOnboardTon: 0,
+              gate: `${gateTerm}${gateNum}`,
+              lf,
+              seatsTotal: cap,
+              paxOnboard: Math.round((cap * lf) / 100),
+              statusKey:
+                st === 'AIRBORNE'
+                  ? 'stCruising'
+                  : st === 'TURNAROUND'
+                    ? 'stTurnaround'
+                    : st === 'DELAYED'
+                      ? 'stDelayed'
+                      : 'stBoarding',
+              progress: st === 'AIRBORNE' ? 15 + (h % 75) : 0,
+              carrierIata: rv.iata,
+              carrierName: rv.name,
+              carrierColor: rv.color || '#64748b',
+              carrierTier: tier,
+              scheduledTime: formatScheduledTime(h, minuteOfDay),
+              isPlayer: false,
+              flightIndex: null,
+              direction: leg.dir,
+              displayStatus: st,
+            });
+            if (out.length >= 260) break;
+          }
           if (out.length >= 260) break;
         }
         if (out.length >= 260) break;
@@ -333,7 +361,7 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
           className="mono"
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(4, 1fr)',
+            gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
             gap: 6,
             background: 'var(--bg-subtle)',
             border: '1px solid var(--border)',
@@ -350,7 +378,7 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
           </div>
           <div>
             <span className="muted" style={{ display: 'block', fontSize: 9, textTransform: 'uppercase' }}>
-              DEP / ARR
+              {lang === 'tr' ? 'KALKIŞ / VARIŞ' : 'DEP / ARR'}
             </span>
             <b>
               {gateStats.depCount} / {gateStats.arrCount}
@@ -415,14 +443,14 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
               className={direction === 'dep' ? 'active' : ''}
               onClick={() => setDirection('dep')}
             >
-              <ArrowUpRight size={12} /> DEP
+              <ArrowUpRight size={12} /> {lang === 'tr' ? 'DEP · Kalkış' : 'DEP'}
             </button>
             <button
               type="button"
               className={direction === 'arr' ? 'active' : ''}
               onClick={() => setDirection('arr')}
             >
-              <ArrowDownLeft size={12} /> ARR
+              <ArrowDownLeft size={12} /> {lang === 'tr' ? 'ARR · Varış' : 'ARR'}
             </button>
           </div>
 
@@ -435,7 +463,7 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
                   className={tierFilter === tr ? 'active' : ''}
                   onClick={() => setTierFilter(tr)}
                 >
-                  {tr === 'all' ? 'ALL' : `T${tr}`}
+                  {tr === 'all' ? (lang === 'tr' ? 'TÜMÜ' : 'ALL') : `T${tr}`}
                 </button>
               ))}
             </div>
@@ -449,8 +477,8 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
           display: 'grid',
           gridTemplateColumns:
             scope === 'airport'
-              ? 'minmax(92px, 0.55fr) 1.5fr minmax(120px, 0.75fr)'
-              : '1.6fr minmax(130px, 0.8fr)',
+              ? 'minmax(78px, 0.55fr) 1.5fr minmax(110px, 0.75fr)'
+              : '1.6fr minmax(120px, 0.8fr)',
           gap: 6,
         }}
       >
@@ -463,7 +491,7 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
             placeholder="IATA"
             className="mono"
             style={{ fontWeight: 700, textTransform: 'uppercase' }}
-            aria-label="Airport IATA code"
+            aria-label={lang === 'tr' ? 'Havalimanı IATA kodu' : 'Airport IATA code'}
           />
         )}
         <div style={{ position: 'relative' }}>
@@ -493,13 +521,13 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
         <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value as 'all' | DisplayStatus)}
-          aria-label="Status filter"
+          aria-label={lang === 'tr' ? 'Durum filtresi' : 'Status filter'}
         >
           <option value="all">{lang === 'tr' ? 'Tüm Durumlar' : 'All Statuses'}</option>
-          <option value="BOARDING">BOARDING</option>
-          <option value="AIRBORNE">AIRBORNE</option>
-          <option value="TURNAROUND">TURNAROUND</option>
-          <option value="DELAYED">DELAYED</option>
+          <option value="BOARDING">{lang === 'tr' ? 'BİNİŞ (BOARDING)' : 'BOARDING'}</option>
+          <option value="AIRBORNE">{lang === 'tr' ? 'HAVADA (AIRBORNE)' : 'AIRBORNE'}</option>
+          <option value="TURNAROUND">{lang === 'tr' ? 'HAZIRLIK (TURNAROUND)' : 'TURNAROUND'}</option>
+          <option value="DELAYED">{lang === 'tr' ? 'GECİKMELİ (DELAYED)' : 'DELAYED'}</option>
         </select>
       </div>
 
@@ -508,151 +536,164 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
         className="wk-table-wrap fids-wrap"
         style={{
           maxHeight: 400,
-          overflow: 'hidden',
+          overflowX: 'auto',
+          overflowY: 'hidden',
           display: 'flex',
           flexDirection: 'column',
           background: 'var(--bg-deep)',
           borderColor: 'var(--border-strong)',
         }}
       >
-        <div
-          className="mono"
-          style={{
-            display: 'grid',
-            gridTemplateColumns: '48px 54px 128px 116px 1.2fr 58px 94px 96px',
-            gap: 6,
-            padding: '7px 10px',
-            fontSize: 9.5,
-            fontWeight: 700,
-            letterSpacing: '0.5px',
-            textTransform: 'uppercase',
-            background: 'var(--bg-subtle)',
-            color: 'var(--text-muted)',
-            borderBottom: '1px solid var(--border-strong)',
-          }}
-        >
-          <span>TIME</span>
-          <span>DIR</span>
-          <span>{t('fidsColFlight')}</span>
-          <span>{t('fidsColRoute')}</span>
-          <span>{t('fidsColAircraft')}</span>
-          <span>{t('fidsColGate')}</span>
-          <span>{t('fidsColLoad')}</span>
-          <span style={{ textAlign: 'right' }}>{t('fidsColStatus')}</span>
-        </div>
+        <div style={{ minWidth: 740, display: 'flex', flexDirection: 'column' }}>
+          <div
+            className="mono"
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '48px 54px 128px 116px 1.2fr 58px 94px 104px',
+              gap: 6,
+              padding: '7px 10px',
+              fontSize: 9.5,
+              fontWeight: 700,
+              letterSpacing: '0.5px',
+              textTransform: 'uppercase',
+              background: 'var(--bg-subtle)',
+              color: 'var(--text-muted)',
+              borderBottom: '1px solid var(--border-strong)',
+            }}
+          >
+            <span>{lang === 'tr' ? 'SAAT' : 'TIME'}</span>
+            <span>{lang === 'tr' ? 'YÖN' : 'DIR'}</span>
+            <span>{t('fidsColFlight')}</span>
+            <span>{t('fidsColRoute')}</span>
+            <span>{t('fidsColAircraft')}</span>
+            <span>{t('fidsColGate')}</span>
+            <span>{t('fidsColLoad')}</span>
+            <span style={{ textAlign: 'right' }}>{t('fidsColStatus')}</span>
+          </div>
 
-        <div ref={scrollRef} style={{ overflowY: 'auto', maxHeight: 360, minHeight: 160, position: 'relative' }}>
-          {rows.length === 0 ? (
-            <div className="muted small" style={{ textAlign: 'center', padding: 28 }}>
-              <Plane size={18} style={{ marginBottom: 6, opacity: 0.65 }} />
-              <div>{t('fidsEmpty')}</div>
-            </div>
-          ) : (
-            <div style={{ height: `${rowVirtualizer.getTotalSize()}px`, width: '100%', position: 'relative' }}>
-              {rowVirtualizer.getVirtualItems().map((vi) => {
-                const r = rows[vi.index];
-                const canTrack = r.isPlayer && r.flightIndex !== null;
-                return (
-                  <div
-                    key={r.uid}
-                    onClick={() => handleRowClick(r)}
-                    className={`fids-row${canTrack ? ' live' : ''}`}
-                    style={{
-                      position: 'absolute',
-                      top: 0,
-                      left: 0,
-                      width: '100%',
-                      height: `${vi.size}px`,
-                      transform: `translateY(${vi.start}px)`,
-                      display: 'grid',
-                      gridTemplateColumns: '48px 54px 128px 116px 1.2fr 58px 94px 96px',
-                      gap: 6,
-                      alignItems: 'center',
-                      padding: '0 10px',
-                      borderBottom: '1px solid var(--border)',
-                      background: r.isPlayer
-                        ? 'var(--accent-soft)'
-                        : vi.index % 2 === 0
-                          ? 'var(--bg-card)'
-                          : 'var(--bg-panel)',
-                      fontSize: 11,
-                      cursor: canTrack ? 'pointer' : 'default',
-                    }}
-                  >
-                    <span className="mono muted" style={{ fontWeight: 700, fontSize: 10.5 }}>
-                      {r.scheduledTime}
-                    </span>
-
-                    <span
-                      className={`tag mono ${r.direction === 'DEP' ? 'blue' : 'amber'}`}
-                      style={{ textAlign: 'center', fontSize: 9 }}
-                    >
-                      {r.direction}
-                    </span>
-
-                    <div className="mono" style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
-                      <span
-                        title={r.carrierName || r.carrierIata}
-                        style={{
-                          display: 'inline-block',
-                          width: 9,
-                          height: 9,
-                          borderRadius: 2,
-                          background: r.carrierColor,
-                          flexShrink: 0,
-                        }}
-                      />
-                      <b style={{ letterSpacing: '0.35px', whiteSpace: 'nowrap' }}>{r.callsign}</b>
-                      {!r.isPlayer && (
-                        <span className="tag mono" style={{ fontSize: 8.2, padding: '0 3px' }}>
-                          {tierBadgeLabel(r.carrierTier)}
-                        </span>
-                      )}
-                    </div>
-
-                    <span className="mono" style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
-                      {r.from} → {r.to}
-                    </span>
-
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {r.typeName.replace('Airbus ', '').replace('Boeing ', '')}{' '}
-                      <small className="muted mono">({r.reg})</small>
-                    </span>
-
-                    <span
-                      className="mono"
+          <div ref={scrollRef} style={{ overflowY: 'auto', maxHeight: 360, minHeight: 160, position: 'relative' }}>
+            {rows.length === 0 ? (
+              <div className="muted small" style={{ textAlign: 'center', padding: 28 }}>
+                <Plane size={18} style={{ marginBottom: 6, opacity: 0.65 }} />
+                <div>{t('fidsEmpty')}</div>
+              </div>
+            ) : (
+              <div style={{ height: `${rowVirtualizer.getTotalSize()}px`, width: '100%', position: 'relative' }}>
+                {rowVirtualizer.getVirtualItems().map((vi) => {
+                  const r = rows[vi.index];
+                  const canTrack = r.isPlayer && r.flightIndex !== null;
+                  const statusLbl =
+                    lang === 'tr'
+                      ? r.displayStatus === 'BOARDING'
+                        ? 'BİNİŞ'
+                        : r.displayStatus === 'AIRBORNE'
+                          ? 'HAVADA'
+                          : r.displayStatus === 'TURNAROUND'
+                            ? 'HAZIRLIK'
+                            : 'GECİKME'
+                      : r.displayStatus;
+                  return (
+                    <div
+                      key={r.uid}
+                      onClick={() => handleRowClick(r)}
+                      className={`fids-row${canTrack ? ' live' : ''}`}
                       style={{
-                        fontWeight: 700,
-                        padding: '1px 4px',
-                        background: 'var(--bg-subtle)',
-                        border: '1px solid var(--border)',
-                        borderRadius: 3,
-                        textAlign: 'center',
+                        position: 'absolute',
+                        top: 0,
+                        left: 0,
+                        width: '100%',
+                        height: `${vi.size}px`,
+                        transform: `translateY(${vi.start}px)`,
+                        display: 'grid',
+                        gridTemplateColumns: '48px 54px 128px 116px 1.2fr 58px 94px 104px',
+                        gap: 6,
+                        alignItems: 'center',
+                        padding: '0 10px',
+                        borderBottom: '1px solid var(--border)',
+                        background: r.isPlayer
+                          ? 'var(--accent-soft)'
+                          : vi.index % 2 === 0
+                            ? 'var(--bg-card)'
+                            : 'var(--bg-panel)',
+                        fontSize: 11,
+                        cursor: canTrack ? 'pointer' : 'default',
                       }}
                     >
-                      {r.gate}
-                    </span>
-
-                    <span className="mono small" style={{ whiteSpace: 'nowrap' }}>
-                      {r.isFreighter
-                        ? `${r.cargoOnboardTon}/${r.cargoTon}t`
-                        : `${r.paxOnboard}/${r.seatsTotal}`}{' '}
-                      <span className="muted">({r.lf}%)</span>
-                    </span>
-
-                    <span style={{ textAlign: 'right' }}>
-                      <span
-                        className={`tag mono ${statusBadgeClass(r.displayStatus)}`}
-                        style={{ letterSpacing: '0.45px', fontWeight: 800, fontSize: 9 }}
-                      >
-                        {r.displayStatus}
+                      <span className="mono muted" style={{ fontWeight: 700, fontSize: 10.5 }}>
+                        {r.scheduledTime}
                       </span>
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+
+                      <span
+                        className={`tag mono ${r.direction === 'DEP' ? 'blue' : 'amber'}`}
+                        style={{ textAlign: 'center', fontSize: 9 }}
+                      >
+                        {r.direction}
+                      </span>
+
+                      <div className="mono" style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
+                        <span
+                          title={r.carrierName || r.carrierIata}
+                          style={{
+                            display: 'inline-block',
+                            width: 9,
+                            height: 9,
+                            borderRadius: 2,
+                            background: r.carrierColor,
+                            flexShrink: 0,
+                          }}
+                        />
+                        <b style={{ letterSpacing: '0.35px', whiteSpace: 'nowrap' }}>{r.callsign}</b>
+                        {!r.isPlayer && (
+                          <span className="tag mono" style={{ fontSize: 8.2, padding: '0 3px' }}>
+                            {tierBadgeLabel(r.carrierTier)}
+                          </span>
+                        )}
+                      </div>
+
+                      <span className="mono" style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
+                        {r.from} → {r.to}
+                      </span>
+
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {r.typeName.replace('Airbus ', '').replace('Boeing ', '')}{' '}
+                        <small className="muted mono">({r.reg})</small>
+                      </span>
+
+                      <span
+                        className="mono"
+                        style={{
+                          fontWeight: 700,
+                          padding: '1px 4px',
+                          background: 'var(--bg-subtle)',
+                          border: '1px solid var(--border)',
+                          borderRadius: 3,
+                          textAlign: 'center',
+                        }}
+                      >
+                        {r.gate}
+                      </span>
+
+                      <span className="mono small" style={{ whiteSpace: 'nowrap' }}>
+                        {r.isFreighter
+                          ? `${r.cargoOnboardTon}/${r.cargoTon}t`
+                          : `${r.paxOnboard}/${r.seatsTotal}`}{' '}
+                        <span className="muted">({r.lf}%)</span>
+                      </span>
+
+                      <span style={{ textAlign: 'right' }}>
+                        <span
+                          className={`tag mono ${statusBadgeClass(r.displayStatus)}`}
+                          style={{ letterSpacing: '0.4px', fontWeight: 800, fontSize: 9 }}
+                        >
+                          {statusLbl}
+                        </span>
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

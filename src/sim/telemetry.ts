@@ -160,8 +160,16 @@ export function compileSchedule(
       const gh = getRouteGroundTier(state, r);
       const gm = getRouteGateMode(state, indexes, airports, r);
       const taMin = computeTurnaroundBreakdown(tp, ac.cabin, r.distKm, gh, gm).totalMin;
-      const baseOff = WAVE_DEP_MIN[asg.wave] ?? 420;
-      if (cursorMin === null) cursorMin = (baseOff + ((acIdx * 29) % 90)) % cycleLen;
+      const baseOff =
+        typeof asg.depHour === 'number' && Number.isFinite(asg.depHour)
+          ? (((asg.depHour * 60) % cycleLen) + cycleLen) % cycleLen
+          : WAVE_DEP_MIN[asg.wave] ?? 420;
+      if (cursorMin === null) {
+        cursorMin =
+          typeof asg.depHour === 'number' && Number.isFinite(asg.depHour)
+            ? baseOff
+            : (baseOff + ((acIdx * 29) % 90)) % cycleLen;
+      }
       const blockMin = 2 * (legMin + taMin);
       const trips = hasHalf
         ? asg.freqPerDay < 1
@@ -169,11 +177,23 @@ export function compileSchedule(
           : Math.max(1, Math.round(asg.freqPerDay * 2))
         : Math.max(1, Math.round(asg.freqPerDay));
 
+      const explicitHours =
+        Array.isArray(asg.departureHours) && asg.departureHours.length > 0
+          ? asg.departureHours.filter((h) => typeof h === 'number' && Number.isFinite(h))
+          : null;
+
       const outWp = getCachedWaypoints(fromAp, toAp, r.distKm);
       const retWp = getCachedWaypoints(toAp, fromAp, r.distKm);
 
       for (let k = 0; k < trips; k++) {
-        const oStart = ((cursorMin % cycleLen) + cycleLen) % cycleLen;
+        let oStart: number;
+        if (explicitHours && explicitHours.length > 0) {
+          const hVal = explicitHours[k % explicitHours.length];
+          const dayShift = hasHalf ? Math.floor(k / explicitHours.length) * 1440 : 0;
+          oStart = (((hVal * 60 + dayShift) % cycleLen) + cycleLen) % cycleLen;
+        } else {
+          oStart = ((cursorMin % cycleLen) + cycleLen) % cycleLen;
+        }
         const rStart = (oStart + legMin + taMin) % cycleLen;
 
         const outCs = `${state.airline.iata}${100 + ((acIdx * 17 + assignIdx * 5 + k * 2) % 860)}`;
@@ -243,7 +263,7 @@ export function compileSchedule(
         acLegs.push(retIdx);
         legIndexByFlightId.set(retFlightId, retIdx);
 
-        cursorMin += blockMin;
+        cursorMin = oStart + blockMin;
       }
     }
 

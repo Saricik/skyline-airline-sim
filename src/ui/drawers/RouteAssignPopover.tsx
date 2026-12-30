@@ -38,6 +38,8 @@ export const RouteAssignPopover: React.FC<RouteAssignPopoverProps> = ({
   onAssigned,
 }) => {
   const t = useT();
+  const lang = useSimStore((s) => s.lang);
+  const isTr = lang === 'tr';
   const gameState = useSimStore((s) => s.gameState);
   const routesById = useSimStore((s) => s.routesById);
   const aircraft = useSimStore((s) => s.aircraftById[aircraftId]);
@@ -188,7 +190,7 @@ export const RouteAssignPopover: React.FC<RouteAssignPopoverProps> = ({
 
   const handleSelect = (item: (typeof candidates)[number]) => {
     if (!item.ok) {
-      toast(item.reason ? t(item.reason) : 'Cannot assign route', 'warn');
+      toast(item.reason ? t(item.reason) : isTr ? 'Rota atanamaz' : 'Cannot assign route', 'warn');
       return;
     }
     if (replaceRouteId) {
@@ -228,16 +230,16 @@ export const RouteAssignPopover: React.FC<RouteAssignPopoverProps> = ({
               <Plane size={14} />
               <span className="mono">{aircraft.reg}</span>
               <span className="muted" style={{ fontWeight: 500 }}>
-                {tp.name.replace('Airbus ', '').replace('Boeing ', '')}
+                {tp.name.replace(/^(Airbus|Boeing)\s+/i, '')}
               </span>
             </h3>
             <div className="small muted mono" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <span>{Math.round(tp.rangeKm).toLocaleString()} km max</span>
               <span>·</span>
-              <span>{tp.minRunwayM}m rwy</span>
+              <span>{tp.minRunwayM}m {isTr ? 'pist' : 'rwy'}</span>
               <span>·</span>
               <span className={freeH >= 2 ? 'pos' : 'amber-txt'}>
-                {freeH.toFixed(1)}h free / {maxH.toFixed(1)}h
+                {freeH.toFixed(1)}{isTr ? 'sa boş' : 'h free'} / {maxH.toFixed(1)}{isTr ? 's' : 'h'}
               </span>
               {anchorLabel ? <span className="tag blue">{anchorLabel}</span> : null}
             </div>
@@ -251,14 +253,16 @@ export const RouteAssignPopover: React.FC<RouteAssignPopoverProps> = ({
           <div className="warn-strip small">
             <AlertTriangle size={13} />
             <span>
-              Grounded for {aircraft.groundedDays}d (hangar refit / maintenance)
+              {isTr
+                ? `${aircraft.groundedDays} gün yerde (hangar yenileme / bakım)`
+                : `Grounded for ${aircraft.groundedDays}d (hangar refit / maintenance)`}
             </span>
           </div>
         )}
 
         {!replaceRouteId && (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
-            <span className="small muted" style={{ fontWeight: 600 }}>Wave</span>
+            <span className="small muted" style={{ fontWeight: 600 }}>{isTr ? 'Dalga' : 'Wave'}</span>
             <div className="wave-bar">
               {WAVES.map((w) => (
                 <button
@@ -293,7 +297,7 @@ export const RouteAssignPopover: React.FC<RouteAssignPopoverProps> = ({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search IST, London, LHR..."
+              placeholder={isTr ? 'Ara: IST, İzmir, LHR...' : 'Search IST, London, LHR...'}
               style={{ paddingLeft: 28 }}
             />
           </div>
@@ -302,7 +306,7 @@ export const RouteAssignPopover: React.FC<RouteAssignPopoverProps> = ({
             className={`chip-btn${onlyCompatible ? ' active' : ''}`}
             onClick={() => setOnlyCompatible((v) => !v)}
           >
-            Compatible
+            {isTr ? 'Uyumlu' : 'Compatible'}
           </button>
         </div>
 
@@ -320,7 +324,11 @@ export const RouteAssignPopover: React.FC<RouteAssignPopoverProps> = ({
         >
           {candidates.length === 0 ? (
             <div className="empty-state small">
-              {gameState?.routes.length ? 'No matching routes.' : t('noRoutes')}
+              {gameState?.routes.length
+                ? isTr
+                  ? 'Eşleşen rota yok.'
+                  : 'No matching routes.'
+                : t('noRoutes')}
             </div>
           ) : (
             candidates.map((item) => (
@@ -359,7 +367,7 @@ export const RouteAssignPopover: React.FC<RouteAssignPopoverProps> = ({
                     </span>
                     {item.curfewWarn && (
                       <span className="tag amber" title={t('waveCurfewWarn')}>
-                        Curfew
+                        {isTr ? 'Gece Yasağı' : 'Curfew'}
                       </span>
                     )}
                   </div>
@@ -370,22 +378,22 @@ export const RouteAssignPopover: React.FC<RouteAssignPopoverProps> = ({
                 <div style={{ textAlign: 'right', flexShrink: 0 }}>
                   <div className="small mono" style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 3 }}>
                     <Clock size={11} className="muted" />
-                    <b>{item.rtH.toFixed(1)}h</b>
-                    <span className="muted">({item.taMin}m TA)</span>
+                    <b>{item.rtH.toFixed(1)}{isTr ? 'sa' : 'h'}</b>
+                    <span className="muted">({item.taMin}{isTr ? 'dk TA' : 'm TA'})</span>
                   </div>
                   {item.ok ? (
-                    <span className="tag green">OK</span>
+                    <span className="tag green">{isTr ? 'Uygun' : 'OK'}</span>
                   ) : (
                     <span className="tag low">
                       {item.reason === 'rangeExceeded'
-                        ? 'Range'
+                        ? isTr ? 'Menzil' : 'Range'
                         : item.reason === 'runwayTooShort'
-                          ? 'Runway'
+                          ? isTr ? 'Pist' : 'Runway'
                           : item.reason === 'disconnectedRotation'
-                            ? 'Station'
+                            ? isTr ? 'İstasyon' : 'Station'
                             : item.reason === 'hoursExceeded'
-                              ? '24h Cap'
-                              : 'Grounded'}
+                              ? isTr ? '24s Sınır' : '24h Cap'
+                              : isTr ? 'Yerde' : 'Grounded'}
                     </span>
                   )}
                 </div>

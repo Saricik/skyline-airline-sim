@@ -5,7 +5,7 @@
 import React from 'react';
 import type { ActiveEvent } from '../../sim/types';
 import { useSimStore, useT } from '../../store/useSimStore';
-import type { TranslationParams } from '../../i18n/i18n';
+import { fmtCompactMoney } from '../../i18n/i18n';
 
 const EMPTY_EVENTS: readonly ActiveEvent[] = [];
 
@@ -19,10 +19,44 @@ export const NewsTicker: React.FC = React.memo(() => {
   const latest = latestNews[0];
   let headline = lang === 'tr' ? 'Operasyonlar izleniyor...' : 'Monitoring live operations...';
   if (latest) {
-    if (lang === 'en' && latest.en) headline = latest.en;
-    else if (lang === 'tr' && latest.tr) headline = latest.tr;
-    else if (latest.key) headline = t(latest.key, latest.params as TranslationParams | undefined);
-    else headline = latest.en || latest.tr || headline;
+    const rawParams = (latest.params ?? {}) as Record<string, string | number | boolean>;
+    const params: Record<string, string | number> = {};
+    for (const [k, v] of Object.entries(rawParams)) {
+      params[k] = typeof v === 'boolean' ? String(v) : v;
+    }
+    if (latest.key === 'milestoneUnlocked') {
+      if (!params.name && typeof rawParams.milestoneKey === 'string') {
+        const msName = t(rawParams.milestoneKey);
+        params.name = msName === rawParams.milestoneKey ? rawParams.milestoneKey : msName;
+      }
+      if (typeof rawParams.reward === 'number') {
+        params.reward = fmtCompactMoney(rawParams.reward);
+      }
+    }
+    if (latest.key) {
+      const translated = t(latest.key, params);
+      if (translated !== latest.key && !/\{(name|hub|aiCount|reward)\}/.test(translated)) {
+        headline = translated;
+      } else if (lang === 'en' && latest.en) {
+        headline = latest.en;
+      } else if (lang === 'tr' && latest.tr) {
+        headline = latest.tr;
+      } else {
+        headline = translated !== latest.key ? translated : latest.en || latest.tr || headline;
+      }
+    } else if (lang === 'en' && latest.en) {
+      headline = latest.en;
+    } else if (lang === 'tr' && latest.tr) {
+      headline = latest.tr;
+    } else {
+      headline = latest.en || latest.tr || headline;
+    }
+    // Safety net: replace any stray raw placeholder tokens
+    headline = headline
+      .replace(/\{name\}/g, String(params.name ?? ''))
+      .replace(/\{hub\}/g, String(params.hub ?? ''))
+      .replace(/\{aiCount\}/g, String(params.aiCount ?? 454))
+      .replace(/\{reward\}/g, String(params.reward ?? ''));
   }
 
   return (

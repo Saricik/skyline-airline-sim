@@ -16,7 +16,6 @@ export type SalaryTier = 'low' | 'market' | 'high';
 export type CrewRole = 'regional' | 'narrow' | 'wide' | 'cabin';
 export type CheckKind = 'A' | 'C';
 export type PartnershipTier = 'interline' | 'codeshare';
-export type OpportunityScope = 'hub' | 'all' | 'cargo';
 export type CateringMode = 'paid' | 'light' | 'full';
 
 export interface RouteFaresPayload {
@@ -71,9 +70,6 @@ export interface NewGameOptionsPayload {
   startYear?: number;
   startEra?: HistoricalEraId;
   openSkiesSandbox?: boolean;
-  ecosystemMode?: 'classic' | 'global';
-  includeTier2?: boolean;
-  includeTier3?: boolean;
 }
 
 export interface FleetGroupPayload {
@@ -168,8 +164,27 @@ export type WorkerCommand =
   | ({ type: 'UPGRADE_FFP'; name?: string; tier?: FfpTierId } & RequestMeta)
   | ({ type: 'UPDATE_LIVERY'; livery: LiveryUpdatePayload } & RequestMeta)
   | ({ type: 'UPDATE_BRAND'; ancillary?: AncillaryUpdatePayload; ifeTier?: number; automation?: AutomationUpdatePayload; quickStartDismissed?: boolean } & RequestMeta)
-  | ({ type: 'SCAN_OPPORTUNITIES'; scope?: OpportunityScope; limit?: number } & RequestMeta)
   | ({ type: 'PREVIEW_ROUTE'; fromCode: string; toCode: string; typeId?: string; freq?: number; engineId?: string; fares?: RouteFaresPayload; cabin?: CabinPayload } & RequestMeta)
+  | ({
+      type: 'PREVIEW_ROUTE_TIMETABLE';
+      fromCode: string;
+      toCode: string;
+      fares?: Partial<RouteFaresPayload>;
+      allocations: RouteTimetableAllocation[];
+    } & RequestMeta)
+  | ({
+      type: 'OPEN_ROUTE_WITH_TIMETABLE';
+      fromCode: string;
+      toCode: string;
+      fares?: Partial<RouteFaresPayload>;
+      allocations: RouteTimetableAllocation[];
+    } & RequestMeta)
+  | ({
+      type: 'UPDATE_ROUTE_TIMETABLE';
+      routeId: string;
+      fares?: Partial<RouteFaresPayload>;
+      allocations: RouteTimetableAllocation[];
+    } & RequestMeta)
   | ({ type: 'SKIP_WEEKS'; weeks: number; pauseOnCrisis?: boolean } & RequestMeta)
   | ({ type: 'RESOLVE_CRISIS'; choiceId: string } & RequestMeta)
   | ({ type: 'GET_FIDS'; airportCode?: string; scope?: FidsScope } & RequestMeta)
@@ -246,24 +261,88 @@ export interface ClockTickPayload {
   paused: boolean;
 }
 
-export interface OpportunityRow {
-  from: string;
-  to: string;
-  fromCity: string;
-  toCity: string;
+export interface RouteTimetableAllocation {
+  aircraftId: string;
+  freq: number;
+  departureHours: number[];
+  replaceRouteId?: string;
+}
+
+export interface RouteTimetableFrequencyPoint {
+  freq: number;
+  rev: number;
+  cost: number;
+  net: number;
+  lfPct: number;
+  pax: number;
+}
+
+export interface DisplacedRouteImpact {
+  routeId: string;
+  label: string;
+  currentNet: number;
+  afterNet: number;
+  netDelta: number;
+}
+
+export interface AircraftTimetableBlock {
+  routeId: string;
+  label: string;
+  startHour: number;
+  endHour: number;
+  freq: number;
+  routeDailyNet: number;
+}
+
+export interface AircraftTimetableInfo {
+  aircraftId: string;
+  compatible: boolean;
+  reason?: string;
+  blockRoundTripH: number;
+  existingUsedH: number;
+  existingBlocks: AircraftTimetableBlock[];
+}
+
+export interface RouteTimetablePreviewPayload {
+  fromCode: string;
+  toCode: string;
   distKm: number;
-  demand: number;
-  paxDemand: number;
-  cargoDemandTon: number;
-  rivalsCount: number;
-  expected: number;
-  pessimistic: number;
-  optimistic: number;
-  breakEvenLF: number;
-  launchCost: number;
-  bestTypeId: string;
-  bestTypeName: string;
-  isCargo: boolean;
+  demand: {
+    total: number;
+    bizSeg: number;
+    tourSeg: number;
+    eco: number;
+    biz: number;
+    first: number;
+    distKm: number;
+  };
+  refFares: RouteFaresPayload;
+  hsr: {
+    mode: 'hsr' | 'ground';
+    railMinutes: number;
+    railFareUsd: number;
+    railFreqPerDay: number;
+    competitiveness: number;
+  } | null;
+  fromSlotLevel: 1 | 2 | 3;
+  toSlotLevel: 1 | 2 | 3;
+  airFreedom: {
+    allowed: boolean;
+    freedomLevel: number;
+    requiresPermit: boolean;
+    reason?: string;
+  };
+  routeExpectedRev: number;
+  routeExpectedCost: number;
+  routeExpectedNet: number;
+  expectedLfPct: number;
+  expectedPax: number;
+  totalSeats: number;
+  frequencyCurve: RouteTimetableFrequencyPoint[];
+  displacedRoutes: DisplacedRouteImpact[];
+  totalDisplacedDelta: number;
+  totalAirlineNetDelta: number;
+  aircraftTimetables: AircraftTimetableInfo[];
 }
 
 export interface FidsRow {
@@ -416,10 +495,9 @@ export type WorkerEvent =
       compressed: boolean;
     } & RequestMeta)
   | ({
-      type: 'OPPORTUNITIES_RESULT';
-      scope: OpportunityScope;
-      opportunities: OpportunityRow[];
-    } & RequestMeta)
+      type: 'ROUTE_TIMETABLE_PREVIEW_RESULT';
+    } & RouteTimetablePreviewPayload &
+      RequestMeta)
   | ({
       type: 'ROUTE_PREVIEW_RESULT';
       fromCode: string;

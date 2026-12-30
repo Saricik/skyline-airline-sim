@@ -41,12 +41,27 @@ export const NavBar: React.FC = React.memo(() => {
   const toggleTab = useSimStore((s) => s.toggleTab);
   const lang = useSimStore((s) => s.lang);
   const t = useT();
+  const [isMobile, setIsMobile] = React.useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 768px)').matches
+      : false,
+  );
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 768px)');
+    const onChange = () => setIsMobile(mq.matches);
+    onChange();
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
 
   return (
     <nav className="nav-rail" aria-label="Primary navigation">
       {NAV_ITEMS.map(({ id, labelKey, fallbackEn, fallbackTr, Icon }) => {
         const raw = t(labelKey);
-        const label = raw === labelKey ? (lang === 'tr' ? fallbackTr : fallbackEn) : raw;
+        const fullLabel = raw === labelKey ? (lang === 'tr' ? fallbackTr : fallbackEn) : raw;
+        const label = isMobile && id === 'ops' ? 'Ops' : fullLabel;
         const isActive = activeTab === id;
         return (
           <button
@@ -55,7 +70,7 @@ export const NavBar: React.FC = React.memo(() => {
             className={`rail-btn${isActive ? ' active' : ''}`}
             onClick={() => toggleTab(id)}
             aria-current={isActive ? 'page' : undefined}
-            title={label}
+            title={fullLabel}
           >
             <span className="rail-ic">
               <Icon size={17} />

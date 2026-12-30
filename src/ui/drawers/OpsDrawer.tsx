@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { AlertTriangle, Building2, CheckCircle2, Clock, Layers, Users, Wrench } from 'lucide-react';
 import { AIRCRAFT_MAP, AIRPORT_MAP, DIRECTORS, getAirportSlotLevel } from '../../data';
+import { formatFamilyName } from '../../data/search';
 import { computeAircraftCrewPlan, getCrewRequirements } from '../../sim/crew';
 import { SimIndexes } from '../../sim/indexes';
 import {
@@ -28,6 +29,7 @@ type OpsSubTab = 'crew' | 'mro' | 'stations';
 export const OpsDrawer: React.FC = () => {
   const t = useT();
   const lang = useSimStore((s) => s.lang);
+  const isTr = lang === 'tr';
   const gameState = useSimStore((s) => s.gameState);
   const hireDirector = useSimStore((s) => s.hireDirector);
   const hireCrew = useSimStore((s) => s.hireCrew);
@@ -145,6 +147,8 @@ export const OpsDrawer: React.FC = () => {
     { key: 'cabinCrewLbl', role: 'cabin', hired: crew.cabin || 0, needed: crewReq.cabin },
   ];
 
+  const fhUnit = isTr ? 'us' : 'FH';
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <div className="seg-switch full">
@@ -154,7 +158,7 @@ export const OpsDrawer: React.FC = () => {
           onClick={() => setSubTab('crew')}
         >
           <Users size={12} />
-          <span>{lang === 'tr' ? 'Mürettebat' : 'Crew & Dir'}</span>
+          <span>{isTr ? 'Mürettebat' : 'Crew & Dir'}</span>
           {crewReq.shortage > 0 && <span className="tag low">{crewReq.shortage}</span>}
         </button>
         <button
@@ -163,7 +167,7 @@ export const OpsDrawer: React.FC = () => {
           onClick={() => setSubTab('mro')}
         >
           <Wrench size={12} />
-          <span>{lang === 'tr' ? 'Bakım & CCQ' : 'MRO & CCQ'}</span>
+          <span>{isTr ? 'Bakım & CCQ' : 'MRO & CCQ'}</span>
           {dueCount > 0 && <span className="tag amber">{dueCount}</span>}
         </button>
         <button
@@ -172,7 +176,7 @@ export const OpsDrawer: React.FC = () => {
           onClick={() => setSubTab('stations')}
         >
           <Building2 size={12} />
-          <span>{lang === 'tr' ? 'İstasyon & Slot' : 'Stations & Slots'}</span>
+          <span>{isTr ? 'İstasyon & Slot' : 'Stations & Slots'}</span>
         </button>
       </div>
 
@@ -289,7 +293,7 @@ export const OpsDrawer: React.FC = () => {
                   <div key={ac.id} className="ops-subrow mono">
                     <span><b>{ac.reg}</b></span>
                     <span>{cp.setsNeeded}× {t('crewSetsLbl')}</span>
-                    <span>{cp.dutyPerSetH}h / {cp.restRequiredH}h {t('restLbl')}</span>
+                    <span>{cp.dutyPerSetH}{isTr ? 'sa' : 'h'} / {cp.restRequiredH}{isTr ? 'sa' : 'h'} {t('restLbl')}</span>
                     {cp.reliefNeeded && <span className="tag blue">E1→E{cp.setsNeeded}</span>}
                   </div>
                 );
@@ -308,24 +312,24 @@ export const OpsDrawer: React.FC = () => {
               <div className="card-head">
                 <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                   <Layers size={13} />
-                  <span>Fleet Commonality &amp; CCQ</span>
+                  <span>{isTr ? 'Filo Ortaklığı & CCQ' : 'Fleet Commonality & CCQ'}</span>
                 </div>
                 <span className={`tag mono ${commPct <= 0 ? 'green' : 'amber'}`}>
-                  Maint {commPct > 0 ? `+${commPct}%` : `${commPct}%`}
+                  {isTr ? 'Bakım' : 'Maint'} {commPct > 0 ? `+${commPct}%` : `${commPct}%`}
                 </span>
               </div>
               <div className="spec-grid mono small">
-                <span>Families: <b>{commonality.uniqueFamilies}</b></span>
-                <span>Reserve Crew: <b>{Math.round(commonality.reserveCrewRatio * 100)}%</b></span>
-                <span>Spares Disc: <b>{commonality.sparesDiscountPct}%</b></span>
+                <span>{isTr ? 'Aile:' : 'Families:'} <b>{commonality.uniqueFamilies}</b></span>
+                <span>{isTr ? 'Yedek Ekip:' : 'Reserve Crew:'} <b>{Math.round(commonality.reserveCrewRatio * 100)}%</b></span>
+                <span>{isTr ? 'Parça İnd.:' : 'Spares Disc:'} <b>{commonality.sparesDiscountPct}%</b></span>
               </div>
-              <div className="chip-row">
+              <div className="chip-row" style={{ flexWrap: 'wrap' }}>
                 {Object.entries(commonality.familyCounts).map(([fam, cnt]) => (
                   <span
                     key={fam}
                     className={`tag mono${cnt < 3 && commonality.uniqueFamilies > 1 ? ' amber' : ' blue'}`}
                   >
-                    {fam}: {cnt}
+                    {formatFamilyName(fam, lang)}: {cnt}
                   </span>
                 ))}
               </div>
@@ -334,7 +338,11 @@ export const OpsDrawer: React.FC = () => {
 
           {/* MRO Hangar Bays builder */}
           <div className="card">
-            <div className="card-title">MRO Hangar Bases (−30% Cost, −40% Downtime)</div>
+            <div className="card-title">
+              {isTr
+                ? 'MRO Hangar Üsleri (−%30 Maliyet, −%40 Yerde Kalma)'
+                : 'MRO Hangar Bases (−30% Cost, −40% Downtime)'}
+            </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr auto auto', gap: 6, alignItems: 'center' }}>
               <select
                 value={activeHangarCode}
@@ -350,29 +358,43 @@ export const OpsDrawer: React.FC = () => {
               <button
                 type="button"
                 className="btn xs primary"
-                title={`Build 1 Narrowbody Hangar Bay (${fmtCompactMoney(narrowHangarQuote.cost)})`}
+                title={
+                  isTr
+                    ? `1 Dar Gövde Hangar Bölmesi inşa et (${fmtCompactMoney(narrowHangarQuote.cost)})`
+                    : `Build 1 Narrowbody Hangar Bay (${fmtCompactMoney(narrowHangarQuote.cost)})`
+                }
                 onClick={() => buildMroHangar(activeHangarCode, 'narrow', 1)}
               >
-                +NB ({fmtCompactMoney(narrowHangarQuote.cost)})
+                +{isTr ? 'DG' : 'NB'} ({fmtCompactMoney(narrowHangarQuote.cost)})
               </button>
               <button
                 type="button"
                 className="btn xs ok"
-                title={`Build 1 Widebody Hangar Bay (${fmtCompactMoney(wideHangarQuote.cost)})`}
+                title={
+                  isTr
+                    ? `1 Geniş Gövde Hangar Bölmesi inşa et (${fmtCompactMoney(wideHangarQuote.cost)})`
+                    : `Build 1 Widebody Hangar Bay (${fmtCompactMoney(wideHangarQuote.cost)})`
+                }
                 onClick={() => buildMroHangar(activeHangarCode, 'wide', 1)}
               >
-                +WB ({fmtCompactMoney(wideHangarQuote.cost)})
+                +{isTr ? 'GG' : 'WB'} ({fmtCompactMoney(wideHangarQuote.cost)})
               </button>
             </div>
             {hangars.length === 0 ? (
-              <div className="small muted">No owned hangars yet — all checks use third-party MRO rates.</div>
+              <div className="small muted">
+                {isTr
+                  ? 'Henüz sahip olunan hangar yok — tüm bakımlar dış MRO fiyatlarıyla yapılır.'
+                  : 'No owned hangars yet — all checks use third-party MRO rates.'}
+              </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                 {hangars.map((h) => (
                   <div key={h.airportCode} className="ops-subrow mono">
                     <span><b>{h.airportCode}</b></span>
-                    <span>NB:{h.narrowBays} · WB:{h.wideBays}</span>
-                    <span className="tag green">−30% cost</span>
+                    <span>
+                      {isTr ? 'DG' : 'NB'}:{h.narrowBays} · {isTr ? 'GG' : 'WB'}:{h.wideBays}
+                    </span>
+                    <span className="tag green">{isTr ? '−%30 maliyet' : '−30% cost'}</span>
                   </div>
                 ))}
               </div>
@@ -389,21 +411,21 @@ export const OpsDrawer: React.FC = () => {
                   className={!showAllMro ? 'active' : ''}
                   onClick={() => setShowAllMro(false)}
                 >
-                  Due ({dueCount})
+                  {isTr ? `Gerekli (${dueCount})` : `Due (${dueCount})`}
                 </button>
                 <button
                   type="button"
                   className={showAllMro ? 'active' : ''}
                   onClick={() => setShowAllMro(true)}
                 >
-                  All ({mroItems.length})
+                  {isTr ? `Tümü (${mroItems.length})` : `All (${mroItems.length})`}
                 </button>
               </div>
             </div>
 
             <div className="slider-one small">
               <div className="lf-row">
-                <span className="muted">Maintenance Budget Policy</span>
+                <span className="muted">{isTr ? 'Bakım Bütçe Politikası' : 'Maintenance Budget Policy'}</span>
                 <b className="mono">{gameState.airline.maintBudgetPct ?? 100}%</b>
               </div>
               <input
@@ -419,7 +441,11 @@ export const OpsDrawer: React.FC = () => {
             {visibleMro.length === 0 ? (
               <div className="info-strip" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <CheckCircle2 size={14} />
-                <span>All aircraft checks are healthy. Switch to &ldquo;All&rdquo; to schedule checks or D-Check.</span>
+                <span>
+                  {isTr
+                    ? 'Tüm uçak bakımları iyi durumda. Planlı bakım veya D-Bakım için "Tümü" görünümüne geçin.'
+                    : 'All aircraft checks are healthy. Switch to "All" to schedule checks or D-Check.'}
+                </span>
               </div>
             ) : (
               visibleMro.map(({ ac, aPct, cPct, dPct, aLeft, cLeft, dLeft, hasHangar }) => (
@@ -430,12 +456,16 @@ export const OpsDrawer: React.FC = () => {
                       <span className="small muted mono">{Math.round(ac.condition)}%</span>
                       {hasHangar && <span className="tag green">Hangar</span>}
                       {(ac.groundedDays || 0) > 0 && (
-                        <span className="tag amber">Grounded / Refit: {ac.groundedDays}d</span>
+                        <span className="tag amber">
+                          {isTr
+                            ? `Yerde / Yenileme: ${ac.groundedDays}g`
+                            : `Grounded / Refit: ${ac.groundedDays}d`}
+                        </span>
                       )}
                     </div>
                     <span className="asg-btns">
                       <button type="button" className="btn xs ghost" onClick={() => runMaintenance(ac.id)}>
-                        Fix
+                        {isTr ? 'Onar' : 'Fix'}
                       </button>
                       <button
                         type="button"
@@ -454,7 +484,11 @@ export const OpsDrawer: React.FC = () => {
                       <button
                         type="button"
                         className={`btn xs ${dPct >= 85 ? 'primary' : 'ghost'}`}
-                        title="Heavy Structural D-Check (every 22,000 FH)"
+                        title={
+                          isTr
+                            ? 'Ağır Yapısal D-Bakım (her 22.000 uçuş saatinde)'
+                            : 'Heavy Structural D-Check (every 22,000 FH)'
+                        }
                         onClick={() => runDCheck(ac.id)}
                       >
                         D
@@ -462,21 +496,21 @@ export const OpsDrawer: React.FC = () => {
                     </span>
                   </div>
                   <div className="lf-row small muted">
-                    <span>A-Check ({aLeft} FH)</span>
+                    <span>{isTr ? 'A-Bakım' : 'A-Check'} ({aLeft} {fhUnit})</span>
                     <span className="mono">{aPct}%</span>
                   </div>
                   <div className="bar-track">
                     <div className={`bar-fill ${aPct >= 95 ? 'low' : aPct >= 75 ? 'mid' : 'good'}`} style={{ width: `${aPct}%` }} />
                   </div>
                   <div className="lf-row small muted">
-                    <span>C-Check ({cLeft} FH)</span>
+                    <span>{isTr ? 'C-Bakım' : 'C-Check'} ({cLeft} {fhUnit})</span>
                     <span className="mono">{cPct}%</span>
                   </div>
                   <div className="bar-track">
                     <div className={`bar-fill ${cPct >= 90 ? 'low' : cPct >= 75 ? 'mid' : 'good'}`} style={{ width: `${cPct}%` }} />
                   </div>
                   <div className="lf-row small muted">
-                    <span>D-Check ({dLeft} FH / 22k)</span>
+                    <span>{isTr ? 'D-Bakım' : 'D-Check'} ({dLeft} {fhUnit} / {isTr ? '22b' : '22k'})</span>
                     <span className="mono">{dPct}%</span>
                   </div>
                   <div className="bar-track">
@@ -493,7 +527,9 @@ export const OpsDrawer: React.FC = () => {
       {subTab === 'stations' && (
         <div className="card">
           <div className="card-head">
-            <div className="card-title">{t('opsGroundTitle')} &amp; Slot Portfolio</div>
+            <div className="card-title">
+              {t('opsGroundTitle')} &amp; {isTr ? 'Slot Portföyü' : 'Slot Portfolio'}
+            </div>
             <label className="small muted mono" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
               <Clock size={11} />
               <select
@@ -538,7 +574,9 @@ export const OpsDrawer: React.FC = () => {
                   <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                     <b className="mono">{code}</b>
                     <span className="muted small">{ap?.city}</span>
-                    {code === gameState.airline.hubCode && <span className="tag blue">HUB</span>}
+                    {code === gameState.airline.hubCode && (
+                      <span className="tag blue">{isTr ? 'MERKEZ' : 'HUB'}</span>
+                    )}
                     <span className={`tag mono${slotLvl === 3 ? ' amber' : ''}`}>L{slotLvl}</span>
                   </span>
                   <span className="muted small mono">

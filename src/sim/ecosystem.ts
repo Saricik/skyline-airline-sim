@@ -694,13 +694,17 @@ export function getAirportFids(
     }
   }
 
-  // Real Tier-1/2/3 rival carrier flights touching this airport
+  // Real Tier-1/2/3 rival carrier flights touching this airport (symmetric DEP & ARR)
+  const rivalDeps: EcosystemFidsRow[] = [];
+  const rivalArrs: EcosystemFidsRow[] = [];
   if (filter !== 'player') {
     const apIdx = ecosystem.airportIndex.get(airportCode);
     if (apIdx) {
-      for (let i = 0; i < apIdx.routes.length && rows.length < limit * 2; i++) {
+      const capPerDir = Math.max(20, limit);
+      for (let i = 0; i < apIdx.routes.length && (rivalDeps.length < capPerDir || rivalArrs.length < capPerDir); i++) {
         const rt = apIdx.routes[i];
         const isOrigin = rt.from === airportCode;
+        const otherCode = isOrigin ? rt.to : rt.from;
         const count = Math.max(1, Math.min(4, Math.round(rt.freq)));
         const spacing = 1440 / count;
 
@@ -708,65 +712,122 @@ export function getAirportFids(
           const outStart = (rt.startBaseMin + k * spacing) % 1440;
           const retStart = (outStart + rt.legMin + 45) % 1440;
           const depStart = isOrigin ? outStart : retStart;
-          const elapsed = (nowMin - depStart + 1440) % 1440;
-          const airborne = elapsed >= 0 && elapsed <= rt.legMin;
-          const p = airborne && rt.legMin > 0 ? Math.round((elapsed / rt.legMin) * 100) : 0;
+          const arrDepStart = isOrigin ? retStart : outStart;
+          const arrTime = (arrDepStart + rt.legMin) % 1440;
 
-          const flNum = 100 + ((rt.routeIdx * 7 + k * 13) % 890);
+          const flNumDep = 100 + ((rt.routeIdx * 7 + k * 13) % 890);
+          const flNumArr = flNumDep + 1;
           const gateLetter = String.fromCharCode(65 + ((rt.routeIdx + k) % 4));
           const gateNum = ((airportCode.charCodeAt(0) + rt.routeIdx + k * 3) % 38) + 1;
           const lf = rt.isCargo ? 74 : Math.max(45, Math.min(96, Math.round((rt.lastDailyPax / Math.max(1, rt.seatsPerLeg * rt.freq * 2)) * 100)));
-          const delayed = !airborne && elapsed > 1425 && (rt.routeIdx + k) % 9 === 0;
+          const reg = `${rt.carrierIata}-${String.fromCharCode(65 + (rt.routeIdx % 26))}${String.fromCharCode(65 + ((rt.routeIdx * 3) % 26))}`;
 
-          const statusKey: EcosystemFidsRow['statusKey'] = airborne
-            ? (p < 14 ? 'stClimbing' : p > 86 ? 'stDescending' : 'stCruising')
-            : delayed
-              ? 'stDelayed'
-              : elapsed > 1360
-                ? 'stBoarding'
-                : 'stTurnaround';
+          if (rivalDeps.length < capPerDir) {
+            const elapsedDep = (nowMin - depStart + 1440) % 1440;
+            const airDep = elapsedDep >= 0 && elapsedDep <= rt.legMin;
+            const pDep = airDep && rt.legMin > 0 ? Math.round((elapsedDep / rt.legMin) * 100) : 0;
+            const delayedDep = !airDep && elapsedDep >= 1420 && (rt.routeIdx + k) % 9 === 0;
+            const statusDep: EcosystemFidsRow['statusKey'] = airDep
+              ? (pDep < 14 ? 'stClimbing' : pDep > 86 ? 'stDescending' : 'stCruising')
+              : delayedDep
+                ? 'stDelayed'
+                : 'stBoarding';
 
-          rows.push({
-            callsign: `${rt.carrierIata}${flNum}`,
-            from: isOrigin ? rt.from : rt.to,
-            to: isOrigin ? rt.to : rt.from,
-            reg: `${rt.carrierIata}-${String.fromCharCode(65 + (rt.routeIdx % 26))}${String.fromCharCode(65 + ((rt.routeIdx * 3) % 26))}`,
-            typeId: rt.aircraftTypeId,
-            typeName: rt.aircraftName,
-            isFreighter: rt.isCargo,
-            cargoTon: rt.isCargo ? 35 : 0,
-            cargoOnboardTon: rt.isCargo ? 26 : 0,
-            gate: `${gateLetter}${gateNum}`,
-            lf,
-            seatsTotal: rt.seatsPerLeg,
-            paxOnboard: rt.isCargo ? 0 : Math.round((rt.seatsPerLeg * lf) / 100),
-            statusKey,
-            progress: p,
-            carrierIata: rt.carrierIata,
-            carrierName: rt.carrierName,
-            carrierColor: rt.carrierColor,
-            carrierTier: rt.tier,
-            direction: 'dep',
-            scheduledTime: formatMinuteHHMM(depStart),
-            isPlayer: false,
-            flightIndex: null,
-          });
+            rivalDeps.push({
+              callsign: `${rt.carrierIata}${flNumDep}`,
+              from: airportCode,
+              to: otherCode,
+              reg,
+              typeId: rt.aircraftTypeId,
+              typeName: rt.aircraftName,
+              isFreighter: rt.isCargo,
+              cargoTon: rt.isCargo ? 35 : 0,
+              cargoOnboardTon: rt.isCargo ? 26 : 0,
+              gate: `${gateLetter}${gateNum}`,
+              lf,
+              seatsTotal: rt.seatsPerLeg,
+              paxOnboard: rt.isCargo ? 0 : Math.round((rt.seatsPerLeg * lf) / 100),
+              statusKey: statusDep,
+              progress: pDep,
+              carrierIata: rt.carrierIata,
+              carrierName: rt.carrierName,
+              carrierColor: rt.carrierColor,
+              carrierTier: rt.tier,
+              direction: 'dep',
+              scheduledTime: formatMinuteHHMM(depStart),
+              isPlayer: false,
+              flightIndex: null,
+            });
+          }
 
-          if (rows.length >= limit * 2) break;
+          if (rivalArrs.length < capPerDir) {
+            const elapsedArrLeg = (nowMin - arrDepStart + 1440) % 1440;
+            const airArr = elapsedArrLeg >= 0 && elapsedArrLeg <= rt.legMin;
+            const pArr = airArr && rt.legMin > 0 ? Math.round((elapsedArrLeg / rt.legMin) * 100) : 0;
+            const elapsedSinceLand = (nowMin - arrTime + 1440) % 1440;
+            const inTurnaround = !airArr && elapsedSinceLand >= 0 && elapsedSinceLand <= 45;
+            const delayedArr = !airArr && !inTurnaround && elapsedArrLeg >= 1420 && (rt.routeIdx + k) % 11 === 0;
+            const statusArr: EcosystemFidsRow['statusKey'] = airArr
+              ? (pArr < 14 ? 'stClimbing' : pArr > 86 ? 'stDescending' : 'stCruising')
+              : inTurnaround
+                ? 'stTurnaround'
+                : delayedArr
+                  ? 'stDelayed'
+                  : 'stBoarding';
+
+            rivalArrs.push({
+              callsign: `${rt.carrierIata}${flNumArr}`,
+              from: otherCode,
+              to: airportCode,
+              reg,
+              typeId: rt.aircraftTypeId,
+              typeName: rt.aircraftName,
+              isFreighter: rt.isCargo,
+              cargoTon: rt.isCargo ? 35 : 0,
+              cargoOnboardTon: rt.isCargo ? 26 : 0,
+              gate: `${gateLetter}${(gateNum % 38) + 1}`,
+              lf,
+              seatsTotal: rt.seatsPerLeg,
+              paxOnboard: rt.isCargo ? 0 : Math.round((rt.seatsPerLeg * lf) / 100),
+              statusKey: statusArr,
+              progress: pArr,
+              carrierIata: rt.carrierIata,
+              carrierName: rt.carrierName,
+              carrierColor: rt.carrierColor,
+              carrierTier: rt.tier,
+              direction: 'arr',
+              scheduledTime: formatMinuteHHMM(arrTime),
+              isPlayer: false,
+              flightIndex: null,
+            });
+          }
         }
       }
     }
   }
 
-  // Prioritize player flights + airborne flights + sorted by scheduled time
-  rows.sort((a, b) => {
-    if (a.isPlayer !== b.isPlayer) return a.isPlayer ? -1 : 1;
-    const aAir = a.progress > 0 && a.progress < 100 ? 0 : 1;
-    const bAir = b.progress > 0 && b.progress < 100 ? 0 : 1;
-    if (aAir !== bAir) return aAir - bAir;
-    return a.scheduledTime.localeCompare(b.scheduledTime);
-  });
+  const sortRows = (list: EcosystemFidsRow[]) => {
+    list.sort((a, b) => {
+      if (a.isPlayer !== b.isPlayer) return a.isPlayer ? -1 : 1;
+      const aAir = a.progress > 0 && a.progress < 100 ? 0 : 1;
+      const bAir = b.progress > 0 && b.progress < 100 ? 0 : 1;
+      if (aAir !== bAir) return aAir - bAir;
+      return a.scheduledTime.localeCompare(b.scheduledTime);
+    });
+  };
 
+  sortRows(rivalDeps);
+  sortRows(rivalArrs);
+
+  const playerCount = rows.length;
+  const remaining = Math.max(0, limit - playerCount);
+  const depTake = Math.min(rivalDeps.length, Math.ceil(remaining / 2));
+  const arrTake = Math.min(rivalArrs.length, remaining - depTake);
+  const extraDep = Math.max(0, remaining - depTake - arrTake);
+  const finalDepTake = Math.min(rivalDeps.length, depTake + extraDep);
+
+  rows.push(...rivalDeps.slice(0, finalDepTake), ...rivalArrs.slice(0, arrTake));
+  sortRows(rows);
   return rows.slice(0, limit);
 }
 

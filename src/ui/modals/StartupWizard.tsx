@@ -15,16 +15,9 @@ import React, { useMemo, useState } from 'react';
 import { AlertTriangle, FolderOpen, Globe2, Moon, Plane, Sun } from 'lucide-react';
 import { AIRCRAFT_MAP } from '../../data/aircraft';
 import { AIRPORTS, AIRPORT_MAP, BRAND_COLORS, FEATURED_HUBS, GAME_CONSTANTS } from '../../data/worldData';
+import { searchAirportsSmart } from '../../data/search';
 import { useSimStore, useT } from '../../store/useSimStore';
 import type { Difficulty } from '../../worker/protocol';
-
-const AI_PRESETS: ReadonlyArray<{ count: number; key: string }> = [
-  { count: 0, key: 'aiOff' },
-  { count: 15, key: 'aiLow' },
-  { count: 40, key: 'aiNormal' },
-  { count: 70, key: 'aiHigh' },
-  { count: 100, key: 'aiMax' },
-];
 
 const ERA_OPTIONS: ReadonlyArray<{ year: number; en: string; tr: string }> = [
   { year: 1970, en: '1970 Classic', tr: '1970 Klasik' },
@@ -67,10 +60,11 @@ export const StartupWizard: React.FC = () => {
   const [hubQuery, setHubQuery] = useState('IST — Istanbul');
   const [hubDropdownOpen, setHubDropdownOpen] = useState(false);
   const [difficulty, setDifficulty] = useState<Difficulty>('normal');
-  const [ecosystemMode, setEcosystemMode] = useState<'global' | 'classic'>('global');
   const [startYear, setStartYear] = useState<number>(2026);
   const [openSkies, setOpenSkies] = useState<boolean>(true);
-  const [aiCount, setAiCount] = useState(40);
+
+  const iataClean = iata.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
+  const iataValid = iataClean.length >= 2 && iataClean.length <= 3;
 
   const hasSavedCareer = hasAutosave || slots.length > 0;
   const selectedAp = AIRPORT_MAP[hubCode];
@@ -91,22 +85,10 @@ export const StartupWizard: React.FC = () => {
 
   const hubResults = useMemo(() => {
     if (!hubDropdownOpen) return [];
-    const q = hubQuery.trim().toLowerCase();
-    const out = [];
-    for (let i = 0; i < AIRPORTS.length && out.length < 30; i++) {
-      const ap = AIRPORTS[i];
-      if (
-        !q ||
-        q === `${hubCode.toLowerCase()} — ${selectedAp?.city.toLowerCase() ?? ''}` ||
-        ap.code.toLowerCase().includes(q) ||
-        ap.city.toLowerCase().includes(q) ||
-        ap.name.toLowerCase().includes(q) ||
-        ap.country.toLowerCase().includes(q)
-      ) {
-        out.push(ap);
-      }
-    }
-    return out;
+    const trimmed = hubQuery.trim();
+    const defaultLabel = selectedAp ? `${hubCode} — ${selectedAp.city}` : hubCode;
+    const effectiveQuery = trimmed === defaultLabel ? '' : trimmed;
+    return searchAirportsSmart(AIRPORTS, effectiveQuery, 20);
   }, [hubQuery, hubDropdownOpen, hubCode, selectedAp]);
 
   const pickHub = (code: string) => {
@@ -117,21 +99,18 @@ export const StartupWizard: React.FC = () => {
   };
 
   const handleStart = () => {
-    if (runwayTooShort) return;
+    if (runwayTooShort || !iataValid) return;
     newGame(
       {
         name: name.trim() || 'Anadolu Air',
-        iata: (iata.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 2) || 'AA'),
+        iata: iataClean,
         color,
         hubCode,
         difficulty,
         startYear,
         startEra: String(startYear) as '1970' | '1995' | '2010' | '2026',
         openSkiesSandbox: openSkies,
-        ecosystemMode,
-        includeTier2: ecosystemMode === 'global',
-        includeTier3: ecosystemMode === 'global',
-        aiCount: ecosystemMode === 'global' ? 100 : aiCount,
+        aiCount: 454,
       },
       'autosave',
     );
@@ -206,11 +185,21 @@ export const StartupWizard: React.FC = () => {
           <span>{t('airlineIata')}</span>
           <input
             type="text"
-            maxLength={2}
+            maxLength={3}
             value={iata}
-            onChange={(e) => setIata(e.target.value.toUpperCase().slice(0, 2))}
+            onChange={(e) =>
+              setIata(e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3))
+            }
+            placeholder="SL"
             style={{ textTransform: 'uppercase' }}
+            aria-invalid={!iataValid}
           />
+          <small
+            className={iataValid ? 'muted' : 'neg'}
+            style={{ fontSize: 10.2, marginTop: 2 }}
+          >
+            {isTr ? 'Sadece harf, 2–3 karakter' : 'Letters only, 2–3 chars'}
+          </small>
         </label>
       </div>
 
@@ -308,59 +297,25 @@ export const StartupWizard: React.FC = () => {
         )}
       </div>
 
-      {/* Phase 2: Global 454-Carrier Living World Ecosystem Toggle */}
+      {/* Living World Ecosystem Info Pill */}
       <div className="field">
         <span>{isTr ? 'Dünya Ekosistemi' : 'World Ecosystem'}</span>
-        <div className="seg-switch full">
-          <button
-            type="button"
-            className={ecosystemMode === 'global' ? 'active' : ''}
-            onClick={() => setEcosystemMode('global')}
-          >
-            <Globe2 size={12} />{' '}
-            {isTr ? 'Yaşayan Dünya (454 Havayolu · 5.233 Meydan)' : 'Living World (454 Carriers · 5,233 Airports)'}
-          </button>
-          <button
-            type="button"
-            className={ecosystemMode === 'classic' ? 'active' : ''}
-            onClick={() => setEcosystemMode('classic')}
-          >
-            {isTr ? 'Klasik (0–100 Rakip)' : 'Classic (0–100 Rivals)'}
-          </button>
-        </div>
-        {ecosystemMode === 'global' ? (
-          <div className="sub">
+        <div
+          className="info-strip small"
+          style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 600 }}
+        >
+          <Globe2 size={14} style={{ flexShrink: 0 }} />
+          <span>
             {isTr
-              ? '3 katmanlı küresel ekosistem: Tier-1 devler, Tier-2 ulusal besleyiciler ve Tier-3 STOL hatlarıyla %100 dolu 5.233 meydan (Hybrid-LOD).'
-              : '3-tier ecosystem: Tier-1 majors, Tier-2 domestic feeders & Tier-3 STOL commuters covering 100% of 5,233 airports (Hybrid-LOD).'}
-          </div>
-        ) : (
-          <>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
-              <span className="muted">{t('aiCountLabel')}</span>
-              <b className="mono">{aiCount} / 100</b>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              value={aiCount}
-              onChange={(e) => setAiCount(Number(e.target.value))}
-            />
-            <div className="chip-row">
-              {AI_PRESETS.map((p) => (
-                <button
-                  key={p.count}
-                  type="button"
-                  className={`chip-btn${aiCount === p.count ? ' active' : ''}`}
-                  onClick={() => setAiCount(p.count)}
-                >
-                  {t(p.key)}
-                </button>
-              ))}
-            </div>
-          </>
-        )}
+              ? 'Yaşayan Dünya · 454 Havayolu · 5.233 Havalimanı'
+              : 'Living World · 454 Carriers · 5,233 Airports'}
+          </span>
+        </div>
+        <div className="sub">
+          {isTr
+            ? '3 katmanlı küresel ekosistem: Tier-1 devler, Tier-2 ulusal besleyiciler ve Tier-3 STOL hatlarıyla %100 dolu 5.233 meydan (Hybrid-LOD).'
+            : '3-tier ecosystem: Tier-1 majors, Tier-2 domestic feeders & Tier-3 STOL commuters covering 100% of 5,233 airports (Hybrid-LOD).'}
+        </div>
       </div>
 
       {/* Phase 2: Historical Starting Era & Open Skies Sandbox */}
@@ -434,7 +389,7 @@ export const StartupWizard: React.FC = () => {
         <button
           type="button"
           className="btn primary lg"
-          disabled={runwayTooShort}
+          disabled={runwayTooShort || !iataValid}
           onClick={handleStart}
         >
           {t('startAirline')}

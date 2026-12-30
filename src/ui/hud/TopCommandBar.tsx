@@ -17,6 +17,7 @@ import {
   Globe,
   Moon,
   Pause,
+  Play,
   PlusCircle,
   Search,
   Settings,
@@ -81,12 +82,12 @@ const SpeedControls: React.FC = React.memo(() => {
         <button
           type="button"
           className={`spd-btn${paused ? ' active warn' : ''}`}
-          onClick={() => togglePause(true)}
+          onClick={() => togglePause()}
           title={`${t('pauseBtn')} (Space)`}
           aria-label={t('pauseBtn')}
           aria-pressed={paused}
         >
-          <Pause size={12} />
+          {paused ? <Play size={12} /> : <Pause size={12} />}
         </button>
         {SPEEDS.map((sp) => (
           <button
@@ -103,12 +104,13 @@ const SpeedControls: React.FC = React.memo(() => {
       </div>
       <button
         type="button"
-        className="btn xs primary hide-sm"
+        className="btn xs primary"
         onClick={() => openModal('skipWeeks')}
         title={t('skipWeeksBtn')}
+        aria-label={t('skipWeeksBtn')}
       >
         <FastForward size={12} />
-        <span>{t('skipWeeksBtn')}</span>
+        <span className="hide-sm">{t('skipWeeksBtn')}</span>
       </button>
     </div>
   );
@@ -473,7 +475,11 @@ export const TopCommandBar: React.FC = () => {
                   className="btn full ghost"
                   style={{ justifyContent: 'flex-start' }}
                   onClick={() => {
-                    setActiveTab('world');
+                    if (hasCrisis) {
+                      setCrisisExpanded(true);
+                    } else {
+                      openModal('news');
+                    }
                     setMenuOpen(false);
                   }}
                 >

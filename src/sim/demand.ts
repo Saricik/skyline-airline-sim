@@ -115,6 +115,58 @@ export function getWeatherMult(
   return { dem: 1.0, delayProb: 0.04, code: 'clear' };
 }
 
+const RESORT_CODES = new Set<string>([
+  'AYT', 'DLM', 'BJV', 'PMI', 'IBZ', 'HER', 'RHO', 'JTR', 'JMK', 'CHQ', 'KGS', 'CFU',
+  'TFS', 'LPA', 'ACE', 'FUE', 'FAO', 'CUN', 'PUJ', 'MBJ', 'NAS', 'SJU', 'DPS', 'MLE', 'HKT',
+  'NCE', 'MLA', 'LCA', 'PFO', 'DBV', 'SPU',
+]);
+
+const BILATERAL_COUNTRY_AFFINITY: Readonly<Record<string, number>> = {
+  // Turkey <-> Western Europe diaspora & VFR/business
+  DE_TR: 2.05, NL_TR: 1.9, AT_TR: 1.9, GB_TR: 1.28, CH_TR: 1.8, BE_TR: 1.6, FR_TR: 1.38,
+  // Turkey <-> Gulf/ME
+  AE_TR: 1.35, SA_TR: 1.3, QA_TR: 1.3,
+  // India <-> Gulf / UK / SG / US diaspora & trade
+  AE_IN: 2.5, IN_SA: 2.2, IN_QA: 2.0, IN_OM: 1.95, IN_KW: 1.85, BH_IN: 1.8,
+  GB_IN: 1.75, IN_SG: 1.7, IN_US: 1.65,
+  // UK <-> US / Spain / Ireland / Gulf
+  GB_US: 2.25, ES_GB: 2.0, GB_IE: 2.1, AE_GB: 1.65, DE_GB: 1.4, FR_GB: 1.45,
+  // France <-> Maghreb / US
+  DZ_FR: 1.95, FR_MA: 1.95, FR_TN: 1.85, FR_US: 1.6,
+  // Japan <-> Korea / Taiwan / US / Thailand
+  JP_KR: 1.8, JP_TW: 1.75, JP_US: 1.75, JP_TH: 1.6,
+  // Australia <-> NZ / SG / UK
+  AU_NZ: 2.1, AU_SG: 1.8, AU_GB: 1.65,
+  // Europe <-> Gulf / North America
+  DE_US: 2.1, NL_US: 1.6, CH_US: 1.5, AE_DE: 1.45, AE_NL: 1.35,
+  // North America regional
+  CA_US: 1.65, MX_US: 1.65,
+};
+
+function getBilateralAffinity(a: AirportRef, b: AirportRef, distKm: number): { mult: number; isLeisureOrDiaspora: boolean } {
+  const c1 = a.country || '';
+  const c2 = b.country || '';
+  if (c1 === c2) return { mult: 1.0, isLeisureOrDiaspora: false };
+  const cpk = c1 < c2 ? `${c1}_${c2}` : `${c2}_${c1}`;
+  let mult = BILATERAL_COUNTRY_AFFINITY[cpk] ?? 1.0;
+  let isLeisureOrDiaspora = mult >= 1.5;
+
+  const aResort = RESORT_CODES.has(a.code);
+  const bResort = RESORT_CODES.has(b.code);
+  if ((aResort || bResort) && distKm <= 5800) {
+    const other = aResort ? b : a;
+    if ((other.gdp || 0) >= 1.1) {
+      mult = Math.max(mult, other.region === (aResort ? a.region : b.region) ? 1.95 : 1.55);
+      isLeisureOrDiaspora = true;
+    }
+  }
+  return { mult, isLeisureOrDiaspora };
+}
+
+function isMajorIntlGateway(ap: AirportRef): boolean {
+  return (ap.trafficTier || 0) >= 3 && (ap.annualPaxM || 0) >= 18;
+}
+
 export function getBaseDemand(
   codeA: string,
   codeB: string,
@@ -134,31 +186,83 @@ export function getBaseDemand(
   }
 
   const distKm = haversineKm(a.lat, a.lon, b.lat, b.lon);
-  const popTerm = Math.pow(Math.max(0.12, a.pop) * Math.max(0.12, b.pop), 0.56);
-  const wealth = Math.pow(a.gdp * b.gdp, 0.62);
-  const leisure = Math.pow(a.tourism * b.tourism, 0.5);
-  const sameCountry = a.country === b.country ? 1.55 : 1.0;
-  const sameRegion = a.region === b.region ? 1.26 : 1.0;
+  const popTerm = Math.pow(Math.max(0.12, a.pop) * Math.max(0.12, b.pop), 0.44);
+  // Super-linear GDP/capita air-travel propensity (gdp^1.32) prevents large lower-GDP populations from dominating
+  const gdpPropA = Math.pow(Math.max(0.2, a.gdp || 0.5), 1.32);
+  const gdpPropB = Math.pow(Math.max(0.2, b.gdp || 0.5), 1.32);
+  const gdpPropGeo = Math.sqrt(gdpPropA * gdpPropB);
+  const wealth = Math.pow(Math.max(0.2, a.gdp || 0.5) * Math.max(0.2, b.gdp || 0.5), 0.62);
+  const leisure = Math.pow(Math.max(0.2, a.tourism || 0.5) * Math.max(0.2, b.tourism || 0.5), 0.48);
+
+  // Airport scale reflects real catchment connectivity & airline feed
+  const paxTerm = Math.pow(Math.max(0.25, a.annualPaxM || 0.5) * Math.max(0.25, b.annualPaxM || 0.5), 0.24);
+
+  const sameCountry = a.country === b.country ? 4.8 : 1.0;
+  const sameRegion = a.region === b.region ? 1.12 : 1.0;
+  const { mult: affinityMult, isLeisureOrDiaspora } = getBilateralAffinity(a, b, distKm);
+
   const distFactor =
-    distKm < 260
-      ? 0.5
-      : distKm < 1200
-        ? 0.85 + (distKm - 260) / 3000
-        : distKm < 4500
-          ? 1.16 - (distKm - 1200) / 14000
-          : Math.max(0.42, 0.92 - (distKm - 4500) / 22000);
+    distKm < 240
+      ? 0.48
+      : distKm < 900
+        ? 0.92 + (distKm - 240) / 2600
+        : distKm < 2600
+          ? 1.15 - (distKm - 900) / 9000
+          : distKm < 6500
+            ? Math.max(0.58, 0.96 - (distKm - 2600) / 10500)
+            : Math.max(0.36, 0.59 - (distKm - 6500) / 26000);
+
+  // Non-hub intercontinental decay: secondary/regional airports rarely sustain thick direct intercontinental O&D
+  let gatewayMult = 1.0;
+  if (a.region !== b.region && a.country !== b.country) {
+    const majA = isMajorIntlGateway(a);
+    const majB = isMajorIntlGateway(b);
+    if (distKm > 2800 && (!majA || !majB) && !isLeisureOrDiaspora) {
+      const minPax = Math.min(a.annualPaxM || 0, b.annualPaxM || 0);
+      if (distKm > 3000) {
+        gatewayMult = minPax < 5 ? 0.1 : minPax < 12 ? 0.14 : minPax < 15 ? 0.19 : 0.26;
+      } else {
+        gatewayMult = minPax < 12 ? 0.26 : 0.4;
+      }
+      if (!majA && !majB) {
+        gatewayMult *= 0.45;
+      }
+    } else if (distKm > 1800 && (!majA && !majB) && !isLeisureOrDiaspora) {
+      gatewayMult = 0.52;
+    }
+  }
+
+  // Slight boost for major inter-hub long-haul trunks (e.g. IST<->LHR, LHR<->JFK, FRA<->JFK)
+  const majorTrunkBoost =
+    isMajorIntlGateway(a) && isMajorIntlGateway(b) && (a.annualPaxM || 0) >= 35 && (b.annualPaxM || 0) >= 35
+      ? 1.08
+      : 1.0;
+
   const raw = Math.max(
-    24,
-    Math.min(2200, popTerm * (0.62 * wealth + 0.58 * leisure) * distFactor * sameCountry * sameRegion * 14.8)
+    4,
+    Math.min(
+      3600,
+      popTerm *
+        paxTerm *
+        (0.68 * gdpPropGeo + 0.34 * leisure * Math.pow(gdpPropGeo, 0.45)) *
+        distFactor *
+        sameCountry *
+        sameRegion *
+        affinityMult *
+        gatewayMult *
+        majorTrunkBoost *
+        6.8
+    )
   );
+
   const bizShare = Math.min(
-    0.48,
-    Math.max(0.14, 0.16 + wealth * 0.18 + (distKm > 2500 ? 0.05 : 0) - leisure * 0.05)
+    0.5,
+    Math.max(0.14, 0.15 + wealth * 0.19 + (distKm > 2500 ? 0.05 : 0) - leisure * 0.05)
   );
-  const clsBiz = Math.min(0.24, Math.max(0.06, 0.04 + wealth * 0.09 + (distKm > 2800 ? 0.04 : 0)));
+  const clsBiz = Math.min(0.26, Math.max(0.05, 0.035 + wealth * 0.095 + (distKm > 2800 ? 0.04 : 0)));
   const clsFirst = Math.min(
     0.07,
-    Math.max(0.01, wealth > 1.0 && distKm > 2000 ? 0.015 + wealth * 0.024 : 0.01)
+    Math.max(0.008, wealth > 1.0 && distKm > 2000 ? 0.014 + wealth * 0.025 : 0.008)
   );
 
   const res: DemandBreakdown = {

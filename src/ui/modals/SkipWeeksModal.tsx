@@ -1,8 +1,48 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FastForward, Play, Square, X } from 'lucide-react';
-import { fmtCompactMoney, fmtNum } from '../../i18n/i18n';
+import { fmtCompactMoney, fmtNum, t as tFn } from '../../i18n/i18n';
+import type { Lang } from '../../i18n/i18n';
 import { useSimStore, useT } from '../../store/useSimStore';
 import type { SkipProgressPayload, StructuredNewsPayload } from '../../worker/protocol';
+
+export function formatStructuredNews(
+  item: { key?: string; params?: Record<string, string | number | boolean>; tr?: string; en?: string },
+  lang: Lang,
+): string {
+  const buildParams = (params?: Record<string, string | number | boolean>): Record<string, string | number> | undefined => {
+    if (!params) return undefined;
+    const out: Record<string, string | number> = {};
+    for (const [k, v] of Object.entries(params)) {
+      out[k] = typeof v === 'boolean' ? String(v) : v;
+    }
+    if (out.milestoneKey && !out.name) {
+      const mKey = String(out.milestoneKey);
+      const mLabel = tFn(lang, mKey);
+      out.name = mLabel !== mKey ? mLabel : mKey;
+    }
+    if (typeof out.reward === 'number') {
+      out.reward = fmtCompactMoney(out.reward);
+    }
+    return out;
+  };
+
+  const resolvedParams = buildParams(item.params);
+
+  if (item.key) {
+    const translated = tFn(lang, item.key, resolvedParams);
+    if (translated && translated !== item.key) return translated;
+  }
+
+  const fallback = lang === 'en' ? item.en || item.tr : item.tr || item.en;
+  if (fallback) {
+    const trimmed = fallback.trim();
+    const asKey = tFn(lang, trimmed, resolvedParams);
+    if (asKey && asKey !== trimmed) return asKey;
+    return fallback;
+  }
+
+  return item.key ? tFn(lang, item.key, resolvedParams) : '';
+}
 
 export interface SkipWeeksModalProps {
   onClose: () => void;
@@ -11,7 +51,7 @@ export interface SkipWeeksModalProps {
 
 type WeekRow = SkipProgressPayload['lastWeekSummary'];
 
-function CashTrendChart({ rows }: { rows: WeekRow[] }) {
+function CashTrendChart({ rows, lang }: { rows: WeekRow[]; lang: Lang }) {
   const w = 360;
   const h = 132;
   const padL = 8;
@@ -45,10 +85,10 @@ function CashTrendChart({ rows }: { rows: WeekRow[] }) {
       className="fin-canvas"
       style={{ width: '100%', height: 132, background: 'var(--bg-subtle)' }}
       role="img"
-      aria-label="Weekly cash trend chart"
+      aria-label={lang === 'tr' ? 'Haftalık nakit trend grafiği' : 'Weekly cash trend chart'}
     >
       <text x={10} y={12} fill="var(--accent)" fontSize={9.5} fontWeight={700} fontFamily="Consolas, monospace">
-        CASH {fmtCompactMoney(last.cash)}
+        {lang === 'tr' ? 'NAKİT' : 'CASH'} {fmtCompactMoney(last.cash)}
       </text>
       <text x={w - 10} y={12} textAnchor="end" fill="var(--text-muted)" fontSize={8.5} fontFamily="Consolas, monospace">
         {fmtCompactMoney(minC)} – {fmtCompactMoney(maxC)}
@@ -64,7 +104,7 @@ function CashTrendChart({ rows }: { rows: WeekRow[] }) {
   );
 }
 
-function ProfitTrendChart({ rows }: { rows: WeekRow[] }) {
+function ProfitTrendChart({ rows, lang }: { rows: WeekRow[]; lang: Lang }) {
   const w = 360;
   const h = 132;
   const padL = 8;
@@ -90,13 +130,13 @@ function ProfitTrendChart({ rows }: { rows: WeekRow[] }) {
       className="fin-canvas"
       style={{ width: '100%', height: 132, background: 'var(--bg-subtle)' }}
       role="img"
-      aria-label="Weekly revenue and profit chart"
+      aria-label={lang === 'tr' ? 'Haftalık gelir ve kâr grafiği' : 'Weekly revenue and profit chart'}
     >
       <text x={10} y={12} fill="var(--accent)" fontSize={9.2} fontWeight={700} fontFamily="Consolas, monospace">
-        REV
+        {lang === 'tr' ? 'GELİR' : 'REV'}
       </text>
-      <text x={42} y={12} fill="var(--green)" fontSize={9.2} fontWeight={700} fontFamily="Consolas, monospace">
-        PROFIT
+      <text x={lang === 'tr' ? 50 : 42} y={12} fill="var(--green)" fontSize={9.2} fontWeight={700} fontFamily="Consolas, monospace">
+        {lang === 'tr' ? 'KÂR' : 'PROFIT'}
       </text>
       <line x1={padL} y1={zeroY} x2={w - padR} y2={zeroY} stroke="var(--border-strong)" strokeWidth={1} />
       {rows.map((r, i) => {
@@ -351,11 +391,11 @@ export function SkipWeeksModal({ onClose, onLockChange }: SkipWeeksModalProps) {
           <div className="skip-charts-grid">
             <div className="sc-box">
               <div className="card-title">{lang === 'tr' ? 'Haftalık Kâr & Gelir' : 'Weekly Revenue & Profit'}</div>
-              <ProfitTrendChart rows={rows} />
+              <ProfitTrendChart rows={rows} lang={lang} />
             </div>
             <div className="sc-box">
               <div className="card-title">{lang === 'tr' ? 'Nakit Akışı Trendi' : 'Cash Balance Trend'}</div>
-              <CashTrendChart rows={rows} />
+              <CashTrendChart rows={rows} lang={lang} />
             </div>
           </div>
 
@@ -368,7 +408,7 @@ export function SkipWeeksModal({ onClose, onLockChange }: SkipWeeksModalProps) {
                     {t('dayShortPrefix')}
                     {ev.day}
                   </b>{' '}
-                  {lang === 'en' ? ev.en || ev.tr || ev.key : ev.tr || ev.en || ev.key}
+                  {formatStructuredNews(ev, lang)}
                 </div>
               ))}
             </div>
