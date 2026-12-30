@@ -560,6 +560,7 @@ export interface SimStoreState {
     cabin?: CabinPayload;
   }) => void;
   skipWeeks: (weeks: number, pauseOnCrisis?: boolean) => void;
+  cancelSkipWeeks: () => void;
   resolveCrisis: (choiceId: string) => void;
   requestFids: (airportCode?: string, scope?: FidsScope) => void;
   requestRouteAnalysis: (routeId: string) => void;
@@ -1353,8 +1354,12 @@ export const useSimStore = create<SimStoreState>((set, get) => {
     },
 
     skipWeeks: (weeks, pauseOnCrisis = true) => {
-      set({ skipProgress: null });
+      set({ skipProgress: null, workerError: null });
       sendCommand({ type: 'SKIP_WEEKS', weeks, pauseOnCrisis });
+    },
+
+    cancelSkipWeeks: () => {
+      sendCommand({ type: 'CANCEL_SKIP_WEEKS' });
     },
 
     resolveCrisis: (choiceId) => {

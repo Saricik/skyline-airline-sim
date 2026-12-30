@@ -183,6 +183,13 @@ import {
   sampleActiveFlightsBuffer,
 } from './telemetry';
 import {
+  findNextNonOverlappingStart,
+  intervalsOverlap24h,
+  normalizeHour24,
+  validateSchedule24h,
+  type TimeBlock24h,
+} from './timetable';
+import {
   areWavesSynced,
   computeSectorOpsCharges,
   computeTurnaroundBreakdown,
@@ -617,6 +624,7 @@ export class SimEngine {
       this.alliances = createDefaultAlliances(s.rivals);
     }
     this.indexes.rebuild(s);
+    this.repairOverlappingAircraftSchedules();
     this.syncSlotPortfolios();
     this.markScheduleDirty();
     this.computeAirlineRating();
@@ -1327,6 +1335,13 @@ export class SimEngine {
     let delta = deltaFreq === undefined || deltaFreq === null ? step : deltaFreq;
     const ex = ac.assignments.find((a) => a.routeId === routeId);
 
+    const waveToHour: Record<WaveId, number> = {
+      morning: 6,
+      midday: 12,
+      evening: 18,
+      night: 22.5,
+    };
+
     if (delta > 0) {
       if (ex && ex.freqPerDay < 1 && delta === 1 && step === 1) {
         delta = Math.round((1 - ex.freqPerDay) * 10) / 10;
@@ -1334,15 +1349,73 @@ export class SimEngine {
       const chk = this.canAssignAircraftToRoute(ac, r, delta);
       if (!chk.ok) return chk;
       const wv: WaveId = wave && VALID_WAVES.includes(wave) ? wave : ex ? ex.wave : 'morning';
+      const nextFreq = ex ? Math.round((ex.freqPerDay + delta) * 10) / 10 : Math.round(delta * 10) / 10;
+
+      // Ensure existing assignments on this aircraft are separated first
+      const rtH = this.getRouteRoundTripHours(ac, r);
+      const effDurH = nextFreq < 1 ? Math.min(24, rtH * nextFreq) : Math.min(24, rtH);
+      const occupied = this.buildAircraftExistingBlocks(ac, ex ? routeId : undefined);
+      const existingHours =
+        ex && Array.isArray(ex.departureHours) && ex.departureHours.length > 0
+          ? this.snapDepartureHours(ex.departureHours)
+          : ex && typeof ex.depHour === 'number' && Number.isFinite(ex.depHour)
+            ? [normalizeHour24(ex.depHour, 0.25)]
+            : [];
+      for (const h of existingHours) {
+        occupied.push({
+          routeId: r.id,
+          label: `${r.from}-${r.to}`,
+          startHour: h,
+          durationH: effDurH,
+          endHour: h + effDurH,
+        });
+      }
+
+      const targetCount = Math.max(1, Math.round(nextFreq));
+      const newHours = existingHours.slice(0, targetCount);
+      let preferred =
+        wave && VALID_WAVES.includes(wave)
+          ? waveToHour[wave]
+          : newHours.length > 0
+            ? normalizeHour24(newHours[newHours.length - 1] + effDurH, 0.25)
+            : 6;
+
+      while (newHours.length < targetCount) {
+        const slot = findNextNonOverlappingStart(occupied, effDurH, preferred, 0.25);
+        if (slot === null) {
+          return { ok: false, reason: 'scheduleOverlap' };
+        }
+        newHours.push(slot);
+        occupied.push({
+          routeId: r.id,
+          label: `${r.from}-${r.to}`,
+          startHour: slot,
+          durationH: effDurH,
+          endHour: slot + effDurH,
+        });
+        preferred = normalizeHour24(slot + effDurH, 0.25);
+      }
+
+      const finalFirstHour = newHours[0] ?? waveToHour[wv] ?? 6;
+      const finalWave: WaveId = wave && VALID_WAVES.includes(wave) ? wv : this.waveFromHour(finalFirstHour);
+
       if (ex) {
         const prevFreq = ex.freqPerDay;
         const prevWave = ex.wave;
-        ex.freqPerDay = Math.round((ex.freqPerDay + delta) * 10) / 10;
-        this.indexes.upsertAssignment(acId, routeId, ex.freqPerDay, wv, prevFreq, prevWave);
+        ex.freqPerDay = nextFreq;
+        ex.wave = finalWave;
+        ex.depHour = finalFirstHour;
+        ex.departureHours = newHours;
+        this.indexes.upsertAssignment(acId, routeId, ex.freqPerDay, finalWave, prevFreq, prevWave);
       } else {
-        const freqPerDay = Math.round(delta * 10) / 10;
-        ac.assignments.push({ routeId, freqPerDay, wave: wv });
-        this.indexes.upsertAssignment(acId, routeId, freqPerDay, wv);
+        ac.assignments.push({
+          routeId,
+          freqPerDay: nextFreq,
+          wave: finalWave,
+          depHour: finalFirstHour,
+          departureHours: newHours,
+        });
+        this.indexes.upsertAssignment(acId, routeId, nextFreq, finalWave);
       }
       ac.configured = true;
       this.markScheduleDirty();
@@ -1358,6 +1431,12 @@ export class SimEngine {
       ac.assignments = ac.assignments.filter((a) => a.routeId !== routeId);
       this.indexes.removeAssignment(acId, routeId);
     } else {
+      const keepCount = Math.max(1, Math.round(ex.freqPerDay));
+      if (Array.isArray(ex.departureHours) && ex.departureHours.length > keepCount) {
+        ex.departureHours = ex.departureHours.slice(0, keepCount);
+        ex.depHour = ex.departureHours[0];
+        ex.wave = this.waveFromHour(ex.depHour);
+      }
       this.indexes.upsertAssignment(acId, routeId, ex.freqPerDay, ex.wave, prevFreq, prevWave);
     }
     this.markScheduleDirty();
@@ -3575,6 +3654,236 @@ export class SimEngine {
     return 'night';
   }
 
+  private snapDepartureHours(hours: number[] | undefined | null): number[] {
+    if (!Array.isArray(hours)) return [];
+    return hours
+      .filter((h) => typeof h === 'number' && Number.isFinite(h))
+      .map((h) => normalizeHour24(h, 0.25));
+  }
+
+  private repairAircraftSchedule(ac: Aircraft): boolean {
+    if (!ac.assignments || ac.assignments.length === 0) return false;
+    const waveToHour: Record<WaveId, number> = {
+      morning: 6,
+      midday: 12,
+      evening: 18,
+      night: 22.5,
+    };
+
+    let changed = false;
+
+    // 1. Deduplicate any legacy duplicate route assignments on the same aircraft
+    const deduped: typeof ac.assignments = [];
+    const byRoute = new Map<string, (typeof ac.assignments)[number]>();
+    for (const asg of ac.assignments) {
+      if (!asg || asg.freqPerDay <= 0) {
+        changed = true;
+        continue;
+      }
+      const existing = byRoute.get(asg.routeId);
+      if (existing) {
+        existing.freqPerDay = Math.round((existing.freqPerDay + asg.freqPerDay) * 10) / 10;
+        const mergedHours = [
+          ...this.snapDepartureHours(existing.departureHours),
+          ...this.snapDepartureHours(asg.departureHours),
+        ];
+        if (mergedHours.length > 0) existing.departureHours = mergedHours;
+        changed = true;
+      } else {
+        const clone = {
+          ...asg,
+          departureHours: Array.isArray(asg.departureHours) ? asg.departureHours.slice() : undefined,
+        };
+        byRoute.set(asg.routeId, clone);
+        deduped.push(clone);
+      }
+    }
+    if (changed) {
+      ac.assignments = deduped;
+    }
+
+    const active = ac.assignments.filter((a) => a.freqPerDay > 0 && !!this.indexes.getRoute(a.routeId));
+    if (active.length === 0) return changed;
+
+    // 2. Check whether any assignment lacks departureHours, has wrong count, is out of [0,24), or overlaps
+    let needsRepair = false;
+    const checkBlocks: Array<{ startHour: number; durationH: number }> = [];
+    for (const asg of active) {
+      const r = this.indexes.getRoute(asg.routeId)!;
+      const rtH = this.getRouteRoundTripHours(ac, r);
+      const effDurH = asg.freqPerDay < 1 ? Math.min(24, rtH * asg.freqPerDay) : Math.min(24, rtH);
+      const count = Math.max(1, Math.round(asg.freqPerDay));
+      const rawHours = Array.isArray(asg.departureHours)
+        ? asg.departureHours.filter((h) => typeof h === 'number' && Number.isFinite(h))
+        : [];
+      if (rawHours.length < count) {
+        needsRepair = true;
+        break;
+      }
+      for (let k = 0; k < count; k++) {
+        const h = rawHours[k];
+        if (h < 0 || h >= 24) {
+          needsRepair = true;
+          break;
+        }
+        const snapped = normalizeHour24(h, 0.25);
+        if (checkBlocks.some((b) => intervalsOverlap24h(snapped, effDurH, b.startHour, b.durationH))) {
+          needsRepair = true;
+          break;
+        }
+        checkBlocks.push({ startHour: snapped, durationH: effDurH });
+      }
+      if (needsRepair) break;
+    }
+
+    if (!needsRepair) return changed;
+
+    // 3. Two-pass repair: preserve already non-overlapping slots first, then spread colliding/missing flights
+    const placed: Array<{ startHour: number; durationH: number }> = [];
+    const assignedSlots = new Map<string, Array<number | null>>();
+    const meta = active.map((asg) => {
+      const r = this.indexes.getRoute(asg.routeId)!;
+      const rtH = this.getRouteRoundTripHours(ac, r);
+      const effDurH = asg.freqPerDay < 1 ? Math.min(24, rtH * asg.freqPerDay) : Math.min(24, rtH);
+      const count = Math.max(1, Math.round(asg.freqPerDay));
+      const explicit = this.snapDepartureHours(asg.departureHours);
+      const basePref =
+        typeof asg.depHour === 'number' && Number.isFinite(asg.depHour)
+          ? normalizeHour24(asg.depHour, 0.25)
+          : waveToHour[asg.wave] ?? 6;
+      assignedSlots.set(asg.routeId, new Array(count).fill(null));
+      return { asg, effDurH, count, explicit, basePref };
+    });
+
+    // Pass 1: Keep valid non-overlapping explicit hours
+    for (const m of meta) {
+      const arr = assignedSlots.get(m.asg.routeId)!;
+      for (let k = 0; k < m.count; k++) {
+        if (k < m.explicit.length) {
+          const cand = m.explicit[k];
+          if (!placed.some((b) => intervalsOverlap24h(cand, m.effDurH, b.startHour, b.durationH))) {
+            arr[k] = cand;
+            placed.push({ startHour: cand, durationH: m.effDurH });
+          }
+        }
+      }
+    }
+
+    // Pass 2: Place missing/colliding slots into earliest available 15-min slot across all 24h
+    for (const m of meta) {
+      const arr = assignedSlots.get(m.asg.routeId)!;
+      for (let k = 0; k < m.count; k++) {
+        if (arr[k] !== null) continue;
+        const preferred =
+          k < m.explicit.length
+            ? m.explicit[k]
+            : normalizeHour24(m.basePref + k * Math.max(0.5, m.effDurH), 0.25);
+        const slot = findNextNonOverlappingStart(placed, m.effDurH, preferred, 0.25);
+        const finalH = slot !== null ? slot : preferred;
+        arr[k] = finalH;
+        placed.push({ startHour: finalH, durationH: m.effDurH });
+      }
+      const resolved = arr.map((v) => v ?? m.basePref);
+      m.asg.departureHours = resolved;
+      m.asg.depHour = resolved[0];
+      m.asg.wave = this.waveFromHour(resolved[0]);
+      changed = true;
+    }
+
+    return changed;
+  }
+
+  public repairOverlappingAircraftSchedules(): boolean {
+    const s = this.state;
+    if (!s) return false;
+    let anyChanged = false;
+    for (const ac of s.fleet || []) {
+      if (this.repairAircraftSchedule(ac)) {
+        anyChanged = true;
+      }
+    }
+    if (anyChanged) {
+      this.markScheduleDirty();
+    }
+    return anyChanged;
+  }
+
+  private buildAircraftExistingBlocks(
+    ac: Aircraft,
+    excludeRouteIds?: string | Set<string>
+  ): TimeBlock24h[] {
+    if (this.repairAircraftSchedule(ac)) {
+      this.markScheduleDirty();
+    }
+    const excluded =
+      typeof excludeRouteIds === 'string'
+        ? new Set([excludeRouteIds])
+        : excludeRouteIds ?? new Set<string>();
+    const blocks: TimeBlock24h[] = [];
+    for (const asg of ac.assignments || []) {
+      if (asg.freqPerDay <= 0 || excluded.has(asg.routeId)) continue;
+      const r = this.indexes.getRoute(asg.routeId);
+      if (!r) continue;
+      const rtH = this.getRouteRoundTripHours(ac, r);
+      const effDurH = asg.freqPerDay < 1 ? Math.min(24, rtH * asg.freqPerDay) : Math.min(24, rtH);
+      const durRounded = Math.round(effDurH * 100) / 100;
+      const count = Math.max(1, Math.round(asg.freqPerDay));
+      const hours = this.snapDepartureHours(asg.departureHours);
+      const routeNet = Math.round(r.lastDayStats?.profit || 0);
+      for (let k = 0; k < count; k++) {
+        const startHour =
+          k < hours.length
+            ? hours[k]
+            : normalizeHour24((asg.depHour ?? 6) + k * Math.max(0.5, effDurH), 0.25);
+        const endHour = Math.round((startHour + durRounded) * 100) / 100;
+        blocks.push({
+          routeId: r.id,
+          label: `${r.from}-${r.to}`,
+          startHour,
+          durationH: durRounded,
+          endHour,
+          freq: asg.freqPerDay >= 1 ? 1 : asg.freqPerDay,
+          routeDailyNet: routeNet,
+          routeTotalFreq: asg.freqPerDay,
+        });
+      }
+    }
+    blocks.sort((a, b) => a.startHour - b.startHour);
+    return blocks;
+  }
+
+  private buildAircraftUniqueRoutes(ac: Aircraft): Array<{
+    routeId: string;
+    label: string;
+    totalFreq: number;
+    routeDailyNet: number;
+    durationH: number;
+  }> {
+    const map = new Map<
+      string,
+      { routeId: string; label: string; totalFreq: number; routeDailyNet: number; durationH: number }
+    >();
+    for (const asg of ac.assignments || []) {
+      if (asg.freqPerDay <= 0) continue;
+      const r = this.indexes.getRoute(asg.routeId);
+      if (!r) continue;
+      const rtH = Math.round(this.getRouteRoundTripHours(ac, r) * 100) / 100;
+      const existing = map.get(r.id);
+      if (existing) {
+        existing.totalFreq = Math.round((existing.totalFreq + asg.freqPerDay) * 10) / 10;
+      } else {
+        map.set(r.id, {
+          routeId: r.id,
+          label: `${r.from}-${r.to}`,
+          totalFreq: Math.round(asg.freqPerDay * 10) / 10,
+          routeDailyNet: Math.round(r.lastDayStats?.profit || 0),
+          durationH: rtH,
+        });
+      }
+    }
+    return Array.from(map.values());
+  }
+
   public previewRouteTimetable(params: {
     fromCode: string;
     toCode: string;
@@ -3592,6 +3901,9 @@ export class SimEngine {
     const fromAp = AIRPORT_MAP[fromCode];
     const toAp = AIRPORT_MAP[toCode];
     if (!s || !fromAp || !toAp || fromCode === toCode) return null;
+
+    // Ensure legacy overlapping/duplicate aircraft schedules are cleanly separated
+    this.repairOverlappingAircraftSchedules();
 
     const distKm = Math.round(haversineKm(fromAp.lat, fromAp.lon, toAp.lat, toAp.lon));
     const demand = getBaseDemand(fromCode, toCode, AIRPORT_MAP);
@@ -3621,13 +3933,6 @@ export class SimEngine {
         }
       : { allowed: true, freedomLevel: 3, requiresPermit: false };
 
-    const waveToHour: Record<WaveId, number> = {
-      morning: 7,
-      midday: 13,
-      evening: 18,
-      night: 23,
-    };
-
     const rGh = this.getRouteGroundTier({ from: fromCode, to: toCode });
     const rGm = this.getRouteGateMode({ from: fromCode, to: toCode });
     const minRw = Math.min(fromAp.runwayM, toAp.runwayM);
@@ -3642,6 +3947,7 @@ export class SimEngine {
           blockRoundTripH: 0,
           existingUsedH: 0,
           existingBlocks: [],
+          uniqueRoutes: [],
         };
       }
       const compatible =
@@ -3659,43 +3965,19 @@ export class SimEngine {
       const blockRoundTripH =
         Math.round(roundTripHours(distKm, tp, ac.cabin, rGh, rGm) * 100) / 100;
 
-      let existingUsedH = 0;
-      const existingBlocks: Array<{
-        routeId: string;
-        label: string;
-        startHour: number;
-        endHour: number;
-        freq: number;
-        routeDailyNet: number;
-      }> = [];
-
-      for (const asg of ac.assignments || []) {
-        if (asg.freqPerDay <= 0) continue;
-        const r = this.indexes.getRoute(asg.routeId);
-        if (!r) continue;
-        const rtH = this.getRouteRoundTripHours(ac, r);
-        existingUsedH += rtH * asg.freqPerDay;
-        const count = Math.max(1, Math.round(asg.freqPerDay));
-        const hasExplicit = Array.isArray(asg.departureHours) && asg.departureHours.length > 0;
-        const routeNet = Math.round(r.lastDayStats?.profit || 0);
-        for (let k = 0; k < count; k++) {
-          const baseH = hasExplicit
-            ? asg.departureHours![k % asg.departureHours!.length]
-            : typeof asg.depHour === 'number'
-              ? asg.depHour + k * Math.max(1, rtH)
-              : (waveToHour[asg.wave] ?? 7) + k * Math.max(1, rtH);
-          const startHour = Math.round(((baseH % 24) + 24) % 24 * 10) / 10;
-          const endHour = Math.round((startHour + rtH) * 10) / 10;
-          existingBlocks.push({
-            routeId: r.id,
-            label: `${r.from}-${r.to}`,
-            startHour,
-            endHour,
-            freq: asg.freqPerDay >= 1 ? 1 : asg.freqPerDay,
-            routeDailyNet: routeNet,
-          });
-        }
-      }
+      const rawBlocks = this.buildAircraftExistingBlocks(ac);
+      const uniqueRoutes = this.buildAircraftUniqueRoutes(ac);
+      const existingUsedH = rawBlocks.reduce((acc, b) => acc + b.durationH, 0);
+      const existingBlocks = rawBlocks.map((b) => ({
+        routeId: b.routeId,
+        label: b.label,
+        startHour: b.startHour,
+        durationH: b.durationH,
+        endHour: b.endHour,
+        freq: b.freq ?? 1,
+        routeDailyNet: b.routeDailyNet ?? 0,
+        routeTotalFreq: b.routeTotalFreq ?? b.freq ?? 1,
+      }));
 
       return {
         aircraftId: ac.id,
@@ -3704,6 +3986,7 @@ export class SimEngine {
         blockRoundTripH,
         existingUsedH: Math.round(existingUsedH * 10) / 10,
         existingBlocks,
+        uniqueRoutes,
       };
     });
 
@@ -3948,6 +4231,120 @@ export class SimEngine {
     };
   }
 
+  private validateAndNormalizeTimetableAllocations(params: {
+    fromCode: string;
+    toCode: string;
+    distKm: number;
+    targetRouteId?: string;
+    allocations: Array<{
+      aircraftId: string;
+      freq: number;
+      departureHours: number[];
+      replaceRouteId?: string;
+    }>;
+  }): {
+    ok: boolean;
+    reason?: string;
+    normalized?: Array<{
+      ac: Aircraft;
+      freqPerDay: number;
+      departureHours: number[];
+      firstHour: number;
+      wave: WaveId;
+      replaceRouteId?: string;
+    }>;
+  } {
+    const fromAp = AIRPORT_MAP[params.fromCode];
+    const toAp = AIRPORT_MAP[params.toCode];
+    const minRw = fromAp && toAp ? Math.min(fromAp.runwayM, toAp.runwayM) : 9999;
+    const rGh = this.getRouteGroundTier({ from: params.fromCode, to: params.toCode });
+    const rGm = this.getRouteGateMode({ from: params.fromCode, to: params.toCode });
+
+    const seenAc = new Set<string>();
+    const normalized: Array<{
+      ac: Aircraft;
+      freqPerDay: number;
+      departureHours: number[];
+      firstHour: number;
+      wave: WaveId;
+      replaceRouteId?: string;
+    }> = [];
+
+    for (const alloc of params.allocations || []) {
+      if (!alloc || alloc.freq <= 0) continue;
+      if (seenAc.has(alloc.aircraftId)) continue;
+      seenAc.add(alloc.aircraftId);
+
+      const ac = this.indexes.getAircraft(alloc.aircraftId);
+      if (!ac) continue;
+      const tp = AIRCRAFT_MAP[ac.typeId];
+      if (!tp || params.distKm > tp.rangeKm || minRw < tp.minRunwayM) continue;
+
+      const freqPerDay = Math.max(0.5, Math.round(alloc.freq * 10) / 10);
+      const targetCount = Math.max(1, Math.round(freqPerDay));
+      const rtH = roundTripHours(params.distKm, tp, ac.cabin, rGh, rGm);
+      const effDurH = freqPerDay < 1 ? Math.min(24, rtH * freqPerDay) : rtH;
+
+      const excludeSet = new Set<string>();
+      if (params.targetRouteId) excludeSet.add(params.targetRouteId);
+      if (alloc.replaceRouteId) excludeSet.add(alloc.replaceRouteId);
+      const keptBlocks = this.buildAircraftExistingBlocks(ac, excludeSet);
+
+      const cleanHours = this.snapDepartureHours(alloc.departureHours);
+      let finalHours: number[];
+
+      if (cleanHours.length === 0) {
+        finalHours = [];
+        const occupied = keptBlocks.map((b) => ({ startHour: b.startHour, durationH: b.durationH }));
+        let pref = 6;
+        for (let k = 0; k < targetCount; k++) {
+          const slot = findNextNonOverlappingStart(occupied, effDurH, pref, 0.25);
+          if (slot === null) {
+            return { ok: false, reason: 'scheduleOverlap' };
+          }
+          finalHours.push(slot);
+          occupied.push({ startHour: slot, durationH: effDurH });
+          pref = normalizeHour24(slot + effDurH, 0.25);
+        }
+      } else if (cleanHours.length < targetCount) {
+        finalHours = cleanHours.slice();
+        const occupied = [
+          ...keptBlocks.map((b) => ({ startHour: b.startHour, durationH: b.durationH })),
+          ...finalHours.map((h) => ({ startHour: h, durationH: effDurH })),
+        ];
+        let pref = normalizeHour24(finalHours[finalHours.length - 1] + effDurH, 0.25);
+        while (finalHours.length < targetCount) {
+          const slot = findNextNonOverlappingStart(occupied, effDurH, pref, 0.25);
+          if (slot === null) {
+            return { ok: false, reason: 'scheduleOverlap' };
+          }
+          finalHours.push(slot);
+          occupied.push({ startHour: slot, durationH: effDurH });
+          pref = normalizeHour24(slot + effDurH, 0.25);
+        }
+      } else {
+        finalHours = cleanHours.slice(0, targetCount);
+      }
+
+      const validation = validateSchedule24h(keptBlocks, finalHours, effDurH);
+      if (!validation.valid) {
+        return { ok: false, reason: 'scheduleOverlap' };
+      }
+
+      const firstHour = finalHours[0];
+      normalized.push({
+        ac,
+        freqPerDay,
+        departureHours: finalHours,
+        firstHour,
+        wave: this.waveFromHour(firstHour),
+        replaceRouteId: alloc.replaceRouteId,
+      });
+    }
+
+    return { ok: true, normalized };
+  }
+
   public openRouteWithTimetable(params: {
     fromCode: string;
     toCode: string;
@@ -3961,7 +4358,31 @@ export class SimEngine {
   }): { ok: boolean; reason?: string; route?: Route; launchCost?: number; appliedCount?: number } {
     const s = this.state;
     if (!s) return { ok: false, reason: 'noState' };
-    let route = this.indexes.findRouteByPair(params.fromCode, params.toCode);
+
+    const fromAp = AIRPORT_MAP[params.fromCode];
+    const toAp = AIRPORT_MAP[params.toCode];
+    if (!fromAp || !toAp || params.fromCode === params.toCode) {
+      return { ok: false, reason: 'invalidRoute' };
+    }
+
+    const existingRoute = this.indexes.findRouteByPair(params.fromCode, params.toCode);
+    const estDistKm = existingRoute
+      ? existingRoute.distKm
+      : Math.round(haversineKm(fromAp.lat, fromAp.lon, toAp.lat, toAp.lon));
+
+    // Strict zero-overlap validation BEFORE opening route or mutating any aircraft
+    const plan = this.validateAndNormalizeTimetableAllocations({
+      fromCode: params.fromCode,
+      toCode: params.toCode,
+      distKm: estDistKm,
+      targetRouteId: existingRoute?.id,
+      allocations: params.allocations || [],
+    });
+    if (!plan.ok || !plan.normalized) {
+      return { ok: false, reason: plan.reason || 'scheduleOverlap' };
+    }
+
+    let route = existingRoute;
     let launchCost = 0;
     if (!route) {
       const opened = this.openRoute(params.fromCode, params.toCode, params.fares);
@@ -3980,31 +4401,16 @@ export class SimEngine {
     }
 
     let appliedCount = 0;
-    const fromAp = AIRPORT_MAP[route.from];
-    const toAp = AIRPORT_MAP[route.to];
-    const minRw = fromAp && toAp ? Math.min(fromAp.runwayM, toAp.runwayM) : 9999;
+    for (const item of plan.normalized) {
+      const { ac, freqPerDay, departureHours, firstHour, wave, replaceRouteId } = item;
 
-    for (const alloc of params.allocations || []) {
-      if (!alloc || alloc.freq <= 0) continue;
-      const ac = this.indexes.getAircraft(alloc.aircraftId);
-      if (!ac) continue;
-      const tp = AIRCRAFT_MAP[ac.typeId];
-      if (!tp || route.distKm > tp.rangeKm || minRw < tp.minRunwayM) continue;
-
-      if (alloc.replaceRouteId && alloc.replaceRouteId !== route.id) {
-        const oldIdx = ac.assignments.findIndex((a) => a.routeId === alloc.replaceRouteId);
+      if (replaceRouteId && replaceRouteId !== route.id) {
+        const oldIdx = ac.assignments.findIndex((a) => a.routeId === replaceRouteId);
         if (oldIdx !== -1) {
           ac.assignments.splice(oldIdx, 1);
-          this.indexes.removeAssignment(ac.id, alloc.replaceRouteId);
+          this.indexes.removeAssignment(ac.id, replaceRouteId);
         }
       }
-
-      const cleanHours = (alloc.departureHours || [])
-        .filter((h) => typeof h === 'number' && Number.isFinite(h))
-        .map((h) => ((Math.floor(h) % 24) + 24) % 24);
-      const firstHour = cleanHours.length > 0 ? cleanHours[0] : 7;
-      const wave = this.waveFromHour(firstHour);
-      const freqPerDay = Math.max(0.5, Math.round(alloc.freq * 10) / 10);
 
       const ex = ac.assignments.find((a) => a.routeId === route!.id);
       if (ex) {
@@ -4013,7 +4419,7 @@ export class SimEngine {
         ex.freqPerDay = freqPerDay;
         ex.wave = wave;
         ex.depHour = firstHour;
-        ex.departureHours = cleanHours.length > 0 ? cleanHours : [firstHour];
+        ex.departureHours = departureHours;
         this.indexes.upsertAssignment(ac.id, route.id, freqPerDay, wave, prevFreq, prevWave);
       } else {
         ac.assignments.push({
@@ -4021,7 +4427,7 @@ export class SimEngine {
           freqPerDay,
           wave,
           depHour: firstHour,
-          departureHours: cleanHours.length > 0 ? cleanHours : [firstHour],
+          departureHours,
         });
         this.indexes.upsertAssignment(ac.id, route.id, freqPerDay, wave);
       }
@@ -4048,6 +4454,18 @@ export class SimEngine {
     const route = this.indexes.getRoute(params.routeId);
     if (!s || !route) return { ok: false, reason: 'notFound' };
 
+    // Strict zero-overlap validation BEFORE modifying fares or removing/updating any assignment
+    const plan = this.validateAndNormalizeTimetableAllocations({
+      fromCode: route.from,
+      toCode: route.to,
+      distKm: route.distKm,
+      targetRouteId: route.id,
+      allocations: params.allocations || [],
+    });
+    if (!plan.ok || !plan.normalized) {
+      return { ok: false, reason: plan.reason || 'scheduleOverlap' };
+    }
+
     if (params.fares) {
       this.updateFares(route.id, {
         eco: params.fares.eco ?? route.fares.eco,
@@ -4056,17 +4474,11 @@ export class SimEngine {
       });
     }
 
-    const activeByAc = new Map<
-      string,
-      { aircraftId: string; freq: number; departureHours: number[]; replaceRouteId?: string }
-    >();
-    for (const alloc of params.allocations || []) {
-      if (alloc && alloc.freq > 0) activeByAc.set(alloc.aircraftId, alloc);
-    }
+    const activeAcIds = new Set(plan.normalized.map((item) => item.ac.id));
 
     // Remove assignments to this route from aircraft not listed in active allocations
     for (const ac of s.fleet) {
-      if (!activeByAc.has(ac.id)) {
+      if (!activeAcIds.has(ac.id)) {
         const had = ac.assignments.some((a) => a.routeId === route.id);
         if (had) {
           ac.assignments = ac.assignments.filter((a) => a.routeId !== route.id);
@@ -4076,30 +4488,16 @@ export class SimEngine {
     }
 
     let appliedCount = 0;
-    const fromAp = AIRPORT_MAP[route.from];
-    const toAp = AIRPORT_MAP[route.to];
-    const minRw = fromAp && toAp ? Math.min(fromAp.runwayM, toAp.runwayM) : 9999;
+    for (const item of plan.normalized) {
+      const { ac, freqPerDay, departureHours, firstHour, wave, replaceRouteId } = item;
 
-    for (const alloc of activeByAc.values()) {
-      const ac = this.indexes.getAircraft(alloc.aircraftId);
-      if (!ac) continue;
-      const tp = AIRCRAFT_MAP[ac.typeId];
-      if (!tp || route.distKm > tp.rangeKm || minRw < tp.minRunwayM) continue;
-
-      if (alloc.replaceRouteId && alloc.replaceRouteId !== route.id) {
-        const oldIdx = ac.assignments.findIndex((a) => a.routeId === alloc.replaceRouteId);
+      if (replaceRouteId && replaceRouteId !== route.id) {
+        const oldIdx = ac.assignments.findIndex((a) => a.routeId === replaceRouteId);
         if (oldIdx !== -1) {
           ac.assignments.splice(oldIdx, 1);
-          this.indexes.removeAssignment(ac.id, alloc.replaceRouteId);
+          this.indexes.removeAssignment(ac.id, replaceRouteId);
         }
       }
-
-      const cleanHours = (alloc.departureHours || [])
-        .filter((h) => typeof h === 'number' && Number.isFinite(h))
-        .map((h) => ((Math.floor(h) % 24) + 24) % 24);
-      const firstHour = cleanHours.length > 0 ? cleanHours[0] : 7;
-      const wave = this.waveFromHour(firstHour);
-      const freqPerDay = Math.max(0.5, Math.round(alloc.freq * 10) / 10);
 
       const ex = ac.assignments.find((a) => a.routeId === route.id);
       if (ex) {
@@ -4108,7 +4506,7 @@ export class SimEngine {
         ex.freqPerDay = freqPerDay;
         ex.wave = wave;
         ex.depHour = firstHour;
-        ex.departureHours = cleanHours.length > 0 ? cleanHours : [firstHour];
+        ex.departureHours = departureHours;
         this.indexes.upsertAssignment(ac.id, route.id, freqPerDay, wave, prevFreq, prevWave);
       } else {
         ac.assignments.push({
@@ -4116,7 +4514,7 @@ export class SimEngine {
           freqPerDay,
           wave,
           depHour: firstHour,
-          departureHours: cleanHours.length > 0 ? cleanHours : [firstHour],
+          departureHours,
         });
         this.indexes.upsertAssignment(ac.id, route.id, freqPerDay, wave);
       }
@@ -4315,6 +4713,23 @@ export class SimEngine {
   public simulateOneWeek(pauseOnCrisis = true): WeeklySummary | null {
     const s = this.state;
     if (!s) return null;
+    if (pauseOnCrisis && s.activeCrisis) {
+      s.clock.paused = true;
+      return {
+        week: s.clock.week,
+        rev: 0,
+        cost: 0,
+        profit: 0,
+        pax: 0,
+        avgLF: 0,
+        otp: 100,
+        cash: Math.round(s.airline.cash),
+        macroIndex: s.macro ? Math.round(s.macro.demandIndex * 100) / 100 : 1.0,
+        rank: this.getGlobalRank(),
+        events: [],
+        crisisHit: true,
+      };
+    }
     let rev = 0;
     let cost = 0;
     let profit = 0;

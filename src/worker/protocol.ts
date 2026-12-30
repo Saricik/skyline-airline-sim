@@ -186,6 +186,7 @@ export type WorkerCommand =
       allocations: RouteTimetableAllocation[];
     } & RequestMeta)
   | ({ type: 'SKIP_WEEKS'; weeks: number; pauseOnCrisis?: boolean } & RequestMeta)
+  | ({ type: 'CANCEL_SKIP_WEEKS' } & RequestMeta)
   | ({ type: 'RESOLVE_CRISIS'; choiceId: string } & RequestMeta)
   | ({ type: 'GET_FIDS'; airportCode?: string; scope?: FidsScope } & RequestMeta)
   | ({ type: 'GET_ROUTE_ANALYSIS'; routeId: string } & RequestMeta)
@@ -289,9 +290,19 @@ export interface AircraftTimetableBlock {
   routeId: string;
   label: string;
   startHour: number;
+  durationH: number;
   endHour: number;
   freq: number;
   routeDailyNet: number;
+  routeTotalFreq?: number;
+}
+
+export interface AircraftTimetableRouteSummary {
+  routeId: string;
+  label: string;
+  totalFreq: number;
+  routeDailyNet: number;
+  durationH: number;
 }
 
 export interface AircraftTimetableInfo {
@@ -301,6 +312,7 @@ export interface AircraftTimetableInfo {
   blockRoundTripH: number;
   existingUsedH: number;
   existingBlocks: AircraftTimetableBlock[];
+  uniqueRoutes?: AircraftTimetableRouteSummary[];
 }
 
 export interface RouteTimetablePreviewPayload {
@@ -404,26 +416,31 @@ export interface AirportInspectionPayload {
   hsrRoutes: Array<{ dest: string; railMinutes: number; railFareUsd: number; railFreqPerDay: number }>;
 }
 
+export interface SkipWeekSummary {
+  week: number;
+  rev: number;
+  cost: number;
+  profit: number;
+  pax: number;
+  avgLF: number;
+  otp: number;
+  cash: number;
+  macroIndex: number;
+  rank: number;
+  events: StructuredNewsPayload[];
+  crisisHit: boolean;
+}
+
 export interface SkipProgressPayload {
   completedWeeks: number;
   totalWeeks: number;
   currentWeek: number;
   done: boolean;
   crisisHit: boolean;
-  lastWeekSummary: {
-    week: number;
-    rev: number;
-    cost: number;
-    profit: number;
-    pax: number;
-    avgLF: number;
-    otp: number;
-    cash: number;
-    macroIndex: number;
-    rank: number;
-    events: StructuredNewsPayload[];
-    crisisHit: boolean;
-  };
+  cancelled?: boolean;
+  blockedByExistingCrisis?: boolean;
+  weeks: SkipWeekSummary[];
+  lastWeekSummary: SkipWeekSummary;
 }
 
 export interface WorkerActionResult {

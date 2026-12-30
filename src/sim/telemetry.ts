@@ -179,7 +179,9 @@ export function compileSchedule(
 
       const explicitHours =
         Array.isArray(asg.departureHours) && asg.departureHours.length > 0
-          ? asg.departureHours.filter((h) => typeof h === 'number' && Number.isFinite(h))
+          ? asg.departureHours
+              .filter((h) => typeof h === 'number' && Number.isFinite(h))
+              .map((h) => (((h % 24) + 24) % 24))
           : null;
 
       const outWp = getCachedWaypoints(fromAp, toAp, r.distKm);
@@ -191,10 +193,15 @@ export function compileSchedule(
           const hVal = explicitHours[k % explicitHours.length];
           const dayShift = hasHalf ? Math.floor(k / explicitHours.length) * 1440 : 0;
           oStart = (((hVal * 60 + dayShift) % cycleLen) + cycleLen) % cycleLen;
+        } else if (typeof asg.depHour === 'number' && Number.isFinite(asg.depHour)) {
+          const hVal = (((asg.depHour % 24) + 24) % 24);
+          const dayShift = hasHalf ? k * 1440 : 0;
+          oStart = (((hVal * 60 + (hasHalf ? 0 : k * blockMin) + dayShift) % cycleLen) + cycleLen) % cycleLen;
         } else {
-          oStart = ((cursorMin % cycleLen) + cycleLen) % cycleLen;
+          oStart = (((cursorMin ?? baseOff) % cycleLen) + cycleLen) % cycleLen;
         }
-        const rStart = (oStart + legMin + taMin) % cycleLen;
+        oStart = Math.round(oStart * 1000) / 1000;
+        const rStart = Math.round(((((oStart + legMin + taMin) % cycleLen) + cycleLen) % cycleLen) * 1000) / 1000;
 
         const outCs = `${state.airline.iata}${100 + ((acIdx * 17 + assignIdx * 5 + k * 2) % 860)}`;
         const retCs = `${state.airline.iata}${101 + ((acIdx * 17 + assignIdx * 5 + k * 2) % 860)}`;

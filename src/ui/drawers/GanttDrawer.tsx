@@ -4,6 +4,7 @@ import { AIRCRAFT_MAP, AIRPORT_MAP, getAirportSlotLevel, WAVES } from '../../dat
 import { computeAircraftCrewPlan } from '../../sim/crew';
 import { SimIndexes } from '../../sim/indexes';
 import { compileSchedule } from '../../sim/telemetry';
+import { formatHour24, splitBlock24h } from '../../sim/timetable';
 import { getRouteGateMode, getRouteGroundTier, roundTripHours } from '../../sim/turnaround';
 import type { AircraftTypeRef, AirportRef, CompiledLeg, RotationPattern, WaveId } from '../../sim/types';
 import { getWeekdays } from '../../i18n/i18n';
@@ -60,25 +61,32 @@ interface Segment {
 }
 
 function wrapSegment(
-  startPct: number,
-  widthPct: number,
+  startHour: number,
+  durationH: number,
   label: string,
   title: string,
   bg: string,
   kind: 'flight' | 'maint' | 'delay',
   leg?: CompiledLeg,
 ): Segment[] {
-  if (widthPct <= 0.08) return [];
-  const sP = ((startPct % 100) + 100) % 100;
-  const rem = Math.min(100, widthPct);
+  const parts = splitBlock24h(startHour, durationH);
   const out: Segment[] = [];
-  const p1 = Math.min(100 - sP, rem);
-  if (p1 > 0.15) {
-    out.push({ leftPct: sP, widthPct: p1, label: p1 > 7.5 ? label : '', title, bg, kind, leg });
-  }
-  const p2 = rem - p1;
-  if (p2 > 0.15) {
-    out.push({ leftPct: 0, widthPct: p2, label: p1 <= 7.5 && p2 > 7.5 ? label : '', title, bg, kind, leg });
+  let labelPlaced = false;
+  for (const part of parts) {
+    const leftPct = (part.start / 24) * 100;
+    const widthPct = ((part.end - part.start) / 24) * 100;
+    if (widthPct <= 0.12) continue;
+    const showLabel = !labelPlaced && widthPct > 7.5;
+    if (showLabel) labelPlaced = true;
+    out.push({
+      leftPct,
+      widthPct,
+      label: showLabel ? label : '',
+      title,
+      bg,
+      kind,
+      leg,
+    });
   }
   return out;
 }
@@ -373,23 +381,25 @@ export const GanttDrawer: React.FC = () => {
               });
             } else if (!isWeek) {
               for (const leg of acLegs) {
-                const startPct = ((leg.startMin % 1440) / 1440) * 100;
-                const widthPct = Math.min(100, (leg.legMin / 1440) * 100);
+                const startH = (((leg.startMin % 1440) + 1440) % 1440) / 60;
+                const durH = Math.min(24, Math.max(0.05, leg.legMin / 60));
+                const endLabel = formatHour24(startH + durH);
+                const endStr = isTr ? endLabel : endLabel.replace('(+1g)', '(+1d)');
                 const lbl = `${leg.from}-${leg.to}`;
-                const ttl = `${leg.callsign}: ${leg.from} → ${leg.to} (${fmtUtcMin(leg.startMin)}–${fmtUtcMin(leg.startMin + leg.legMin)} UTC)`;
+                const ttl = `${leg.callsign}: ${leg.from} → ${leg.to} (${formatHour24(startH)}–${endStr} UTC)`;
                 segments.push(
-                  ...wrapSegment(startPct, widthPct, lbl, ttl, getRouteColor(leg.routeId), 'flight', leg),
+                  ...wrapSegment(startH, durH, lbl, ttl, getRouteColor(leg.routeId), 'flight', leg),
                 );
               }
 
               if ((ac.lastDelayMin || 0) > 0 && acLegs.length > 0) {
                 const lastLeg = acLegs[acLegs.length - 1];
-                const dStart = (((lastLeg.startMin + lastLeg.legMin) % 1440) / 1440) * 100;
-                const dWidth = Math.max(1.2, (ac.lastDelayMin / 1440) * 100);
+                const dStartH = ((((lastLeg.startMin + lastLeg.legMin) % 1440) + 1440) % 1440) / 60;
+                const dDurH = Math.max(0.28, ac.lastDelayMin / 60);
                 segments.push(
                   ...wrapSegment(
-                    dStart,
-                    dWidth,
+                    dStartH,
+                    dDurH,
                     '',
                     `${t('ganttDelay')}: ${ac.lastDelayMin}${isTr ? 'dk' : 'm'}`,
                     'var(--red)',
@@ -486,6 +496,12 @@ export const GanttDrawer: React.FC = () => {
                           : 'Click idle gap to open Route Studio for this aircraft'
                     }
                   >
+                    {!isWeek && (
+                      <>
+                        <div className="g-night-band" style={{ left: '0%', width: '25%' }} />
+                        <div className="g-night-band" style={{ left: `${(22 / 24) * 100}%`, width: `${(2 / 24) * 100}%` }} />
+                      </>
+                    )}
                     {segments.map((seg, i) => (
                       <div
                         key={`${ac.id}_${i}`}

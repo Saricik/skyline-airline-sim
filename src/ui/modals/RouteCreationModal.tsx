@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Clock,
   Minus,
+  Moon,
   Plane,
   Plus,
   Search,
@@ -15,6 +16,7 @@ import {
   TrainFront,
   TrendingDown,
   TrendingUp,
+  Wand2,
   X,
 } from 'lucide-react';
 import {
@@ -28,6 +30,15 @@ import {
 import { formatFamilyName, searchAirportsSmart } from '../../data/search';
 import { getBaseCargoDemandTon, getBaseDemand, getReferenceFares } from '../../sim/demand';
 import { haversineKm } from '../../sim/geo';
+import {
+  computeFreeGaps24h,
+  findNextNonOverlappingStart,
+  formatHour24,
+  intervalsOverlap24h,
+  normalizeHour24,
+  splitBlock24h,
+  validateSchedule24h,
+} from '../../sim/timetable';
 import { roundTripHours } from '../../sim/turnaround';
 import type { Aircraft, AircraftTypeRef } from '../../sim/types';
 import { fmtCompactMoney, fmtDist, fmtMoney, fmtNum } from '../../i18n/i18n';
@@ -51,54 +62,43 @@ interface DraftAllocation {
   replaceRouteId?: string;
 }
 
-const DEFAULT_DEPARTURE_HOURS = [6, 10, 14, 18, 21, 1, 8, 12, 16, 20];
-const QUICK_HOUR_CHIPS = [6, 9, 12, 15, 18, 21];
-
-function defaultHoursForFreq(freq: number, occupied: Array<{ start: number; end: number }> = [], rtH = 3.5): number[] {
-  const n = Math.max(0, Math.min(8, Math.round(freq)));
-  if (n === 0) return [];
-  const candidates = [6, 9, 12, 15, 18, 21, 7, 11, 14, 17, 20, 22, 4, 2];
-  const chosen: number[] = [];
-  const overlaps = (h: number) => {
-    const end = h + rtH;
-    for (const b of occupied) {
-      if (Math.max(h, b.start) < Math.min(end, b.end)) return true;
-      if (end > 24 && Math.max(0, b.start) < Math.min(end - 24, b.end)) return true;
-    }
-    for (const c of chosen) {
-      const cEnd = c + rtH;
-      if (Math.max(h, c) < Math.min(end, cEnd)) return true;
-      if (Math.abs(h - c) < Math.min(rtH * 0.9, 2)) return true;
-    }
-    return false;
-  };
-  for (const h of candidates) {
-    if (chosen.length >= n) break;
-    if (!overlaps(h)) chosen.push(h);
-  }
-  for (let i = chosen.length; i < n; i++) {
-    const h = DEFAULT_DEPARTURE_HOURS[i % DEFAULT_DEPARTURE_HOURS.length];
-    chosen.push(h);
-  }
-  return chosen.sort((a, b) => a - b);
+interface UniqueRouteSummary {
+  routeId: string;
+  label: string;
+  totalFreq: number;
+  routeDailyNet: number;
+  color: string;
 }
 
-function fmtHour(h: number): string {
-  const norm = ((Math.round(h) % 24) + 24) % 24;
-  return `${String(norm).padStart(2, '0')}:00`;
+interface OccupiedRef {
+  startHour: number;
+  durationH: number;
+  label: string;
 }
 
-function fmtDuration(hours: number): string {
+const ROUTE_COLORS = ['#475569', '#6366f1', '#0284c7', '#7c3aed', '#0f766e', '#b45309'];
+const PREFERRED_24H_STARTS = [6, 12, 18, 0.5, 22.5, 9, 15, 21, 3, 7.5, 10.5, 13.5, 16.5, 19.5, 23, 1.5, 4.5];
+const AXIS_HOURS = [0, 3, 6, 9, 12, 15, 18, 21, 24];
+const SLOTS_96 = Array.from({ length: 96 }, (_, i) => i * 0.25);
+
+const PERIOD_PRESETS: Array<{ hour: number; tr: string; en: string; night?: boolean }> = [
+  { hour: 0.5, tr: 'Gece 00:30', en: 'Night 00:30', night: true },
+  { hour: 6, tr: 'Sabah 06:00', en: 'Morning 06:00' },
+  { hour: 12, tr: 'Öğle 12:00', en: 'Noon 12:00' },
+  { hour: 18, tr: 'Akşam 18:00', en: 'Evening 18:00' },
+  { hour: 22.5, tr: 'Gece 22:30', en: 'Night 22:30', night: true },
+];
+
+function fmtClock24(h: number, lang: 'tr' | 'en'): string {
+  const s = formatHour24(h);
+  return lang === 'tr' ? s : s.replace('(+1g)', '(+1d)').replace('(+2g)', '(+2d)');
+}
+
+function fmtDuration(hours: number, lang: 'tr' | 'en'): string {
   const totalMin = Math.max(1, Math.round(hours * 60));
   const hh = Math.floor(totalMin / 60);
   const mm = totalMin % 60;
-  return mm > 0 ? `${hh}s ${mm}dk` : `${hh}s`;
-}
-
-function fmtDurationEn(hours: number): string {
-  const totalMin = Math.max(1, Math.round(hours * 60));
-  const hh = Math.floor(totalMin / 60);
-  const mm = totalMin % 60;
+  if (lang === 'tr') return mm > 0 ? `${hh}s ${mm}dk` : `${hh}s`;
   return mm > 0 ? `${hh}h ${mm}m` : `${hh}h`;
 }
 
@@ -112,6 +112,72 @@ function localizeReason(reason: string | undefined, lang: 'tr' | 'en'): string {
     return lang === 'tr' ? 'Bakımda / Yerde' : 'Grounded / Maint';
   }
   return reason;
+}
+
+function isCollidingWithAny(startHour: number, durationH: number, occupied: OccupiedRef[]): string | null {
+  for (let i = 0; i < occupied.length; i++) {
+    const o = occupied[i];
+    if (intervalsOverlap24h(startHour, durationH, o.startHour, o.durationH)) {
+      return o.label;
+    }
+  }
+  return null;
+}
+
+/**
+ * Scan in 15-minute steps strictly in `dir` (+1 or -1) starting from `currentHour + initialDelta`
+ * to find the nearest valid non-overlapping slot (never returns a colliding slot!).
+ */
+function findDirectedValidSlot(
+  occupied: OccupiedRef[],
+  durationH: number,
+  currentHour: number,
+  initialDelta: number,
+  dir: 1 | -1,
+): number | null {
+  if (durationH <= 0 || durationH > 24 + 1e-6) return null;
+  const curNorm = normalizeHour24(currentHour, 0.25);
+  const startCand = normalizeHour24(curNorm + initialDelta, 0.25);
+  for (let i = 0; i < 96; i++) {
+    const cand = normalizeHour24(startCand + i * 0.25 * dir, 0.25);
+    if (Math.abs(cand - curNorm) < 1e-4) continue;
+    if (!isCollidingWithAny(cand, durationH, occupied)) {
+      return cand;
+    }
+  }
+  return null;
+}
+
+/**
+ * Find up to `count` clean non-overlapping departure hours across all 24 hours.
+ */
+function pickFreeHours24h(
+  count: number,
+  existingOccupied: Array<{ startHour: number; durationH: number }>,
+  durH: number,
+): number[] {
+  const n = Math.max(0, Math.min(6, Math.round(count)));
+  if (n === 0 || durH <= 0) return [];
+  const chosen: number[] = [];
+  const occupied: Array<{ startHour: number; durationH: number }> = [...existingOccupied];
+
+  for (let i = 0; i < n; i++) {
+    let found: number | null = null;
+    for (const pref of PREFERRED_24H_STARTS) {
+      const exactFree = !occupied.some((o) => intervalsOverlap24h(pref, durH, o.startHour, o.durationH));
+      if (exactFree) {
+        found = pref;
+        break;
+      }
+    }
+    if (found === null) {
+      found = findNextNonOverlappingStart(occupied, durH, PREFERRED_24H_STARTS[i % PREFERRED_24H_STARTS.length], 0.25);
+    }
+    if (found === null) break;
+    chosen.push(found);
+    occupied.push({ startHour: found, durationH: durH });
+  }
+  return chosen.sort((a, b) => a - b);
 }
 
 function AirportPicker({
@@ -337,7 +403,6 @@ function FrequencyProfitChart({
       role="img"
       aria-label={lang === 'tr' ? 'Frekansa göre kâr ve doluluk eğrisi' : 'Profit and Load Factor vs Frequency'}
     >
-      {/* Legend */}
       <circle cx={padL} cy={10} r={3} fill="var(--green)" />
       <text x={padL + 6} y={13} fill="var(--text-muted)" fontSize={8.5} fontWeight={700}>
         {lang === 'tr' ? 'Günlük Net Kâr' : 'Daily Net Profit'}
@@ -347,7 +412,6 @@ function FrequencyProfitChart({
         {lang === 'tr' ? 'Doluluk %' : 'Load Factor %'}
       </text>
 
-      {/* Zero line */}
       <line x1={padL} y1={zeroY} x2={w - padR} y2={zeroY} stroke="var(--border-strong)" strokeWidth={1} strokeDasharray="3 3" />
       <text x={padL - 4} y={yNet(maxNet) + 3} textAnchor="end" fill="var(--text-muted)" fontSize={8} fontFamily="Consolas, monospace">
         {fmtCompactMoney(maxNet)}
@@ -367,7 +431,6 @@ function FrequencyProfitChart({
         0%
       </text>
 
-      {/* Active frequency highlight column */}
       {curve.map((p, i) => {
         if (Math.round(p.freq) !== Math.round(activeFreq)) return null;
         const cx = xFor(i);
@@ -384,11 +447,9 @@ function FrequencyProfitChart({
         );
       })}
 
-      {/* Curves */}
       <path d={lfPath} fill="none" stroke="var(--accent)" strokeWidth={1.6} strokeDasharray="4 3" opacity={0.85} />
       <path d={profitPath} fill="none" stroke="var(--green)" strokeWidth={2.2} strokeLinejoin="round" />
 
-      {/* Data points */}
       {curve.map((p, i) => {
         const cx = xFor(i);
         const cyNet = yNet(p.net);
@@ -447,6 +508,8 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
   const updateRouteTimetable = useSimStore((s) => s.updateRouteTimetable);
   const requestFifthFreedom = useSimStore((s) => s.requestFifthFreedom);
   const toast = useSimStore((s) => s.toast);
+
+  const isTr = lang === 'tr';
 
   const editRouteId = typeof payload?.editRouteId === 'string' ? payload.editRouteId : null;
   const editRoute = useMemo(
@@ -544,22 +607,40 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
       for (const ac of gameState.fleet) {
         const asg = ac.assignments.find((a) => a.routeId === editRoute.id);
         if (asg && asg.freqPerDay > 0) {
+          const tp = AIRCRAFT_MAP[ac.typeId] as unknown as AircraftTypeRef | undefined;
+          const dur = tp ? roundTripHours(editRoute.distKm, tp, ac.cabin, 'standard', 'contact') : 3.5;
+          const hours =
+            asg.departureHours && asg.departureHours.length
+              ? asg.departureHours.slice(0, asg.freqPerDay).map((h) => normalizeHour24(h, 0.25))
+              : pickFreeHours24h(asg.freqPerDay, [], dur);
           init[ac.id] = {
-            freq: asg.freqPerDay,
-            departureHours:
-              asg.departureHours && asg.departureHours.length
-                ? [...asg.departureHours]
-                : defaultHoursForFreq(asg.freqPerDay),
+            freq: hours.length || asg.freqPerDay,
+            departureHours: hours.sort((a, b) => a - b),
           };
         }
       }
     } else if (preselectAircraftId) {
-      init[preselectAircraftId] = {
-        freq: 1,
-        departureHours: [7],
-      };
+      const ac = gameState.fleet.find((x) => x.id === preselectAircraftId);
+      const tp = ac ? (AIRCRAFT_MAP[ac.typeId] as unknown as AircraftTypeRef | undefined) : undefined;
+      if (ac && tp) {
+        const occ: Array<{ startHour: number; durationH: number }> = [];
+        for (const asg of ac.assignments) {
+          const rObj = gameState.routes.find((r) => r.id === asg.routeId);
+          if (!rObj) continue;
+          const bDur = roundTripHours(rObj.distKm, tp, ac.cabin, 'standard', 'contact');
+          const deps = asg.departureHours?.length ? asg.departureHours : [];
+          for (let i = 0; i < asg.freqPerDay; i++) {
+            const st = deps[i] !== undefined ? normalizeHour24(deps[i], 0.25) : findNextNonOverlappingStart(occ, bDur, 6, 0.25);
+            if (st !== null) occ.push({ startHour: st, durationH: bDur });
+          }
+        }
+        const rt = distKm > 0 ? roundTripHours(distKm, tp, ac.cabin, 'standard', 'contact') : 3.5;
+        const firstFree = findNextNonOverlappingStart(occ, rt, 6, 0.25);
+        if (firstFree !== null) {
+          init[ac.id] = { freq: 1, departureHours: [firstFree] };
+        }
+      }
     } else {
-      // Auto-select first idle compatible aircraft at 1x on open so user immediately sees live preview!
       const idle = gameState.fleet.find((ac) => {
         if (ac.groundedDays > 0 || ac.assignments.length > 0) return false;
         const tp = AIRCRAFT_MAP[ac.typeId];
@@ -570,13 +651,16 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
         return true;
       });
       if (idle) {
-        init[idle.id] = { freq: 1, departureHours: [7] };
+        init[idle.id] = { freq: 1, departureHours: [6] };
       }
     }
     return init;
   });
 
-  // Track which aircraft slot index is selected for quick hour editing
+  // Inline realignment notes per aircraft (e.g. when Kaydır -> Boş Saatlere Ekle auto-moves flights)
+  const [realignNotes, setRealignNotes] = useState<Record<string, string>>({});
+
+  // Track which aircraft slot index is selected for direct timeline gap placement
   const [activeSlotEdit, setActiveSlotEdit] = useState<{ acId: string; slotIdx: number } | null>(null);
 
   const allocationPayload = useMemo<RouteTimetableAllocation[]>(() => {
@@ -586,7 +670,9 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
       out.push({
         aircraftId,
         freq: val.freq,
-        departureHours: val.departureHours.slice(0, Math.max(1, Math.round(val.freq))),
+        departureHours: val.departureHours
+          .slice(0, Math.max(1, Math.round(val.freq)))
+          .map((h) => normalizeHour24(h, 0.25)),
         ...(val.replaceRouteId ? { replaceRouteId: val.replaceRouteId } : {}),
       });
     }
@@ -626,19 +712,20 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
     return map;
   }, [previewData]);
 
-  // Build route profit lookup from live gameState for instant local rendering before worker returns
+  // Route metadata lookup for instant local rendering before worker responds
   const routeMap = useMemo(() => {
-    const m = new Map<string, { label: string; profit: number }>();
+    const m = new Map<string, { label: string; profit: number; distKm: number }>();
     for (const r of gameState?.routes ?? []) {
       m.set(r.id, {
         label: `${r.from}↔${r.to}`,
         profit: r.lastDayStats?.profit ?? 0,
+        distKm: r.distKm,
       });
     }
     return m;
   }, [gameState?.routes]);
 
-  // Evaluate and sort ALL player aircraft: compatible idle -> compatible with free hours -> compatible busy -> incompatible
+  // Evaluate and sort ALL player aircraft with deduplicated routes, 24h free gaps, and conflict validation
   const sortedFleet = useMemo(() => {
     const fleet = gameState?.fleet ?? [];
     const items = fleet.map((ac: Aircraft) => {
@@ -649,7 +736,6 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
           ? roundTripHours(distKm, tp, ac.cabin, 'standard', 'contact')
           : 0;
 
-      // Determine compatibility
       let compatible = true;
       let reason: string | undefined;
       if (workerInfo) {
@@ -657,74 +743,127 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
         reason = workerInfo.reason;
       } else if (!tp) {
         compatible = false;
-        reason = lang === 'tr' ? 'Bilinmeyen tip' : 'Unknown type';
+        reason = isTr ? 'Bilinmeyen tip' : 'Unknown type';
       } else if (ac.groundedDays > 0) {
         compatible = false;
-        reason = lang === 'tr' ? 'Bakımda / Yerde' : 'Grounded';
+        reason = isTr ? 'Bakımda / Yerde' : 'Grounded';
       } else if (distKm > 0 && tp.rangeKm < distKm) {
         compatible = false;
-        reason = lang === 'tr' ? 'Menzil yetersiz' : 'Insufficient range';
+        reason = isTr ? 'Menzil yetersiz' : 'Insufficient range';
       } else if (fromAp && tp.minRunwayM > fromAp.runwayM) {
         compatible = false;
-        reason = lang === 'tr' ? `${fromAp.code} pist kısa` : `${fromAp.code} runway short`;
+        reason = isTr ? `${fromAp.code} pist kısa` : `${fromAp.code} runway short`;
       } else if (toAp && tp.minRunwayM > toAp.runwayM) {
         compatible = false;
-        reason = lang === 'tr' ? `${toAp.code} pist kısa` : `${toAp.code} runway short`;
+        reason = isTr ? `${toAp.code} pist kısa` : `${toAp.code} runway short`;
       } else if (tp.isFreighter && !editRoute?.lastDayStats?.isCargoOnly) {
         compatible = false;
-        reason = lang === 'tr' ? 'Kargo uçağı' : 'Freighter only';
+        reason = isTr ? 'Kargo uçağı' : 'Freighter only';
       }
 
-      const rtH = workerInfo?.blockRoundTripH && workerInfo.blockRoundTripH > 0 ? workerInfo.blockRoundTripH : localRtH;
+      const rtH =
+        workerInfo?.blockRoundTripH && workerInfo.blockRoundTripH > 0
+          ? workerInfo.blockRoundTripH
+          : localRtH;
 
-      // Build existing blocks excluding editRoute itself (since editRoute is what we're editing)
+      // Build individual flight blocks excluding editRoute itself
       const existingBlocks: AircraftTimetableBlock[] = [];
       if (workerInfo?.existingBlocks?.length) {
         for (const b of workerInfo.existingBlocks) {
           if (editRoute && b.routeId === editRoute.id) continue;
-          existingBlocks.push(b);
+          const dur =
+            typeof b.durationH === 'number' && b.durationH > 0
+              ? b.durationH
+              : Math.max(0.5, b.endHour - b.startHour);
+          existingBlocks.push({
+            ...b,
+            startHour: normalizeHour24(b.startHour, 0.25),
+            durationH: dur,
+            endHour: normalizeHour24(b.startHour, 0.25) + dur,
+          });
         }
       } else {
+        // Local non-overlapping fallback before worker returns
+        const placed: Array<{ startHour: number; durationH: number }> = [];
         for (const asg of ac.assignments) {
           if (editRoute && asg.routeId === editRoute.id) continue;
           const meta = routeMap.get(asg.routeId);
           if (!meta) continue;
-          const rObj = gameState?.routes.find((r) => r.id === asg.routeId);
-          const bDur = tp && rObj ? roundTripHours(rObj.distKm, tp, ac.cabin, 'standard', 'contact') : 3.5;
-          const depHours =
-            asg.departureHours && asg.departureHours.length
-              ? asg.departureHours
-              : defaultHoursForFreq(asg.freqPerDay);
-          const firstStart = depHours[0] ?? 7;
-          existingBlocks.push({
-            routeId: asg.routeId,
-            label: meta.label,
-            startHour: firstStart,
-            endHour: Math.min(24, firstStart + bDur * asg.freqPerDay),
-            freq: asg.freqPerDay,
-            routeDailyNet: meta.profit,
-          });
+          const bDur = tp ? roundTripHours(meta.distKm, tp, ac.cabin, 'standard', 'contact') : 3.5;
+          const deps = asg.departureHours?.length ? asg.departureHours : [];
+          for (let i = 0; i < asg.freqPerDay; i++) {
+            let start =
+              deps[i] !== undefined ? normalizeHour24(deps[i], 0.25) : null;
+            if (
+              start === null ||
+              placed.some((p) => intervalsOverlap24h(start!, bDur, p.startHour, p.durationH))
+            ) {
+              const auto = findNextNonOverlappingStart(placed, bDur, start ?? 6, 0.25);
+              start = auto !== null ? auto : normalizeHour24(6 + i * bDur, 0.25);
+            }
+            placed.push({ startHour: start, durationH: bDur });
+            existingBlocks.push({
+              routeId: asg.routeId,
+              label: meta.label,
+              startHour: start,
+              durationH: bDur,
+              endHour: start + bDur,
+              freq: 1,
+              routeDailyNet: meta.profit,
+              routeTotalFreq: asg.freqPerDay,
+            });
+          }
         }
       }
 
-      const alloc = draftAlloc[ac.id];
-      const replaceId = alloc?.replaceRouteId;
+      // Issue A: Deduplicate routes by routeId so each route chip & Kaydır button appears EXACTLY ONCE
+      const uniqueMap = new Map<string, UniqueRouteSummary>();
+      for (const b of existingBlocks) {
+        const prev = uniqueMap.get(b.routeId);
+        if (prev) {
+          prev.totalFreq = b.routeTotalFreq
+            ? Math.max(prev.totalFreq, b.routeTotalFreq)
+            : prev.totalFreq + (b.freq || 1);
+        } else {
+          uniqueMap.set(b.routeId, {
+            routeId: b.routeId,
+            label: b.label,
+            totalFreq: b.routeTotalFreq || b.freq || 1,
+            routeDailyNet: b.routeDailyNet ?? 0,
+            color: ROUTE_COLORS[uniqueMap.size % ROUTE_COLORS.length],
+          });
+        }
+      }
+      const uniqueExistingRoutes = Array.from(uniqueMap.values());
+      const colorByRouteId = new Map<string, string>();
+      for (const ur of uniqueExistingRoutes) {
+        colorByRouteId.set(ur.routeId, ur.color);
+      }
+
+      const alloc = draftAlloc[ac.id] ?? { freq: 0, departureHours: [] };
+      const replaceId = alloc.replaceRouteId;
       const activeExistingBlocks = existingBlocks.filter((b) => b.routeId !== replaceId);
-      const existingUsedH =
-        workerInfo && !replaceId && !editRoute
-          ? workerInfo.existingUsedH
-          : existingBlocks.reduce((acc, b) => acc + Math.max(0.5, b.endHour - b.startHour), 0);
-      const keptUsedH = activeExistingBlocks.reduce((acc, b) => acc + Math.max(0.5, b.endHour - b.startHour), 0);
-      const freeH = Math.max(0, 23.6 - keptUsedH);
-      const maxFeasibleFreq = rtH > 0 ? Math.min(6, Math.max(0, Math.floor(freeH / rtH))) : 0;
+      const keptUsedH = activeExistingBlocks.reduce((acc, b) => acc + Math.max(0, b.durationH), 0);
+      const existingUsedH = existingBlocks.reduce((acc, b) => acc + Math.max(0, b.durationH), 0);
+
+      const activeHours = alloc.departureHours.slice(0, alloc.freq).map((h) => normalizeHour24(h, 0.25));
+      const validation = validateSchedule24h(activeExistingBlocks, activeHours, rtH);
+      const freeGaps = computeFreeGaps24h(activeExistingBlocks);
+
+      const conflictBySlot = new Map<number, string>();
+      for (const c of validation.conflicts) {
+        if (!conflictBySlot.has(c.index)) {
+          conflictBySlot.set(c.index, c.conflictWith);
+        }
+      }
 
       const sortBucket = !compatible
         ? 3
-        : existingBlocks.length === 0
-          ? 0 // idle
-          : maxFeasibleFreq >= 1
-            ? 1 // has free hours
-            : 2; // busy (needs reallocate)
+        : uniqueExistingRoutes.length === 0
+          ? 0
+          : validation.maxAdditionalFlights >= 1
+            ? 1
+            : 2;
 
       return {
         ac,
@@ -733,13 +872,16 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
         reason,
         rtH,
         existingBlocks,
+        uniqueExistingRoutes,
+        colorByRouteId,
         activeExistingBlocks,
         existingUsedH,
         keptUsedH,
-        freeH,
-        maxFeasibleFreq,
+        freeGaps,
+        validation,
+        conflictBySlot,
         sortBucket,
-        alloc: alloc ?? { freq: 0, departureHours: [] },
+        alloc: { ...alloc, departureHours: activeHours },
       };
     });
 
@@ -751,11 +893,16 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
         a.ac.reg.localeCompare(b.ac.reg),
     );
     return items;
-  }, [gameState?.fleet, gameState?.routes, timetableByAcId, distKm, fromAp, toAp, editRoute, routeMap, draftAlloc, lang, preselectAircraftId]);
+  }, [gameState?.fleet, gameState?.routes, timetableByAcId, distKm, fromAp, toAp, editRoute, routeMap, draftAlloc, isTr, preselectAircraftId]);
 
   const totalSelectedFreq = useMemo(
     () => allocationPayload.reduce((acc, a) => acc + a.freq, 0),
     [allocationPayload],
+  );
+
+  const hasAnyConflict = useMemo(
+    () => sortedFleet.some((item) => item.alloc.freq > 0 && !item.validation.valid),
+    [sortedFleet],
   );
 
   const handleApplyPreset = (preset: 'ulcc' | 'std' | 'prem') => {
@@ -774,9 +921,11 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
     nextFreq: number,
     existingBlocks: AircraftTimetableBlock[],
     rtH: number,
+    maxAdditionalFlights: number,
     replaceRouteId?: string,
   ) => {
-    const clean = Math.max(0, Math.min(6, Math.round(nextFreq)));
+    const cap = Math.max(0, Math.min(6, maxAdditionalFlights));
+    const clean = Math.max(0, Math.min(cap, Math.round(nextFreq)));
     setDraftAlloc((prev) => {
       if (clean <= 0) {
         const next = { ...prev };
@@ -787,85 +936,289 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
       const useReplace = replaceRouteId !== undefined ? replaceRouteId : cur?.replaceRouteId;
       const kept = existingBlocks
         .filter((b) => b.routeId !== useReplace)
-        .map((b) => ({ start: b.startHour, end: b.endHour }));
-      let hours = cur?.departureHours ? [...cur.departureHours] : [];
+        .map((b) => ({ startHour: b.startHour, durationH: b.durationH }));
+      let hours = cur?.departureHours ? [...cur.departureHours].slice(0, cur.freq) : [];
+
       if (hours.length < clean) {
         const dur = rtH || 3.5;
         const occupied = [
           ...kept,
-          ...hours.map((h) => ({ start: h, end: h + dur })),
+          ...hours.map((h) => ({ startHour: h, durationH: dur })),
         ];
-        const extra = defaultHoursForFreq(clean - hours.length, occupied, dur);
+        const extra = pickFreeHours24h(clean - hours.length, occupied, dur);
         for (const h of extra) {
           if (hours.length >= clean) break;
-          if (!hours.includes(h)) hours.push(h);
+          hours.push(h);
         }
-        while (hours.length < clean) hours.push(DEFAULT_DEPARTURE_HOURS[hours.length % DEFAULT_DEPARTURE_HOURS.length]);
       } else if (hours.length > clean) {
         hours = hours.slice(0, clean);
+      }
+
+      const finalFreq = Math.min(clean, hours.length);
+      if (finalFreq <= 0) {
+        const next = { ...prev };
+        delete next[acId];
+        return next;
       }
       hours.sort((a, b) => a - b);
       return {
         ...prev,
         [acId]: {
-          freq: clean,
+          freq: finalFreq,
           departureHours: hours,
           ...(useReplace ? { replaceRouteId: useReplace } : {}),
         },
       };
     });
+    setRealignNotes((prev) => {
+      if (!prev[acId]) return prev;
+      const next = { ...prev };
+      delete next[acId];
+      return next;
+    });
   };
 
+  // Issue B: Switch Kaydır <-> Boş Saatlere Ekle with immediate collision check, auto-move, and freq clamp!
   const setAircraftReplace = (
     acId: string,
     replaceRouteId: string | undefined,
     existingBlocks: AircraftTimetableBlock[],
     rtH: number,
   ) => {
+    const dur = rtH > 0 ? rtH : 3.5;
+    const kept = existingBlocks
+      .filter((b) => b.routeId !== replaceRouteId)
+      .map((b) => ({ startHour: b.startHour, durationH: b.durationH }));
+
+    const cur = draftAlloc[acId];
+    const desiredHours =
+      cur && cur.departureHours.length > 0 && cur.freq > 0
+        ? cur.departureHours.slice(0, cur.freq).map((h) => normalizeHour24(h, 0.25))
+        : replaceRouteId
+          ? (() => {
+              const repBlock = existingBlocks.find((b) => b.routeId === replaceRouteId);
+              return [repBlock ? repBlock.startHour : 6];
+            })()
+          : [];
+
+    if (desiredHours.length === 0) {
+      setDraftAlloc((prev) => {
+        const next = { ...prev };
+        delete next[acId];
+        return next;
+      });
+      setRealignNotes((prev) => {
+        if (!prev[acId]) return prev;
+        const next = { ...prev };
+        delete next[acId];
+        return next;
+      });
+      setActiveSlotEdit(null);
+      return;
+    }
+
+    const occupied: Array<{ startHour: number; durationH: number }> = [...kept];
+    const fitted: number[] = [];
+    let movedAny = false;
+    let droppedAny = false;
+
+    for (const h of desiredHours) {
+      const collides = occupied.some((o) => intervalsOverlap24h(h, dur, o.startHour, o.durationH));
+      if (!collides) {
+        fitted.push(h);
+        occupied.push({ startHour: h, durationH: dur });
+      } else {
+        const auto = findNextNonOverlappingStart(occupied, dur, h, 0.25);
+        if (auto !== null) {
+          movedAny = true;
+          fitted.push(auto);
+          occupied.push({ startHour: auto, durationH: dur });
+        } else {
+          droppedAny = true;
+        }
+      }
+    }
+
+    fitted.sort((a, b) => a - b);
+
     setDraftAlloc((prev) => {
-      const cur = prev[acId];
-      const kept = existingBlocks
-        .filter((b) => b.routeId !== replaceRouteId)
-        .map((b) => ({ start: b.startHour, end: b.endHour }));
-      const freq = cur && cur.freq > 0 ? cur.freq : replaceRouteId ? 1 : 0;
-      if (freq <= 0) {
+      if (fitted.length === 0) {
         const next = { ...prev };
         delete next[acId];
         return next;
       }
-      const departureHours = cur?.departureHours?.length
-        ? cur.departureHours.slice(0, freq)
-        : defaultHoursForFreq(freq, kept, rtH || 3.5);
       return {
         ...prev,
         [acId]: {
-          freq,
-          departureHours,
+          freq: fitted.length,
+          departureHours: fitted,
           ...(replaceRouteId ? { replaceRouteId } : {}),
         },
       };
     });
+
+    if (movedAny || droppedAny) {
+      const msg = droppedAny
+        ? isTr
+          ? `Çakışmayı önlemek için seferler boş saatlere yeniden yerleştirildi (maks. ${fitted.length}x sığdı)`
+          : `Flights were auto-moved to free slots to prevent overlaps (max ${fitted.length}x fit)`
+        : isTr
+          ? 'Çakışmayı önlemek için seferler boş saatlere yeniden yerleştirildi'
+          : 'Flights were auto-moved to free slots to prevent overlaps';
+      setRealignNotes((prev) => ({ ...prev, [acId]: msg }));
+    } else {
+      setRealignNotes((prev) => {
+        if (!prev[acId]) return prev;
+        const next = { ...prev };
+        delete next[acId];
+        return next;
+      });
+    }
+    setActiveSlotEdit(null);
   };
 
-  const setDepartureHourSlot = (acId: string, slotIdx: number, hour: number) => {
+  const setDepartureHourSlot = (acId: string, slotIdx: number, rawHour: number) => {
+    const newH = normalizeHour24(rawHour, 0.25);
+    let nextActiveIdx = slotIdx;
     setDraftAlloc((prev) => {
       const cur = prev[acId];
       if (!cur) return prev;
-      const nextHours = [...cur.departureHours];
-      nextHours[slotIdx] = ((Math.round(hour) % 24) + 24) % 24;
-      nextHours.sort((a, b) => a - b);
-      return { ...prev, [acId]: { ...cur, departureHours: nextHours } };
+      const tagged = cur.departureHours.slice(0, cur.freq).map((h, i) => ({
+        h: i === slotIdx ? newH : normalizeHour24(h, 0.25),
+        origIdx: i,
+      }));
+      tagged.sort((a, b) => a.h - b.h);
+      const foundNew = tagged.findIndex((x) => x.origIdx === slotIdx);
+      if (foundNew >= 0) nextActiveIdx = foundNew;
+      return {
+        ...prev,
+        [acId]: { ...cur, departureHours: tagged.map((x) => x.h) },
+      };
     });
+    setActiveSlotEdit({ acId, slotIdx: nextActiveIdx });
+    setRealignNotes((prev) => {
+      if (!prev[acId]) return prev;
+      const next = { ...prev };
+      delete next[acId];
+      return next;
+    });
+  };
+
+  const handleGapClick = (
+    e: ReactMouseEvent<HTMLButtonElement>,
+    acId: string,
+    segStart: number,
+    segEnd: number,
+    activeExistingBlocks: AircraftTimetableBlock[],
+    alloc: DraftAllocation,
+    rtH: number,
+    conflictBySlot: Map<number, string>,
+    canAddMore: boolean,
+  ) => {
+    if (rtH <= 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const ratio = rect.width > 0 ? Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) : 0;
+    const clickedHour = normalizeHour24(segStart + ratio * (segEnd - segStart), 0.25);
+
+    const hasActiveSlotForThisAc =
+      activeSlotEdit?.acId === acId && activeSlotEdit.slotIdx < alloc.freq;
+    const firstConflictIdx =
+      conflictBySlot.size > 0 ? Array.from(conflictBySlot.keys())[0] : undefined;
+
+    if (hasActiveSlotForThisAc) {
+      const targetIdx = activeSlotEdit!.slotIdx;
+      const occupied: OccupiedRef[] = [
+        ...activeExistingBlocks.map((b) => ({ startHour: b.startHour, durationH: b.durationH, label: b.label })),
+        ...alloc.departureHours
+          .slice(0, alloc.freq)
+          .map((h, i) => (i === targetIdx ? null : { startHour: h, durationH: rtH, label: `#${i + 1}` }))
+          .filter((x): x is OccupiedRef => x !== null),
+      ];
+      const fit = !isCollidingWithAny(clickedHour, rtH, occupied)
+        ? clickedHour
+        : findNextNonOverlappingStart(occupied, rtH, clickedHour, 0.25);
+      if (fit !== null) {
+        setDepartureHourSlot(acId, targetIdx, fit);
+      }
+      return;
+    }
+
+    if (firstConflictIdx !== undefined) {
+      const occupied: OccupiedRef[] = [
+        ...activeExistingBlocks.map((b) => ({ startHour: b.startHour, durationH: b.durationH, label: b.label })),
+        ...alloc.departureHours
+          .slice(0, alloc.freq)
+          .map((h, i) => (i === firstConflictIdx ? null : { startHour: h, durationH: rtH, label: `#${i + 1}` }))
+          .filter((x): x is OccupiedRef => x !== null),
+      ];
+      const fit = !isCollidingWithAny(clickedHour, rtH, occupied)
+        ? clickedHour
+        : findNextNonOverlappingStart(occupied, rtH, clickedHour, 0.25);
+      if (fit !== null) {
+        setDepartureHourSlot(acId, firstConflictIdx, fit);
+      }
+      return;
+    }
+
+    if (canAddMore) {
+      const occupied: OccupiedRef[] = [
+        ...activeExistingBlocks.map((b) => ({ startHour: b.startHour, durationH: b.durationH, label: b.label })),
+        ...alloc.departureHours.slice(0, alloc.freq).map((h, i) => ({ startHour: h, durationH: rtH, label: `#${i + 1}` })),
+      ];
+      const fit = !isCollidingWithAny(clickedHour, rtH, occupied)
+        ? clickedHour
+        : findNextNonOverlappingStart(occupied, rtH, clickedHour, 0.25);
+      if (fit !== null) {
+        setDraftAlloc((prev) => {
+          const cur = prev[acId];
+          const nextHours = [...(cur?.departureHours?.slice(0, cur.freq) ?? []), fit].sort((a, b) => a - b);
+          return {
+            ...prev,
+            [acId]: {
+              freq: nextHours.length,
+              departureHours: nextHours,
+              ...(cur?.replaceRouteId ? { replaceRouteId: cur.replaceRouteId } : {}),
+            },
+          };
+        });
+        setActiveSlotEdit(null);
+      }
+      return;
+    }
+
+    if (alloc.freq > 0) {
+      const occupied: OccupiedRef[] = [
+        ...activeExistingBlocks.map((b) => ({ startHour: b.startHour, durationH: b.durationH, label: b.label })),
+        ...alloc.departureHours
+          .slice(1, alloc.freq)
+          .map((h, i) => ({ startHour: h, durationH: rtH, label: `#${i + 2}` })),
+      ];
+      const fit = !isCollidingWithAny(clickedHour, rtH, occupied)
+        ? clickedHour
+        : findNextNonOverlappingStart(occupied, rtH, clickedHour, 0.25);
+      if (fit !== null) {
+        setDepartureHourSlot(acId, 0, fit);
+      }
+    }
   };
 
   const handleCommit = () => {
     if (!fromCode || !toCode || fromCode === toCode) {
-      toast(lang === 'tr' ? 'Geçerli kalkış ve varış meydanı seçin.' : 'Select valid origin and destination.', 'warn');
+      toast(isTr ? 'Geçerli kalkış ve varış meydanı seçin.' : 'Select valid origin and destination.', 'warn');
+      return;
+    }
+    if (hasAnyConflict) {
+      toast(
+        isTr
+          ? 'Çakışan seferler var! Kaydetmeden önce kırmızı seferleri boş saatlere taşıyın.'
+          : 'There are overlapping flights! Move conflicting flights to free slots before saving.',
+        'warn',
+      );
       return;
     }
     if (previewData?.airFreedom?.requiresPermit && !previewData.airFreedom.allowed) {
       toast(
-        lang === 'tr' ? 'Önce 5. Trafik Hakkı izni almalısınız.' : 'Please obtain 5th-Freedom air rights permit first.',
+        isTr ? 'Önce 5. Trafik Hakkı izni almalısınız.' : 'Please obtain 5th-Freedom air rights permit first.',
         'warn',
       );
       return;
@@ -877,7 +1230,7 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
         allocations: allocationPayload,
       });
       toast(
-        lang === 'tr'
+        isTr
           ? `${fromCode} ↔ ${toCode} zaman çizelgesi güncellendi.`
           : `${fromCode} ↔ ${toCode} timetable updated.`,
         'ok',
@@ -890,7 +1243,7 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
         allocations: allocationPayload,
       });
       toast(
-        lang === 'tr'
+        isTr
           ? `${fromCode} ↔ ${toCode} hattı açıldı (${totalSelectedFreq}x/gün).`
           : `${fromCode} ↔ ${toCode} route opened (${totalSelectedFreq}x/day).`,
         'ok',
@@ -914,9 +1267,9 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
     <div
       className="modal-card wide-modal"
       style={{
-        maxWidth: 1120,
-        width: isMobile ? '100vw' : 'min(96vw, 1120px)',
-        maxHeight: isMobile ? '94dvh' : '90vh',
+        maxWidth: 1180,
+        width: isMobile ? '100vw' : 'min(97vw, 1180px)',
+        maxHeight: isMobile ? '94dvh' : '92vh',
         display: 'flex',
         flexDirection: 'column',
         gap: 10,
@@ -930,16 +1283,22 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
           <CalendarClock size={17} style={{ color: 'var(--accent)' }} />
           <h3 style={{ margin: 0 }}>
             {isEditMode
-              ? lang === 'tr'
+              ? isTr
                 ? `Filo & Zaman Çizelgesi: ${fromCode} ↔ ${toCode}`
                 : `Fleet & Timetable: ${fromCode} ↔ ${toCode}`
-              : lang === 'tr'
+              : isTr
                 ? 'Yeni Rota & 24s Filo Stüdyosu'
                 : 'Route Creation & 24h Fleet Studio'}
           </h3>
           {previewSlice?.loading && (
             <span className="tag blue mono" style={{ fontSize: 9 }}>
-              {lang === 'tr' ? 'HESAPLANIYOR…' : 'CALCULATING…'}
+              {isTr ? 'HESAPLANIYOR…' : 'CALCULATING…'}
+            </span>
+          )}
+          {hasAnyConflict && (
+            <span className="tt-conflict-badge">
+              <AlertTriangle size={11} />
+              {isTr ? 'Çakışma Var' : 'Overlap Detected'}
             </span>
           )}
         </div>
@@ -975,7 +1334,7 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
             ) : (
               <>
                 <AirportPicker
-                  label={lang === 'tr' ? 'Kalkış (Origin)' : 'Origin'}
+                  label={isTr ? 'Kalkış (Origin)' : 'Origin'}
                   code={fromCode}
                   onSelect={(c) => {
                     setFromCode(c);
@@ -987,7 +1346,7 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
                 <button
                   type="button"
                   className="icon-btn"
-                  title={lang === 'tr' ? 'Yönü Değiştir' : 'Swap'}
+                  title={isTr ? 'Yönü Değiştir' : 'Swap'}
                   onClick={() => {
                     const prevFrom = fromCode;
                     setFromCode(toCode);
@@ -998,7 +1357,7 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
                   <ArrowLeftRight size={14} />
                 </button>
                 <AirportPicker
-                  label={lang === 'tr' ? 'Varış (Destination)' : 'Destination'}
+                  label={isTr ? 'Varış (Destination)' : 'Destination'}
                   code={toCode}
                   onSelect={(c) => {
                     setToCode(c);
@@ -1011,20 +1370,19 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
             )}
           </div>
 
-          {/* Instant Feasibility Strip */}
           {distKm > 0 && (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', fontSize: 10.5 }}>
               <span className="tag mono">
-                {fmtDist(distKm, lang)} · {lang === 'tr' ? fmtDuration(estFlightH) : fmtDurationEn(estFlightH)}
+                {fmtDist(distKm, lang)} · {fmtDuration(estFlightH, lang)}
               </span>
               {effectiveDemand && (
                 <span className="tag blue mono">
-                  {lang === 'tr' ? 'Günlük Talep' : 'Daily O&D'}: <b>{fmtNum(effectiveDemand.total)}</b> (E:{fmtNum(effectiveDemand.eco)} / B:{fmtNum(effectiveDemand.biz)} / F:{fmtNum(effectiveDemand.first)})
+                  {isTr ? 'Günlük Talep' : 'Daily O&D'}: <b>{fmtNum(effectiveDemand.total)}</b> (E:{fmtNum(effectiveDemand.eco)} / B:{fmtNum(effectiveDemand.biz)} / F:{fmtNum(effectiveDemand.first)})
                 </span>
               )}
               {localCargoTon > 0 && (
                 <span className="tag cargo mono">
-                  {lang === 'tr' ? 'Kargo' : 'Cargo'}: <b>{localCargoTon.toFixed(1)}t/{lang === 'tr' ? 'g' : 'd'}</b>
+                  {isTr ? 'Kargo' : 'Cargo'}: <b>{localCargoTon.toFixed(1)}t/{isTr ? 'g' : 'd'}</b>
                 </span>
               )}
               <span className={`tag mono ${fromSlot === 3 ? 'low' : fromSlot === 2 ? 'amber' : 'green'}`}>
@@ -1036,15 +1394,13 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
               {effectiveHsr && (
                 <span className="tag amber mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                   <TrainFront size={11} />
-                  {lang === 'tr' ? 'YHT/HSR' : 'HSR'} {Math.floor(effectiveHsr.railMinutes / 60)}s{effectiveHsr.railMinutes % 60}dk · ${effectiveHsr.railFareUsd}
+                  {isTr ? 'YHT/HSR' : 'HSR'} {Math.floor(effectiveHsr.railMinutes / 60)}s{effectiveHsr.railMinutes % 60}dk · ${effectiveHsr.railFareUsd}
                 </span>
               )}
               {previewData?.airFreedom?.requiresPermit && !previewData.airFreedom.allowed && (
                 <span className="tag low" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                   <ShieldAlert size={11} />
-                  <span>
-                    {lang === 'tr' ? '5. Trafik Hakkı İzni Gerekli' : '5th-Freedom Permit Required'}
-                  </span>
+                  <span>{isTr ? '5. Trafik Hakkı İzni Gerekli' : '5th-Freedom Permit Required'}</span>
                   <button
                     type="button"
                     className="btn xs primary"
@@ -1052,25 +1408,25 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
                     onClick={() => {
                       requestFifthFreedom(fromCode, toCode);
                       toast(
-                        lang === 'tr'
+                        isTr
                           ? `${fromCode}↔${toCode} 5. Trafik Hakkı başvurusu gönderildi.`
                           : `5th-Freedom permit requested for ${fromCode}↔${toCode}.`,
                         'ok',
                       );
                     }}
                   >
-                    {lang === 'tr' ? 'İzin Al' : 'Request'}
+                    {isTr ? 'İzin Al' : 'Request'}
                   </button>
                 </span>
               )}
             </div>
           )}
 
-          {/* Quick Fare Preset Pills + Fine Sliders */}
+          {/* Fare Preset Pills */}
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               <span className="muted" style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase' }}>
-                {lang === 'tr' ? 'Fiyat Profili:' : 'Fare Preset:'}
+                {isTr ? 'Fiyat Profili:' : 'Fare Preset:'}
               </span>
               <button
                 type="button"
@@ -1084,7 +1440,7 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
                 className={`chip-btn${farePreset === 'std' ? ' active' : ''}`}
                 onClick={() => handleApplyPreset('std')}
               >
-                {lang === 'tr' ? 'Önerilen / Standart' : 'Recommended / Std'}
+                {isTr ? 'Önerilen / Standart' : 'Recommended / Std'}
               </button>
               <button
                 type="button"
@@ -1097,15 +1453,11 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
                 E: <b>${fares.eco}</b> · B: <b>${fares.biz}</b> · F: <b>${fares.first}</b>
               </span>
             </div>
-            <button
-              type="button"
-              className="btn xs ghost"
-              onClick={() => setShowFineFares((v) => !v)}
-            >
+            <button type="button" className="btn xs ghost" onClick={() => setShowFineFares((v) => !v)}>
               <SlidersHorizontal size={11} />
               {showFineFares
-                ? lang === 'tr' ? 'Sürgüleri Gizle' : 'Hide Sliders'
-                : lang === 'tr' ? 'İnce Ayar' : 'Fine Tune'}
+                ? isTr ? 'Sürgüleri Gizle' : 'Hide Sliders'
+                : isTr ? 'İnce Ayar' : 'Fine Tune'}
             </button>
           </div>
 
@@ -1117,9 +1469,7 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
                 return (
                   <label key={cls} style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10.5 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span>
-                        {cls === 'eco' ? t('ecoFare') : cls === 'biz' ? t('bizFare') : t('firstFare')}
-                      </span>
+                      <span>{cls === 'eco' ? t('ecoFare') : cls === 'biz' ? t('bizFare') : t('firstFare')}</span>
                       <span className="mono">
                         <b>${fares[cls]}</b> ({diff >= 0 ? '+' : ''}
                         {diff}%)
@@ -1142,56 +1492,85 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
           )}
         </div>
 
-        {/* Main 2-Column Studio Body (Responsive) */}
+        {/* Main 2-Column Studio Body */}
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: isMobile ? '1fr' : '1.42fr 0.98fr',
+            gridTemplateColumns: isMobile ? '1fr' : '1.5fr 0.9fr',
             gap: 10,
             alignItems: 'start',
           }}
         >
-          {/* LEFT: ALL Player Aircraft & 24-Hour Timetable Designer */}
+          {/* LEFT: Fleet & 24-Hour Precision Timetable Designer */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
               <div style={{ fontSize: 12, fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <Plane size={14} style={{ color: 'var(--accent)' }} />
-                {lang === 'tr'
+                {isTr
                   ? `Filo & 24 Saatlik Çizelge (${sortedFleet.length} Uçak)`
                   : `Fleet & 24h Timetable (${sortedFleet.length} Aircraft)`}
               </div>
-              <span className="tag blue mono">
-                {lang === 'tr' ? `Seçili: ${totalSelectedFreq}x/gün` : `Scheduled: ${totalSelectedFreq}x/day`}
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span className="muted" style={{ fontSize: 9.5, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                  <Moon size={10} /> {isTr ? 'Gece: 22:00–06:00' : 'Night: 22:00–06:00'}
+                </span>
+                <span className="tag blue mono">
+                  {isTr ? `Seçili: ${totalSelectedFreq}x/gün` : `Scheduled: ${totalSelectedFreq}x/day`}
+                </span>
+              </div>
             </div>
 
             {sortedFleet.length === 0 ? (
               <div className="muted small" style={{ padding: 18, textAlign: 'center', background: 'var(--bg-subtle)', borderRadius: 8 }}>
-                {lang === 'tr' ? 'Filonuzda henüz uçak yok.' : 'No aircraft in your fleet yet.'}
+                {isTr ? 'Filonuzda henüz uçak yok.' : 'No aircraft in your fleet yet.'}
               </div>
             ) : (
               sortedFleet.map((item) => {
-                const { ac, tp, compatible, reason, rtH, existingBlocks, keptUsedH, alloc } = item;
+                const {
+                  ac,
+                  tp,
+                  compatible,
+                  reason,
+                  rtH,
+                  existingBlocks,
+                  uniqueExistingRoutes,
+                  colorByRouteId,
+                  activeExistingBlocks,
+                  freeGaps,
+                  validation,
+                  conflictBySlot,
+                  alloc,
+                } = item;
+
                 const familyLabel = formatFamilyName(tp?.familyId, lang);
-                const newUsedH = alloc.freq * rtH;
-                const totalUsedH = keptUsedH + newUsedH;
-                const canAddMore = compatible && rtH > 0 && keptUsedH + (alloc.freq + 1) * rtH <= 23.95 && alloc.freq < 6;
+                const totalUsedH = validation.totalHours;
+                const canAddMore =
+                  compatible &&
+                  rtH > 0 &&
+                  alloc.freq < 6 &&
+                  alloc.freq < validation.maxAdditionalFlights;
                 const isSelected = alloc.freq > 0;
+                const acHasConflict = isSelected && !validation.valid;
                 const seatSummary = tp?.isFreighter
                   ? `${tp.cargoTon ?? 0}t`
                   : `E${ac.cabin.eco} / B${ac.cabin.biz} / F${ac.cabin.first}`;
                 const modelLabel = tp ? tp.name : ac.typeId;
+                const realignNote = realignNotes[ac.id];
 
                 return (
                   <div
                     key={ac.id}
                     style={{
-                      border: `1px solid ${isSelected ? 'var(--accent)' : 'var(--border)'}`,
+                      border: `1.5px solid ${
+                        acHasConflict ? 'var(--red)' : isSelected ? 'var(--accent)' : 'var(--border)'
+                      }`,
                       background: !compatible
                         ? 'var(--bg-subtle)'
-                        : isSelected
-                          ? 'var(--accent-soft)'
-                          : 'var(--bg-card)',
+                        : acHasConflict
+                          ? 'rgba(184, 50, 50, 0.06)'
+                          : isSelected
+                            ? 'var(--accent-soft)'
+                            : 'var(--bg-card)',
                       borderRadius: 8,
                       padding: 9,
                       opacity: compatible ? 1 : 0.72,
@@ -1200,7 +1579,7 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
                       gap: 7,
                     }}
                   >
-                    {/* Aircraft Card Top Row */}
+                    {/* Aircraft Card Header */}
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
                       <div style={{ minWidth: 0, flex: 1 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -1211,16 +1590,24 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
                         </div>
                         <div className="muted mono" style={{ fontSize: 10, marginTop: 2, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                           <span>
-                            {lang === 'tr' ? 'Kullanım:' : 'Util:'} <b>{totalUsedH.toFixed(1)}h / 24h</b>
+                            {isTr ? 'Kullanım:' : 'Util:'}{' '}
+                            <b className={totalUsedH > 24.01 ? 'neg' : undefined}>
+                              {totalUsedH.toFixed(1)}h / 24h
+                            </b>
                           </span>
                           {rtH > 0 && (
                             <span>
-                              {lang === 'tr' ? 'Tur:' : 'RT:'} <b>{lang === 'tr' ? fmtDuration(rtH) : fmtDurationEn(rtH)}</b>
+                              {isTr ? 'Tur:' : 'RT:'} <b>{fmtDuration(rtH, lang)}</b>
+                            </span>
+                          )}
+                          {compatible && rtH > 0 && (
+                            <span>
+                              {isTr ? 'Maks ek:' : 'Max add:'} <b>{Math.min(6, validation.maxAdditionalFlights)}x</b>
                             </span>
                           )}
                           {ac.condition < 85 && (
                             <span className="amber-txt">
-                              {lang === 'tr' ? 'Kondisyon:' : 'Cond:'} {Math.round(ac.condition)}%
+                              {isTr ? 'Kondisyon:' : 'Cond:'} {Math.round(ac.condition)}%
                             </span>
                           )}
                         </div>
@@ -1238,14 +1625,16 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
                             type="button"
                             className="icon-btn"
                             disabled={alloc.freq <= 0}
-                            onClick={() => setAircraftFreq(ac.id, alloc.freq - 1, existingBlocks, rtH)}
+                            onClick={() =>
+                              setAircraftFreq(ac.id, alloc.freq - 1, existingBlocks, rtH, validation.maxAdditionalFlights)
+                            }
                             aria-label="Decrease frequency"
                             style={{ width: 26, height: 26 }}
                           >
                             <Minus size={12} />
                           </button>
                           <span
-                            className={`tag mono ${isSelected ? 'blue' : ''}`}
+                            className={`tag mono ${acHasConflict ? 'low' : isSelected ? 'blue' : ''}`}
                             style={{ minWidth: 36, textAlign: 'center', fontWeight: 800, fontSize: 11.5 }}
                           >
                             {alloc.freq}x
@@ -1254,8 +1643,17 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
                             type="button"
                             className="icon-btn"
                             disabled={!canAddMore}
-                            onClick={() => setAircraftFreq(ac.id, alloc.freq + 1, existingBlocks, rtH)}
+                            onClick={() =>
+                              setAircraftFreq(ac.id, alloc.freq + 1, existingBlocks, rtH, validation.maxAdditionalFlights)
+                            }
                             aria-label="Increase frequency"
+                            title={
+                              !canAddMore
+                                ? isTr
+                                  ? `Boş saatlere en fazla ${Math.min(6, validation.maxAdditionalFlights)}x sığar`
+                                  : `Max ${Math.min(6, validation.maxAdditionalFlights)}x fits in free slots`
+                                : undefined
+                            }
                             style={{ width: 26, height: 26 }}
                           >
                             <Plus size={12} />
@@ -1264,27 +1662,27 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
                       )}
                     </div>
 
-                    {/* Existing Routes with Current Daily Net Profit + Reallocation Toggle */}
-                    {existingBlocks.length > 0 && (
+                    {/* Issue A: Deduplicated Existing Route Chips & Single Kaydır Button Per Route */}
+                    {uniqueExistingRoutes.length > 0 && (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' }}>
-                          {existingBlocks.map((b) => {
-                            const isReplaced = alloc.replaceRouteId === b.routeId;
+                          {uniqueExistingRoutes.map((ur) => {
+                            const isReplaced = alloc.replaceRouteId === ur.routeId;
                             return (
                               <span
-                                key={b.routeId}
-                                className="tag mono"
+                                key={ur.routeId}
+                                className="tag mono tt-route-chip"
                                 style={{
-                                  fontSize: 9.5,
                                   textDecoration: isReplaced ? 'line-through' : 'none',
                                   opacity: isReplaced ? 0.55 : 1,
                                   background: isReplaced ? 'rgba(184,50,50,0.12)' : 'var(--bg-subtle)',
                                 }}
                               >
-                                {b.label} ({b.freq}x) ·{' '}
-                                <b className={b.routeDailyNet >= 0 ? 'pos' : 'neg'}>
-                                  {b.routeDailyNet >= 0 ? '+' : ''}
-                                  {fmtCompactMoney(b.routeDailyNet)}/{lang === 'tr' ? 'g' : 'd'}
+                                <span className="tt-swatch" style={{ background: ur.color }} />
+                                {ur.label} ({ur.totalFreq}x) ·{' '}
+                                <b className={ur.routeDailyNet >= 0 ? 'pos' : 'neg'}>
+                                  {ur.routeDailyNet >= 0 ? '+' : ''}
+                                  {fmtCompactMoney(ur.routeDailyNet)}/{isTr ? 'g' : 'd'}
                                 </b>
                               </span>
                             );
@@ -1299,21 +1697,21 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
                               style={{ fontSize: 9.8, padding: '2px 7px' }}
                               onClick={() => setAircraftReplace(ac.id, undefined, existingBlocks, rtH)}
                             >
-                              {lang === 'tr' ? 'Boş Saatlere Ekle' : 'Keep Existing'}
+                              {isTr ? 'Boş Saatlere Ekle' : 'Keep Existing'}
                             </button>
-                            {existingBlocks.map((b) => (
+                            {uniqueExistingRoutes.map((ur) => (
                               <button
-                                key={`rep-${b.routeId}`}
+                                key={`rep-${ur.routeId}`}
                                 type="button"
-                                className={`chip-btn${alloc.replaceRouteId === b.routeId ? ' active' : ''}`}
+                                className={`chip-btn${alloc.replaceRouteId === ur.routeId ? ' active' : ''}`}
                                 style={{
                                   fontSize: 9.8,
                                   padding: '2px 7px',
-                                  borderColor: alloc.replaceRouteId === b.routeId ? 'var(--amber)' : undefined,
+                                  borderColor: alloc.replaceRouteId === ur.routeId ? 'var(--amber)' : undefined,
                                 }}
-                                onClick={() => setAircraftReplace(ac.id, b.routeId, existingBlocks, rtH)}
+                                onClick={() => setAircraftReplace(ac.id, ur.routeId, existingBlocks, rtH)}
                               >
-                                {lang === 'tr' ? `${b.label}'ten Kaydır` : `Move from ${b.label}`}
+                                {isTr ? `${ur.label}'ten Kaydır` : `Move from ${ur.label}`}
                               </button>
                             ))}
                           </div>
@@ -1321,137 +1719,331 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
                       </div>
                     )}
 
-                    {/* Interactive 24-Hour Timetable Bar (00:00 -> 24:00) */}
+                    {/* Inline auto-realignment status note */}
+                    {realignNote && (
+                      <div className="tt-realign-note">
+                        <Wand2 size={12} style={{ flexShrink: 0 }} />
+                        <span>{realignNote}</span>
+                      </div>
+                    )}
+
+                    {/* Issue C: Full 24-Hour Interactive Timeline with Night Bands, Midnight Wrap & Clickable Free Gaps */}
                     {compatible && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                        <div
-                          style={{
-                            position: 'relative',
-                            height: 24,
-                            background: 'var(--bg-deep)',
-                            border: '1px solid var(--border)',
-                            borderRadius: 4,
-                            overflow: 'hidden',
-                          }}
-                        >
-                          {/* Hour grid lines */}
-                          {[6, 12, 18].map((hh) => (
+                      <div className="tt-timeline-wrap">
+                        <div className="tt-bar">
+                          {/* Subtle night-band shading (00:00–06:00 and 22:00–24:00) */}
+                          <div className="tt-night-band" style={{ left: '0%', width: '25%' }} />
+                          <div className="tt-night-band" style={{ left: `${(22 / 24) * 100}%`, width: `${(2 / 24) * 100}%` }} />
+
+                          {/* 3-hour vertical grid lines */}
+                          {[3, 6, 9, 12, 15, 18, 21].map((hh) => (
                             <div
                               key={hh}
-                              style={{
-                                position: 'absolute',
-                                top: 0,
-                                bottom: 0,
-                                left: `${(hh / 24) * 100}%`,
-                                width: 1,
-                                background: 'var(--border)',
-                                opacity: 0.7,
-                              }}
+                              className={`tt-grid-line${hh === 6 || hh === 12 || hh === 18 ? ' major' : ''}`}
+                              style={{ left: `${(hh / 24) * 100}%` }}
                             />
                           ))}
 
-                          {/* Existing route blocks */}
-                          {existingBlocks.map((b) => {
+                          {/* Clickable Free Gap overlays */}
+                          {freeGaps.flatMap((gap, gIdx) => {
+                            const canFitInGap = rtH > 0 && gap.durationH + 0.01 >= rtH;
+                            const segs = splitBlock24h(gap.startHour, gap.durationH);
+                            return segs.map((seg, sIdx) => {
+                              const leftPct = (seg.start / 24) * 100;
+                              const widthPct = ((seg.end - seg.start) / 24) * 100;
+                              if (widthPct < 0.8) return null;
+                              const title = canFitInGap
+                                ? isTr
+                                  ? `Boşluk: ${fmtClock24(gap.startHour, lang)}–${fmtClock24(gap.startHour + gap.durationH, lang)} (${fmtDuration(gap.durationH, lang)}) · Tıklayıp yerleştir`
+                                  : `Free gap: ${fmtClock24(gap.startHour, lang)}–${fmtClock24(gap.startHour + gap.durationH, lang)} (${fmtDuration(gap.durationH, lang)}) · Click to place`
+                                : isTr
+                                  ? `Dar boşluk: ${fmtDuration(gap.durationH, lang)} (tur için yetersiz)`
+                                  : `Short gap: ${fmtDuration(gap.durationH, lang)} (too short for RT)`;
+                              return (
+                                <button
+                                  key={`gap-${gIdx}-${sIdx}`}
+                                  type="button"
+                                  className={`tt-gap-overlay${canFitInGap ? '' : ' tight'}`}
+                                  style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                                  title={title}
+                                  onClick={(e) => {
+                                    if (!canFitInGap && !activeSlotEdit && conflictBySlot.size === 0) return;
+                                    handleGapClick(
+                                      e,
+                                      ac.id,
+                                      seg.start,
+                                      seg.end,
+                                      activeExistingBlocks,
+                                      alloc,
+                                      rtH,
+                                      conflictBySlot,
+                                      canAddMore,
+                                    );
+                                  }}
+                                />
+                              );
+                            });
+                          })}
+
+                          {/* Existing route blocks (split cleanly across midnight!) */}
+                          {existingBlocks.flatMap((b, bIdx) => {
                             const isReplaced = alloc.replaceRouteId === b.routeId;
-                            const start = Math.max(0, Math.min(23.5, b.startHour));
-                            const dur = Math.max(0.75, Math.min(24 - start, b.endHour - b.startHour));
-                            return (
-                              <div
-                                key={`bar-${b.routeId}`}
-                                title={`${b.label} (${fmtHour(b.startHour)}–${fmtHour(b.endHour)})`}
-                                style={{
-                                  position: 'absolute',
-                                  top: 2,
-                                  bottom: 2,
-                                  left: `${(start / 24) * 100}%`,
-                                  width: `${(dur / 24) * 100}%`,
-                                  background: isReplaced ? 'rgba(184,50,50,0.28)' : 'rgba(100,116,139,0.55)',
-                                  border: isReplaced ? '1px dashed var(--red)' : '1px solid rgba(148,163,184,0.6)',
-                                  borderRadius: 3,
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  fontSize: 8.5,
-                                  fontWeight: 700,
-                                  color: '#fff',
-                                  overflow: 'hidden',
-                                  whiteSpace: 'nowrap',
-                                  padding: '0 2px',
-                                }}
-                              >
-                                {b.label}
-                              </div>
-                            );
+                            const color = colorByRouteId.get(b.routeId) ?? '#475569';
+                            const segs = splitBlock24h(b.startHour, b.durationH);
+                            const tip = `${b.label} · ${fmtClock24(b.startHour, lang)} → ${fmtClock24(b.startHour + b.durationH, lang)}${isReplaced ? (isTr ? ' (Kaydırılacak)' : ' (Replaced)') : ''}`;
+                            return segs.map((seg, sIdx) => {
+                              const leftPct = (seg.start / 24) * 100;
+                              const widthPct = ((seg.end - seg.start) / 24) * 100;
+                              if (widthPct < 0.4) return null;
+                              return (
+                                <div
+                                  key={`ex-${b.routeId}-${bIdx}-${sIdx}`}
+                                  title={tip}
+                                  className={`tt-block ${isReplaced ? 'tt-block-replaced' : 'tt-block-existing'}`}
+                                  style={{
+                                    left: `${leftPct}%`,
+                                    width: `${widthPct}%`,
+                                    background: isReplaced ? undefined : color,
+                                  }}
+                                >
+                                  {widthPct > 8 ? b.label : widthPct > 4 ? b.label.slice(-3) : ''}
+                                </div>
+                              );
+                            });
                           })}
 
-                          {/* Proposed new route blocks */}
-                          {alloc.departureHours.slice(0, alloc.freq).map((depH, sIdx) => {
-                            const dur = Math.max(0.8, rtH || 3);
-                            const startPct = (((depH % 24) + 24) % 24) / 24 * 100;
-                            const widthPct = Math.min(100 - startPct, (dur / 24) * 100);
+                          {/* Proposed new route blocks (split cleanly across midnight!) */}
+                          {alloc.departureHours.slice(0, alloc.freq).flatMap((depH, sIdx) => {
+                            const dur = Math.max(0.5, rtH || 3);
+                            const segs = splitBlock24h(depH, dur);
                             const isEditingThis = activeSlotEdit?.acId === ac.id && activeSlotEdit.slotIdx === sIdx;
-                            return (
-                              <button
-                                key={`prop-${sIdx}`}
-                                type="button"
-                                onClick={() => setActiveSlotEdit(isEditingThis ? null : { acId: ac.id, slotIdx: sIdx })}
-                                title={`${fromCode}↔${toCode} · ${fmtHour(depH)} (${lang === 'tr' ? fmtDuration(dur) : fmtDurationEn(dur)})`}
-                                style={{
-                                  position: 'absolute',
-                                  top: 2,
-                                  bottom: 2,
-                                  left: `${startPct}%`,
-                                  width: `${Math.max(4, widthPct)}%`,
-                                  background: isEditingThis ? 'var(--accent)' : 'var(--green)',
-                                  border: '1px solid rgba(255,255,255,0.65)',
-                                  borderRadius: 3,
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  fontSize: 8.5,
-                                  fontWeight: 800,
-                                  color: '#fff',
-                                  cursor: 'pointer',
-                                  overflow: 'hidden',
-                                  whiteSpace: 'nowrap',
-                                  padding: '0 2px',
-                                }}
-                              >
-                                {fmtHour(depH)}
-                              </button>
-                            );
+                            const conflictWith = conflictBySlot.get(sIdx);
+                            const tip = conflictWith
+                              ? isTr
+                                ? `#${sIdx + 1} ${fromCode}↔${toCode} · ${fmtClock24(depH, lang)} → ${fmtClock24(depH + dur, lang)} (${conflictWith} ile çakışıyor!)`
+                                : `#${sIdx + 1} ${fromCode}↔${toCode} · ${fmtClock24(depH, lang)} → ${fmtClock24(depH + dur, lang)} (Overlaps ${conflictWith}!)`
+                              : `#${sIdx + 1} ${fromCode}↔${toCode} · ${fmtClock24(depH, lang)} → ${fmtClock24(depH + dur, lang)} (${fmtDuration(dur, lang)})`;
+
+                            return segs.map((seg, partIdx) => {
+                              const leftPct = (seg.start / 24) * 100;
+                              const widthPct = ((seg.end - seg.start) / 24) * 100;
+                              if (widthPct < 0.4) return null;
+                              return (
+                                <button
+                                  key={`prop-${sIdx}-${partIdx}`}
+                                  type="button"
+                                  onClick={() => setActiveSlotEdit(isEditingThis ? null : { acId: ac.id, slotIdx: sIdx })}
+                                  title={tip}
+                                  className={`tt-block tt-block-proposed${isEditingThis ? ' active' : ''}${conflictWith ? ' conflict' : ''}`}
+                                  style={{
+                                    left: `${leftPct}%`,
+                                    width: `${Math.max(2, widthPct)}%`,
+                                    background: conflictWith ? 'var(--red)' : isEditingThis ? 'var(--accent)' : 'var(--green)',
+                                  }}
+                                >
+                                  {widthPct > 6.5 ? fmtClock24(depH, lang) : widthPct > 3 ? `#${sIdx + 1}` : ''}
+                                </button>
+                              );
+                            });
                           })}
                         </div>
-                        <div className="muted mono" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 8.5 }}>
-                          <span>00:00</span>
-                          <span>06:00</span>
-                          <span>12:00</span>
-                          <span>18:00</span>
-                          <span>24:00</span>
+
+                        {/* Full 24-Hour Axis (every 3 hours) */}
+                        <div className="tt-axis mono">
+                          {AXIS_HOURS.map((h) => (
+                            <span
+                              key={h}
+                              className={h <= 3 || h === 24 ? 'night-lbl' : undefined}
+                            >
+                              {String(h).padStart(2, '0')}:00
+                            </span>
+                          ))}
                         </div>
 
-                        {/* Clickable Departure-Hour Chips for Scheduled Slots */}
+                        {/* Issue D: Detailed 15-Minute Precision Controls for Each Flight */}
                         {isSelected && (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 2 }}>
-                            {alloc.departureHours.slice(0, alloc.freq).map((depH, sIdx) => (
-                              <div key={`slot-${sIdx}`} style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-                                <span className="muted mono" style={{ fontSize: 9.5, minWidth: 48, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                                  <Clock size={10} />
-                                  #{sIdx + 1}:
-                                </span>
-                                {QUICK_HOUR_CHIPS.map((h) => (
-                                  <button
-                                    key={h}
-                                    type="button"
-                                    className={`chip-btn mono${depH === h ? ' active' : ''}`}
-                                    style={{ fontSize: 9.2, padding: '1px 6px' }}
-                                    onClick={() => setDepartureHourSlot(ac.id, sIdx, h)}
-                                  >
-                                    {fmtHour(h)}
-                                  </button>
-                                ))}
-                              </div>
-                            ))}
+                          <div className="tt-slot-list">
+                            {alloc.departureHours.slice(0, alloc.freq).map((depH, sIdx) => {
+                              const isActive = activeSlotEdit?.acId === ac.id && activeSlotEdit.slotIdx === sIdx;
+                              const conflictWith = conflictBySlot.get(sIdx);
+                              const endH = depH + (rtH || 0);
+                              const startStr = fmtClock24(depH, lang);
+                              const endStr = fmtClock24(endH, lang);
+
+                              // Build occupied array excluding THIS slot so sibling & existing overlaps are accurately checked
+                              const occupied: OccupiedRef[] = [
+                                ...activeExistingBlocks.map((b) => ({
+                                  startHour: b.startHour,
+                                  durationH: b.durationH,
+                                  label: b.label,
+                                })),
+                                ...alloc.departureHours
+                                  .slice(0, alloc.freq)
+                                  .map((h, i) =>
+                                    i === sIdx
+                                      ? null
+                                      : { startHour: h, durationH: rtH || 0.5, label: `#${i + 1}` },
+                                  )
+                                  .filter((x): x is OccupiedRef => x !== null),
+                              ];
+
+                              const prev1h = findDirectedValidSlot(occupied, rtH, depH, -1, -1);
+                              const prev15 = findDirectedValidSlot(occupied, rtH, depH, -0.25, -1);
+                              const next15 = findDirectedValidSlot(occupied, rtH, depH, 0.25, 1);
+                              const next1h = findDirectedValidSlot(occupied, rtH, depH, 1, 1);
+                              const autoFitSlot = findNextNonOverlappingStart(occupied, rtH, depH, 0.25);
+
+                              return (
+                                <div
+                                  key={`slot-${sIdx}`}
+                                  className={`tt-slot-row${conflictWith ? ' conflict' : isActive ? ' active' : ''}`}
+                                >
+                                  <div className="tt-slot-top">
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                      <button
+                                        type="button"
+                                        className="tt-slot-id mono"
+                                        onClick={() => setActiveSlotEdit(isActive ? null : { acId: ac.id, slotIdx: sIdx })}
+                                        title={
+                                          isTr
+                                            ? 'Zaman çubuğundaki boşluğa tıklayarak bu seferi taşıyın'
+                                            : 'Select then click a free gap on the timeline bar to move'
+                                        }
+                                      >
+                                        <Clock size={11} style={{ color: conflictWith ? 'var(--red)' : 'var(--accent)' }} />
+                                        <span>#{sIdx + 1}</span>
+                                        <span className="tag mono" style={{ fontSize: 10, padding: '1px 6px' }}>
+                                          {startStr} → {endStr}
+                                        </span>
+                                      </button>
+                                      {conflictWith && (
+                                        <span className="tt-conflict-badge">
+                                          <AlertTriangle size={10} />
+                                          {isTr
+                                            ? `${conflictWith} ile çakışıyor!`
+                                            : `Overlaps with ${conflictWith}!`}
+                                        </span>
+                                      )}
+                                    </div>
+
+                                    <div className="tt-slot-controls">
+                                      <button
+                                        type="button"
+                                        className="chip-btn mono"
+                                        style={{ padding: '2px 5px', fontSize: 9.5 }}
+                                        disabled={prev1h === null}
+                                        onClick={() => prev1h !== null && setDepartureHourSlot(ac.id, sIdx, prev1h)}
+                                        title={prev1h !== null ? `→ ${fmtClock24(prev1h, lang)}` : undefined}
+                                      >
+                                        -1{isTr ? 'sa' : 'h'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="chip-btn mono"
+                                        style={{ padding: '2px 5px', fontSize: 9.5 }}
+                                        disabled={prev15 === null}
+                                        onClick={() => prev15 !== null && setDepartureHourSlot(ac.id, sIdx, prev15)}
+                                        title={prev15 !== null ? `→ ${fmtClock24(prev15, lang)}` : undefined}
+                                      >
+                                        -15{isTr ? 'dk' : 'm'}
+                                      </button>
+
+                                      <select
+                                        className="tt-slot-select mono"
+                                        value={String(normalizeHour24(depH, 0.25))}
+                                        aria-label={isTr ? `Sefer #${sIdx + 1} kalkış saati` : `Flight #${sIdx + 1} departure time`}
+                                        onChange={(e) => setDepartureHourSlot(ac.id, sIdx, Number(e.target.value))}
+                                      >
+                                        {SLOTS_96.map((slotH) => {
+                                          const isCurrent = Math.abs(slotH - normalizeHour24(depH, 0.25)) < 1e-4;
+                                          const blockedBy = isCurrent ? null : isCollidingWithAny(slotH, rtH, occupied);
+                                          const labelTxt = fmtClock24(slotH, lang);
+                                          return (
+                                            <option key={slotH} value={String(slotH)} disabled={Boolean(blockedBy)}>
+                                              {blockedBy ? `⛔ ${labelTxt} (${blockedBy})` : labelTxt}
+                                            </option>
+                                          );
+                                        })}
+                                      </select>
+
+                                      <button
+                                        type="button"
+                                        className="chip-btn mono"
+                                        style={{ padding: '2px 5px', fontSize: 9.5 }}
+                                        disabled={next15 === null}
+                                        onClick={() => next15 !== null && setDepartureHourSlot(ac.id, sIdx, next15)}
+                                        title={next15 !== null ? `→ ${fmtClock24(next15, lang)}` : undefined}
+                                      >
+                                        +15{isTr ? 'dk' : 'm'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="chip-btn mono"
+                                        style={{ padding: '2px 5px', fontSize: 9.5 }}
+                                        disabled={next1h === null}
+                                        onClick={() => next1h !== null && setDepartureHourSlot(ac.id, sIdx, next1h)}
+                                        title={next1h !== null ? `→ ${fmtClock24(next1h, lang)}` : undefined}
+                                      >
+                                        +1{isTr ? 'sa' : 'h'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="btn xs ghost"
+                                        style={{ padding: '2px 6px', fontSize: 9.4 }}
+                                        disabled={autoFitSlot === null}
+                                        onClick={() => autoFitSlot !== null && setDepartureHourSlot(ac.id, sIdx, autoFitSlot)}
+                                        title={
+                                          autoFitSlot !== null
+                                            ? isTr
+                                              ? `Boşluğa yerleştir: ${fmtClock24(autoFitSlot, lang)}`
+                                              : `Auto-fit to: ${fmtClock24(autoFitSlot, lang)}`
+                                            : isTr
+                                              ? 'Uygun boşluk yok'
+                                              : 'No free gap available'
+                                        }
+                                      >
+                                        <Wand2 size={10} />
+                                        {isTr ? 'Boşluğa Yerleştir' : 'Auto-Fit'}
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  {/* Quick 24h Day & Night Period Buttons */}
+                                  <div className="tt-period-row">
+                                    {PERIOD_PRESETS.map((p) => {
+                                      const isCur = Math.abs(normalizeHour24(depH, 0.25) - p.hour) < 1e-4;
+                                      const blocked = !isCur && Boolean(isCollidingWithAny(p.hour, rtH, occupied));
+                                      return (
+                                        <button
+                                          key={p.hour}
+                                          type="button"
+                                          className={`chip-btn mono${isCur ? ' active' : ''}`}
+                                          disabled={blocked}
+                                          style={{
+                                            fontSize: 9.2,
+                                            padding: '1px 6px',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: 3,
+                                          }}
+                                          title={
+                                            blocked
+                                              ? isTr
+                                                ? 'Bu saat mevcut bir seferle çakışıyor'
+                                                : 'Conflicts with an existing flight'
+                                              : `${isTr ? p.tr : p.en} → ${fmtClock24(p.hour + rtH, lang)}`
+                                          }
+                                          onClick={() => setDepartureHourSlot(ac.id, sIdx, p.hour)}
+                                        >
+                                          {p.night && <Moon size={9} />}
+                                          {isTr ? p.tr : p.en}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              );
+                            })}
                           </div>
                         )}
                       </div>
@@ -1496,7 +2088,7 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
               }}
             >
               <div style={{ fontSize: 10, fontWeight: 800, textTransform: 'uppercase', letterSpacing: 0.4, opacity: 0.85 }}>
-                {lang === 'tr' ? 'Toplam Filo Net Kâr Değişimi' : 'Total Fleet Net Profit Delta'}
+                {isTr ? 'Toplam Filo Net Kâr Değişimi' : 'Total Fleet Net Profit Delta'}
               </div>
               <div
                 className={`mono ${trueNetDelta >= 0 ? 'pos' : 'neg'}`}
@@ -1504,16 +2096,16 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
               >
                 {trueNetDelta >= 0 ? <TrendingUp size={20} /> : <TrendingDown size={20} />}
                 {trueNetDelta >= 0 ? '+' : ''}
-                {fmtCompactMoney(trueNetDelta)}/{lang === 'tr' ? 'gün' : 'day'}
+                {fmtCompactMoney(trueNetDelta)}/{isTr ? 'gün' : 'day'}
               </div>
               <div className="muted" style={{ fontSize: 10 }}>
-                {lang === 'tr'
+                {isTr
                   ? 'Yeni hat kârı + kaydırılan hatların fırsat maliyeti dahil'
                   : 'Includes new route profit + displaced route opportunity cost'}
               </div>
             </div>
 
-            {/* 1. New Route Expected Profit */}
+            {/* New Route Expected Profit */}
             <div
               style={{
                 background: 'var(--bg-card)',
@@ -1526,20 +2118,20 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
               }}
             >
               <div style={{ fontSize: 11, fontWeight: 800, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>{lang === 'tr' ? 'Yeni Hat Beklenen Kârı' : 'New Route Expected Profit'}</span>
-                <span className="tag mono">{totalSelectedFreq}x/{lang === 'tr' ? 'g' : 'd'}</span>
+                <span>{isTr ? 'Yeni Hat Beklenen Kârı' : 'New Route Expected Profit'}</span>
+                <span className="tag mono">{totalSelectedFreq}x/{isTr ? 'g' : 'd'}</span>
               </div>
               <div className="skip-kpi-grid mono" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
                 <div className="kpi">
-                  <span className="lbl">{lang === 'tr' ? 'Gelir' : 'Revenue'}</span>
+                  <span className="lbl">{isTr ? 'Gelir' : 'Revenue'}</span>
                   <b>{fmtCompactMoney(previewData?.routeExpectedRev ?? 0)}</b>
                 </div>
                 <div className="kpi">
-                  <span className="lbl">{lang === 'tr' ? 'Maliyet' : 'Cost'}</span>
+                  <span className="lbl">{isTr ? 'Maliyet' : 'Cost'}</span>
                   <b>{fmtCompactMoney(previewData?.routeExpectedCost ?? 0)}</b>
                 </div>
                 <div className="kpi">
-                  <span className="lbl">{lang === 'tr' ? 'Doluluk %' : 'Load Factor'}</span>
+                  <span className="lbl">{isTr ? 'Doluluk %' : 'Load Factor'}</span>
                   <b>
                     {Math.round(previewData?.expectedLfPct ?? 0)}%{' '}
                     <small className="muted">
@@ -1548,7 +2140,7 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
                   </b>
                 </div>
                 <div className="kpi">
-                  <span className="lbl">{lang === 'tr' ? 'Günlük Net' : 'Daily Net'}</span>
+                  <span className="lbl">{isTr ? 'Günlük Net' : 'Daily Net'}</span>
                   <b className={routeNet >= 0 ? 'pos' : 'neg'}>
                     {routeNet >= 0 ? '+' : ''}
                     {fmtCompactMoney(routeNet)}
@@ -1557,7 +2149,7 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
               </div>
             </div>
 
-            {/* 2. Opportunity Cost (Displaced Routes) */}
+            {/* Displaced Route Impact */}
             <div
               style={{
                 background: 'var(--bg-card)',
@@ -1570,11 +2162,11 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
               }}
             >
               <div style={{ fontSize: 11, fontWeight: 800, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>{lang === 'tr' ? 'Kaydırılan Hat Etkisi' : 'Displaced Route Impact'}</span>
+                <span>{isTr ? 'Kaydırılan Hat Etkisi' : 'Displaced Route Impact'}</span>
                 <b className={`mono ${displacedDelta < 0 ? 'neg' : 'pos'}`}>
                   {displacedDelta === 0
                     ? '$0'
-                    : `${displacedDelta >= 0 ? '+' : ''}${fmtCompactMoney(displacedDelta)}/${lang === 'tr' ? 'g' : 'd'}`}
+                    : `${displacedDelta >= 0 ? '+' : ''}${fmtCompactMoney(displacedDelta)}/${isTr ? 'g' : 'd'}`}
                 </b>
               </div>
               {previewData?.displacedRoutes && previewData.displacedRoutes.length > 0 ? (
@@ -1586,21 +2178,21 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
                     </span>
                     <b className={d.netDelta >= 0 ? 'pos' : 'neg'}>
                       {d.netDelta >= 0 ? '+' : ''}
-                      {fmtCompactMoney(d.netDelta)}/{lang === 'tr' ? 'g' : 'd'}
+                      {fmtCompactMoney(d.netDelta)}/{isTr ? 'g' : 'd'}
                     </b>
                   </div>
                 ))
               ) : (
                 <div className="muted small" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 10.5 }}>
                   <CheckCircle2 size={12} className="pos" />
-                  {lang === 'tr'
+                  {isTr
                     ? 'Boş saatler kullanılıyor — mevcut hatlarda kayıp yok ($0).'
                     : 'Using idle hours — zero opportunity cost ($0).'}
                 </div>
               )}
             </div>
 
-            {/* 3. Dynamic SVG Profit & Load Factor vs Frequency Chart */}
+            {/* Dynamic SVG Frequency Curve */}
             <div
               style={{
                 background: 'var(--bg-card)',
@@ -1614,7 +2206,7 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
             >
               <div style={{ fontSize: 11, fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                 <Sparkles size={12} style={{ color: 'var(--accent)' }} />
-                {lang === 'tr' ? 'Frekansa Göre Kâr & Doluluk Eğrisi (1x–6x)' : 'Profit & Load Factor vs Frequency (1x–6x)'}
+                {isTr ? 'Frekansa Göre Kâr & Doluluk Eğrisi (1x–6x)' : 'Profit & Load Factor vs Frequency (1x–6x)'}
               </div>
               <FrequencyProfitChart
                 curve={previewData?.frequencyCurve ?? []}
@@ -1625,7 +2217,7 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
 
             {effectiveDemand && (
               <div className="muted mono" style={{ fontSize: 10, textAlign: 'right' }}>
-                {lang === 'tr' ? 'Önerilen Fiyat:' : 'Ref Fares:'} E {fmtMoney(effectiveRef.eco)} · B {fmtMoney(effectiveRef.biz)} · F {fmtMoney(effectiveRef.first)}
+                {isTr ? 'Önerilen Fiyat:' : 'Ref Fares:'} E {fmtMoney(effectiveRef.eco)} · B {fmtMoney(effectiveRef.biz)} · F {fmtMoney(effectiveRef.first)}
               </div>
             )}
           </div>
@@ -1634,14 +2226,18 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
 
       {/* Footer */}
       <div className="modal-foot" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginTop: 0 }}>
-        <span className="muted small">
-          {totalSelectedFreq === 0
-            ? lang === 'tr'
-              ? 'Not: Uçak seçmeden de hattı açıp daha sonra atama yapabilirsiniz.'
-              : 'Note: You can also open the corridor now and assign aircraft later.'
-            : lang === 'tr'
-              ? `${totalSelectedFreq} günlük frekans ile tek adımda kaydedilecek.`
-              : `Will commit atomically with ${totalSelectedFreq} daily frequencies.`}
+        <span className={hasAnyConflict ? 'neg small' : 'muted small'} style={{ fontWeight: hasAnyConflict ? 700 : 400 }}>
+          {hasAnyConflict
+            ? isTr
+              ? 'Kaydetmek için çakışan kırmızı seferleri boş saatlere taşıyın veya azaltın.'
+              : 'Move conflicting red flights to free slots or reduce frequency to save.'
+            : totalSelectedFreq === 0
+              ? isTr
+                ? 'Not: Uçak seçmeden de hattı açıp daha sonra atama yapabilirsiniz.'
+                : 'Note: You can also open the corridor now and assign aircraft later.'
+              : isTr
+                ? `${totalSelectedFreq} günlük frekans ile tek adımda kaydedilecek.`
+                : `Will commit atomically with ${totalSelectedFreq} daily frequencies.`}
         </span>
         <div className="row-gap">
           <button type="button" className="btn ghost" onClick={onClose}>
@@ -1650,12 +2246,12 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
           <button
             type="button"
             className="btn primary"
-            disabled={!fromCode || !toCode || fromCode === toCode}
+            disabled={!fromCode || !toCode || fromCode === toCode || hasAnyConflict}
             onClick={handleCommit}
           >
             {isEditMode
-              ? lang === 'tr' ? 'Zaman Çizelgesini Kaydet' : 'Save Timetable'
-              : lang === 'tr' ? 'Rota Aç & Filoyu Ata' : 'Open Route & Assign Fleet'}
+              ? isTr ? 'Zaman Çizelgesini Kaydet' : 'Save Timetable'
+              : isTr ? 'Rota Aç & Filoyu Ata' : 'Open Route & Assign Fleet'}
           </button>
         </div>
       </div>

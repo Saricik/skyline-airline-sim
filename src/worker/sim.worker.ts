@@ -35,6 +35,7 @@ import {
   type FidsRow,
   type FidsScope,
   type SimSpeed,
+  type SkipWeekSummary,
   type StructuredNewsPayload,
   type WorkerActionResult,
   type WorkerCommand,
@@ -54,6 +55,8 @@ let lastClockEmitAt = 0;
 let lastRivalEmitAt = 0;
 let rivalTrafficCap = 600;
 let rivalTrafficEnabled = true;
+let skipCancelRequested = false;
+let skipRunning = false;
 let flightScratch = new Float32Array(FLIGHT_BUFFER_STRIDE * 64);
 let rivalScratch = new Float32Array(RIVAL_FLIGHT_BUFFER_STRIDE * 800);
 
@@ -968,41 +971,166 @@ async function handleCommand(cmd: WorkerCommand): Promise<void> {
       break;
     }
 
+    case 'CANCEL_SKIP_WEEKS': {
+      skipCancelRequested = true;
+      break;
+    }
+
     case 'SKIP_WEEKS': {
       if (!assertHasState(cmd)) return;
+      if (skipRunning) return;
       stopLoop();
+      skipRunning = true;
+      skipCancelRequested = false;
+
       const total = Math.max(1, Math.min(52, Math.floor(cmd.weeks || 1)));
       const pauseOnCrisis = cmd.pauseOnCrisis ?? true;
-      engine.skipWeeks(total, pauseOnCrisis, (completed, totalWeeks, summary) => {
-        const crisisHit = !!summary.crisisHit;
-        const done = completed >= totalWeeks || crisisHit;
+      const accumulated: SkipWeekSummary[] = [];
+      let actionOk = true;
+      let actionReason: string | undefined;
+
+      const makeCurrentWeekSummary = (crisisHit: boolean): SkipWeekSummary => {
+        const s = engine.state!;
+        return {
+          week: s.clock.week,
+          rev: 0,
+          cost: 0,
+          profit: 0,
+          pax: 0,
+          avgLF: 0,
+          otp: 100,
+          cash: Math.round(s.airline.cash),
+          macroIndex: s.macro ? Math.round(s.macro.demandIndex * 100) / 100 : 1.0,
+          rank: engine.getGlobalRank(),
+          events: [],
+          crisisHit,
+        };
+      };
+
+      try {
+        // Active crisis trap: never silently advance 1 day and close modal!
+        if (pauseOnCrisis && engine.state!.activeCrisis) {
+          actionOk = false;
+          actionReason = 'activeCrisis';
+          postEvent({
+            type: 'SKIP_PROGRESS',
+            requestId: reqId,
+            progress: {
+              completedWeeks: 0,
+              totalWeeks: total,
+              currentWeek: engine.state!.clock.week,
+              done: true,
+              crisisHit: true,
+              blockedByExistingCrisis: true,
+              weeks: [],
+              lastWeekSummary: makeCurrentWeekSummary(true),
+            },
+          });
+          return;
+        }
+
+        for (let i = 0; i < total; i++) {
+          if (skipCancelRequested) break;
+          const sum = engine.simulateOneWeek(pauseOnCrisis);
+          if (!sum) break;
+          const crisisHit = !!sum.crisisHit;
+          const entry: SkipWeekSummary = {
+            ...sum,
+            crisisHit,
+            events: (sum.events || []) as StructuredNewsPayload[],
+          };
+          accumulated.push(entry);
+          const isDone = i + 1 >= total || crisisHit || skipCancelRequested;
+          postEvent({
+            type: 'SKIP_PROGRESS',
+            requestId: reqId,
+            progress: {
+              completedWeeks: accumulated.length,
+              totalWeeks: total,
+              currentWeek: entry.week,
+              done: isDone,
+              crisisHit,
+              ...(skipCancelRequested && !crisisHit ? { cancelled: true } : {}),
+              weeks: accumulated.slice(),
+              lastWeekSummary: entry,
+            },
+          });
+          if (crisisHit || skipCancelRequested) break;
+          if (i + 1 < total) {
+            await new Promise<void>((resolve) => setTimeout(resolve, 0));
+            if (skipCancelRequested) {
+              postEvent({
+                type: 'SKIP_PROGRESS',
+                requestId: reqId,
+                progress: {
+                  completedWeeks: accumulated.length,
+                  totalWeeks: total,
+                  currentWeek: entry.week,
+                  done: true,
+                  crisisHit: false,
+                  cancelled: true,
+                  weeks: accumulated.slice(),
+                  lastWeekSummary: entry,
+                },
+              });
+              break;
+            }
+          }
+        }
+
+        if (skipCancelRequested && accumulated.length === 0) {
+          postEvent({
+            type: 'SKIP_PROGRESS',
+            requestId: reqId,
+            progress: {
+              completedWeeks: 0,
+              totalWeeks: total,
+              currentWeek: engine.state!.clock.week,
+              done: true,
+              crisisHit: false,
+              cancelled: true,
+              weeks: [],
+              lastWeekSummary: makeCurrentWeekSummary(false),
+            },
+          });
+        }
+      } catch (err) {
+        actionOk = false;
+        actionReason = err instanceof Error ? err.message : 'skipFailed';
+        postError(
+          'SKIP_WEEKS_ERROR',
+          err instanceof Error ? err.message : 'Skip weeks simulation error',
+          cmd.type,
+          reqId
+        );
+        const last = accumulated[accumulated.length - 1] ?? makeCurrentWeekSummary(false);
         postEvent({
           type: 'SKIP_PROGRESS',
           requestId: reqId,
           progress: {
-            completedWeeks: completed,
-            totalWeeks,
-            currentWeek: summary.week,
-            done,
-            crisisHit,
-            lastWeekSummary: {
-              ...summary,
-              crisisHit,
-              events: (summary.events || []) as StructuredNewsPayload[],
-            },
+            completedWeeks: accumulated.length,
+            totalWeeks: total,
+            currentWeek: last.week,
+            done: true,
+            crisisHit: false,
+            cancelled: true,
+            weeks: accumulated.slice(),
+            lastWeekSummary: last,
           },
         });
-      });
-
-      emitStateSnapshot(reqId, { ok: true });
-      emitClockTick();
-      emitFlightBuffer();
-      const env = engine.exportEnvelope();
-      if (env) {
-        autosave.schedule(env);
-        await autosave.flush();
+      } finally {
+        skipRunning = false;
+        skipCancelRequested = false;
+        emitStateSnapshot(reqId, actionReason ? { ok: actionOk, reason: actionReason } : { ok: actionOk });
+        emitClockTick();
+        emitFlightBuffer();
+        const env = engine.exportEnvelope();
+        if (env) {
+          autosave.schedule(env);
+          await autosave.flush();
+        }
+        syncLoopState();
       }
-      syncLoopState();
       break;
     }
 
