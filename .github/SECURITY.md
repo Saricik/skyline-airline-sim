@@ -11,7 +11,7 @@ SkyLine is built and deployed continuously from the `main` branch via GitHub Act
 
 ## Security Model
 
-SkyLine is a **100% client-side static web application and offline PWA** (compiled TypeScript, React 19, Web Worker simulation core, MapLibre GL JS + `deck.gl`):
+SkyLine is a **100% client-side static web application and offline PWA** (compiled TypeScript, React 19, Web Worker simulation core, native MapLibre GL JS v5):
 
 - There is **no backend server**, user authentication system, remote database, or telemetry/analytics pipeline.
 - Career saves, multi-year financial ledgers, and user-imported mod packs are stored locally in the player's browser via **IndexedDB** (`skyline_idb`, `skyline_mods`) with one-time migration from legacy `localStorage` (`skyline_airline_sim_v3`).
@@ -20,7 +20,7 @@ SkyLine is a **100% client-side static web application and offline PWA** (compil
 Areas where security issues could still occur include:
 
 - **Unsafe deserialization, prototype pollution, or malformed payload handling** when importing portable `.skyline.gz` saves (`src/sim/persistence.ts`), migrating legacy `localStorage` saves, or validating user-supplied JSON Mod Packs and Cabin Presets (`src/mods/modLoader.ts`).
-- **SVG / HTML injection (DOM XSS)** via untrusted airline names, custom mod strings, or livery labels rendered in procedural SVG generators (`src/art/aircraftArt.ts`) or React UI components (`src/ui/`).
+- **SVG / HTML injection (DOM XSS)** via untrusted airline names, custom mod strings, or livery labels rendered in procedural SVG generators (`src/art/aircraftArt.ts`, `src/art/airlineLogos.tsx`) or React UI components (`src/ui/`).
 - **Third-party dependency vulnerabilities** in `package.json` / `package-lock.json` or **CI/CD supply-chain risks** in `.github/workflows/deploy-pages.yml`.
 - **Insecure external URLs or Service Worker cache handling** in `index.html`, `src/map/mapStyles.ts`, or `vite.config.ts`.
 

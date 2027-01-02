@@ -7,8 +7,8 @@
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#c5d7e7",
-  "theme_color": "#1d4f91",
+  "background_color": "#0d1627",
+  "theme_color": "#0d1627",
   "categories": ["games", "simulation", "strategy"],
   "icons": [
     {
@@ -34,12 +34,6 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
-    },
-    {
-      "src": "./icons/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
     }
   ]
 }

@@ -260,16 +260,41 @@ export const StartupWizard: React.FC = () => {
         overflowY: 'auto',
       }}
     >
-      <div className="wizard-top-switches" style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap' }}>
-        <button
-          type="button"
-          className="btn xs ghost"
-          onClick={handleRandomGlobal}
-          title={isTr ? 'Rastgele uluslararası havayolu oluştur' : 'Generate random global starter airline'}
-        >
-          <Dices size={13} />
-          {isTr ? 'Rastgele Global' : 'Random Global'}
-        </button>
+      <div className="wizard-top-switches" style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '3px 8px 3px 4px',
+              borderRadius: 8,
+              background: 'var(--bg-subtle)',
+              border: '1px solid var(--border-subtle)',
+              fontWeight: 700,
+              fontSize: 12,
+              letterSpacing: '0.02em',
+            }}
+          >
+            <img
+              src={`${import.meta.env.BASE_URL}icons/icon-192.png`}
+              alt="SkyLine"
+              width={20}
+              height={20}
+              style={{ borderRadius: 5, display: 'block' }}
+            />
+            <span>SkyLine</span>
+          </div>
+          <button
+            type="button"
+            className="btn xs ghost"
+            onClick={handleRandomGlobal}
+            title={isTr ? 'Rastgele uluslararası havayolu oluştur' : 'Generate random global starter airline'}
+          >
+            <Dices size={13} />
+            {isTr ? 'Rastgele Global' : 'Random Global'}
+          </button>
+        </div>
 
         <div style={{ display: 'flex', gap: 8 }}>
           <div className="seg-switch">

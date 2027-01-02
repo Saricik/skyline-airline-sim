@@ -22,10 +22,10 @@ body:
     attributes:
       label: Area
       options:
-        - Route Network, Catchment & 3D Globe Map
-        - Aircraft Catalog, Cabins & Cargo
-        - Operations, Slots, Crew & MRO
-        - Living World AI, Alliances & Contracts
+        - Route Network, 24h Timetable & 3D Globe Map
+        - Aircraft Catalog, Cabins, Emblems & Cargo
+        - Operations, Slots, Curfews, Crew & MRO
+        - Living World AI, Subsidiaries, Crisis Playbook & Alliances
         - Historical Eras & JSON Mod Packs
         - UI / Mobile UX & Themes
         - Localization (EN / TR)

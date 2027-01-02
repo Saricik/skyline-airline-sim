@@ -15,7 +15,7 @@ By participating in this project, you agree to abide by our [Code of Conduct](CO
 
 ## Local Development Setup
 
-SkyLine is a **100% static client-side web app** built with **TypeScript, React 19, Vite 6, MapLibre GL v5, deck.gl, Web Workers, and PWA Service Worker** — no backend server or API keys required.
+SkyLine is a **100% static client-side web app** built with **TypeScript, React 19, Vite 6, native MapLibre GL v5, Web Workers, and PWA Service Worker** — no backend server or API keys required.
 
 ```bash
 git clone https://github.com/Saricik/skyline-airline-sim.git
@@ -31,16 +31,16 @@ Open the local URL printed by Vite in your browser. Offline play is supported vi
 | Path | Responsibility |
 | :--- | :--- |
 | `src/data/` | Static datasets (5,233 airports, lazy Natural Earth GeoJSON, 209 aircraft, 53 engines, 3-tier ecosystem seeder, HSR/slot metadata, historical eras) |
-| `src/sim/` | Pure TypeScript simulation kernels, O(1) `SimIndexes`, economics, physics, rotations, MRO, accounting, alliances, contracts, cargo, airspace & IndexedDB persistence |
+| `src/sim/` | Pure TypeScript simulation kernels, O(1) `SimIndexes`, economics, 24h timetable engine, slots/station investments/curfews, crisis policies, autonomous subsidiaries, rotations, MRO, accounting, alliances, contracts, cargo, airspace & IndexedDB persistence |
 | `src/worker/` | Dedicated module Web Worker (`sim.worker.ts`), strict protocol (`protocol.ts`), and typed client wrapper (`workerClient.ts`) |
-| `src/map/` | MapLibre GL v5 (2D Atlas ↔ 3D Globe), deck.gl GPU layers, Mobile Auto-LOD, and two-tap touch route drawing |
+| `src/map/` | Native MapLibre GL v5 renderer (2D Atlas ↔ 3D Globe, `nativeLayers.ts`), Mobile Auto-LOD, and two-tap touch route drawing |
 | `src/store/` | Zustand store (`useSimStore.ts`) with isolated clock slice and non-reactive flight buffer registries |
-| `src/ui/` | React HUD, Command Palette, Crisis Inbox, inspectors, SVG charts, virtualized drawers, and deep modals |
-| `src/art/` | Parameterized SVG aircraft profiles & multi-class/double-deck/freighter seatmaps |
+| `src/ui/` | React HUD, Command Palette, inspectors, SVG charts, virtualized drawers, and deep modals (`StartupWizard`, `RouteCreationModal`, `AirlineDossierModal`, `AirportFidsModal`, `SkipWeeksModal`, etc.) |
+| `src/art/` | Parameterized SVG aircraft profiles, seatmaps (`aircraftArt.ts`) & 20 vector airline emblems (`airlineLogos.tsx`) |
 | `src/audio/` | Procedural Web Audio SFX & opt-in ambience engine |
-| `src/i18n/` | Full `EN \| TR` localization dictionary & formatters |
+| `src/i18n/` | Full `EN \| TR` localization dictionary (877 keys/lang) & formatters |
 | `src/mods/` | Runtime-validated JSON Mod Pack & Cabin Preset loader |
-| `tests/` | Vitest architecture, data parity, simulation parity, telemetry, persistence, Phase 2 & Phase 3 test suites |
+| `tests/` | 12 Vitest suites (84 tests) covering architecture, data/sim parity, telemetry, persistence, timetable, Phase 2–5 mechanics & playtest regressions |
 
 ## Contribution Guidelines
 
