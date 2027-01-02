@@ -73,6 +73,7 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
   const sendCommand = useSimStore((s) => s.sendCommand);
   const requestMapFocus = useSimStore((s) => s.requestMapFocus);
   const trackFlight = useSimStore((s) => s.trackFlight);
+  const openModal = useSimStore((s) => s.openModal);
 
   const hubCode = gameState?.airline.hubCode ?? 'IST';
   const defaultAirport = (payload?.airportCode as string) || selectedAirportCode || hubCode;
@@ -321,11 +322,40 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
     overscan: 10,
   });
 
+  const rivalByKey = useMemo(() => {
+    const byIata = new Map<string, string>();
+    const byName = new Map<string, string>();
+    for (const rv of gameState?.rivals ?? []) {
+      if (rv.iata) byIata.set(rv.iata.toUpperCase(), rv.id);
+      if (rv.name) byName.set(rv.name.toLowerCase(), rv.id);
+    }
+    return { byIata, byName };
+  }, [gameState?.rivals]);
+
+  const findRivalIdForRow = (r: DisplayFidsRow): string | null => {
+    if (r.isPlayer) return null;
+    if (r.carrierName) {
+      const byNm = rivalByKey.byName.get(r.carrierName.toLowerCase());
+      if (byNm) return byNm;
+    }
+    if (r.carrierIata) {
+      const byIa = rivalByKey.byIata.get(r.carrierIata.toUpperCase());
+      if (byIa) return byIa;
+    }
+    return null;
+  };
+
   const handleRowClick = (r: DisplayFidsRow) => {
-    if (!r.isPlayer || r.flightIndex === null) return;
-    trackFlight(r.callsign, r.flightIndex);
-    requestMapFocus({ flightIndex: r.flightIndex });
-    onClose();
+    if (r.isPlayer && r.flightIndex !== null) {
+      trackFlight(r.callsign, r.flightIndex);
+      requestMapFocus({ flightIndex: r.flightIndex });
+      onClose();
+      return;
+    }
+    const rivalId = findRivalIdForRow(r);
+    if (rivalId) {
+      openModal('airlineDossier', { rivalId });
+    }
   };
 
   const hubList = useMemo(() => Array.from(playerHubs), [playerHubs]);
@@ -582,6 +612,8 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
                 {rowVirtualizer.getVirtualItems().map((vi) => {
                   const r = rows[vi.index];
                   const canTrack = r.isPlayer && r.flightIndex !== null;
+                  const canOpenDossier = !r.isPlayer && Boolean(findRivalIdForRow(r));
+                  const isClickable = canTrack || canOpenDossier;
                   const statusLbl =
                     lang === 'tr'
                       ? r.displayStatus === 'BOARDING'
@@ -596,7 +628,14 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
                     <div
                       key={r.uid}
                       onClick={() => handleRowClick(r)}
-                      className={`fids-row${canTrack ? ' live' : ''}`}
+                      title={
+                        canOpenDossier
+                          ? lang === 'tr'
+                            ? `${r.carrierName || r.carrierIata} dosyasını aç`
+                            : `Open ${r.carrierName || r.carrierIata} dossier`
+                          : undefined
+                      }
+                      className={`fids-row${isClickable ? ' live' : ''}`}
                       style={{
                         position: 'absolute',
                         top: 0,
@@ -616,7 +655,7 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
                             ? 'var(--bg-card)'
                             : 'var(--bg-panel)',
                         fontSize: 11,
-                        cursor: canTrack ? 'pointer' : 'default',
+                        cursor: isClickable ? 'pointer' : 'default',
                       }}
                     >
                       <span className="mono muted" style={{ fontWeight: 700, fontSize: 10.5 }}>
@@ -700,8 +739,8 @@ export function AirportFidsModal({ payload, onClose }: AirportFidsModalProps) {
       <div className="modal-foot" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
         <span className="muted small">
           {lang === 'tr'
-            ? 'Canlı havayolu uçuşlarına tıklayarak haritada takip edebilirsiniz.'
-            : 'Click any live player flight row to track it on the map.'}
+            ? 'Kendi uçuşlarınıza tıklayarak haritada takip edin; rakip satırlara tıklayarak havayolu dosyasını açın.'
+            : 'Click player flights to track on map; click rival carrier rows to open Airline Dossier.'}
         </span>
         <button type="button" className="btn primary" onClick={onClose}>
           {t('close')}

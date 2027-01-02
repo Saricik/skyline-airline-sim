@@ -25,36 +25,7 @@ export {
   type OfflineCountriesFeatureCollection,
 } from './mapStyles';
 export {
-  buildRouteArcLayers,
-  type RouteArcDatum,
-  type RouteArcLayerOptions,
-} from './layers/RouteArcLayer';
-export {
-  buildAirportLayers,
-  type AirportFilterId,
-  type AirportLayerOptions,
-} from './layers/AirportLayer';
-export {
-  buildLiveFlightLayer,
-  type LiveFlightBufferView,
-  type LiveFlightLayerOptions,
-} from './layers/LiveFlightLayer';
-export {
-  buildRivalTrafficLayer,
-  type RivalFlightBufferView,
-  type RivalTrafficLayerOptions,
-} from './layers/RivalTrafficLayer';
-export {
-  buildCatchmentLayers,
-  type CatchmentLayerOptions,
-} from './layers/CatchmentLayer';
-export {
   DEFAULT_AIRSPACE_ZONES,
-  buildAirspaceLayers,
-  type AirspaceLayerOptions,
+  type AirportFilterId,
   type AirspaceZone,
-} from './layers/AirspaceLayer';
-export {
-  buildOverlayLayers,
-  type OverlayLayerOptions,
-} from './layers/OverlayLayers';
+} from './nativeLayers';

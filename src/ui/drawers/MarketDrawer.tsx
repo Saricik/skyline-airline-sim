@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Award, CalendarDays, Clock, Info, Mountain, Plane, RefreshCw, Search } from 'lucide-react';
+import { Award, CalendarDays, Clock, GitCompareArrows, Info, Mountain, Plane, RefreshCw, Search, X } from 'lucide-react';
 import {
   AIRCRAFT_MAP,
   AIRCRAFT_TYPES,
@@ -17,6 +17,7 @@ import {
   computeDryLeaseMonthly,
   computeLeaseBuyoutQuote,
 } from '../../sim/accounting';
+import { getAircraftNoiseClass, type AircraftNoiseClass } from '../../sim/curfew';
 import { computeOemStanding, computeTakeoffPerformance } from '../../sim/performance';
 import type { AircraftTypeRef, AirportRef, DryLeaseTermMonths, EngineSpecRef } from '../../sim/types';
 import { fmtCompactMoney, fmtNum } from '../../i18n/i18n';
@@ -26,6 +27,12 @@ import { useSimStore, useT } from '../../store/useSimStore';
 type MarketTab = 'lease' | 'wet' | 'used' | 'new';
 type MarketCat = 'all' | 'regional' | 'narrow' | 'wide' | 'cargo' | 'stol' | 'classic';
 type MarketMfr = 'all' | 'Airbus' | 'Boeing' | 'Embraer' | 'ATR' | 'other';
+
+function noiseBadgeMeta(cls: AircraftNoiseClass, isTr: boolean): { label: string; tag: string } {
+  if (cls === 'quiet_nextgen') return { label: isTr ? 'Sessiz' : 'Quiet', tag: 'green' };
+  if (cls === 'noisy_classic') return { label: isTr ? 'Gürültülü' : 'Noisy', tag: 'low' };
+  return { label: isTr ? 'Standart' : 'Standard', tag: 'blue' };
+}
 
 function estimateLeadDays(tp: AircraftType, bonusPct = 0): [number, number] {
   const raw: [number, number] =
@@ -55,6 +62,7 @@ MemoMarketProfile.displayName = 'MemoMarketProfile';
  * - EIS production window badges & OEM Relationship Standing volume-discount banner
  * - Selectable Dry Lease Terms (6 / 12 / 24 / 48 mo) + Lease Buyout & Renewal actions
  * - Takeoff Runway / Hot-and-High Point-of-Decision badges for selected/hub airport
+ * - Side-by-side comparison tray for up to 3 pinned aircraft models
  */
 export const MarketDrawer: React.FC = () => {
   const t = useT();
@@ -71,6 +79,7 @@ export const MarketDrawer: React.FC = () => {
   const renewLease = useSimStore((s) => s.renewLease);
   const updateMapState = useSimStore((s) => s.updateMapState);
   const requestMapFocus = useSimStore((s) => s.requestMapFocus);
+  const toast = useSimStore((s) => s.toast);
 
   const [marketTab, setMarketTab] = useState<MarketTab>('lease');
   const [cat, setCat] = useState<MarketCat>('all');
@@ -81,6 +90,28 @@ export const MarketDrawer: React.FC = () => {
   const [leaseTerm, setLeaseTerm] = useState<DryLeaseTermMonths>(24);
   const [engineChoice, setEngineChoice] = useState<Record<string, string>>({});
   const [qtyChoice, setQtyChoice] = useState<Record<string, number>>({});
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+
+  const toggleCompare = (typeId: string) => {
+    setCompareIds((prev) => {
+      if (prev.includes(typeId)) return prev.filter((id) => id !== typeId);
+      if (prev.length >= 3) {
+        toast(
+          isTr
+            ? 'En fazla 3 uçak modeli karşılaştırılabilir.'
+            : 'You can compare up to 3 aircraft models.',
+          'warn',
+        );
+        return prev;
+      }
+      return [...prev, typeId];
+    });
+  };
+
+  const compareModels = useMemo(
+    () => compareIds.map((id) => AIRCRAFT_MAP[id]).filter((x): x is AircraftType => Boolean(x)),
+    [compareIds],
+  );
 
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -402,6 +433,173 @@ export const MarketDrawer: React.FC = () => {
         </div>
       </div>
 
+      {/* Side-by-side aircraft comparison table (up to 3 pinned models) */}
+      {compareModels.length > 0 && (
+        <div className="card" style={{ padding: '6px 7px', gap: 4, flexShrink: 0, maxWidth: '100%', overflow: 'hidden' }}>
+          <div className="card-head" style={{ alignItems: 'center' }}>
+            <div className="card-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 10.5 }}>
+              <GitCompareArrows size={12} />
+              <span>
+                {isTr
+                  ? `Uçak Karşılaştırma (${compareModels.length}/3)`
+                  : `Aircraft Compare (${compareModels.length}/3)`}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn xs ghost"
+              onClick={() => setCompareIds([])}
+            >
+              {isTr ? 'Temizle' : 'Clear'}
+            </button>
+          </div>
+          <div style={{ overflowX: 'auto', maxWidth: '100%' }}>
+            <table
+              className="wk-table mono"
+              style={{ fontSize: 9.2, width: '100%', tableLayout: 'fixed', borderCollapse: 'collapse' }}
+            >
+              <colgroup>
+                <col style={{ width: compareModels.length === 3 ? '24%' : '28%' }} />
+                {compareModels.map((cm) => (
+                  <col
+                    key={`col-${cm.id}`}
+                    style={{
+                      width: `${Math.floor((compareModels.length === 3 ? 76 : 72) / Math.max(1, compareModels.length))}%`,
+                    }}
+                  />
+                ))}
+              </colgroup>
+              <thead>
+                <tr>
+                  <th style={{ textAlign: 'left', padding: '3px 3px', fontSize: 8.6 }}>
+                    {isTr ? 'Özellik' : 'Metric'}
+                  </th>
+                  {compareModels.map((cm) => {
+                    const shortName = cm.name.replace(
+                      /^(Airbus|Boeing|Embraer|Bombardier|McDonnell Douglas|De Havilland|ATR|Comac|Sukhoi|Mitsubishi)\s+/i,
+                      '',
+                    );
+                    return (
+                      <th key={cm.id} style={{ textAlign: 'right', padding: '3px 3px', verticalAlign: 'middle' }}>
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'flex-end',
+                            gap: 2,
+                            minWidth: 0,
+                          }}
+                        >
+                          <span
+                            title={cm.name}
+                            style={{
+                              fontWeight: 800,
+                              fontSize: 8.8,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                              minWidth: 0,
+                            }}
+                          >
+                            {shortName}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => toggleCompare(cm.id)}
+                            aria-label={isTr ? `${cm.name} kaldır` : `Remove ${cm.name}`}
+                            title={isTr ? 'Kaldır' : 'Remove'}
+                            style={{
+                              border: 'none',
+                              background: 'transparent',
+                              color: 'var(--text-muted)',
+                              cursor: 'pointer',
+                              padding: 1,
+                              display: 'inline-flex',
+                              flexShrink: 0,
+                            }}
+                          >
+                            <X size={10} />
+                          </button>
+                        </div>
+                      </th>
+                    );
+                  })}
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td style={{ textAlign: 'left', padding: '3px 3px' }}>{isTr ? 'Menzil' : 'Range'}</td>
+                  {compareModels.map((cm) => (
+                    <td key={cm.id} style={{ textAlign: 'right', padding: '3px 3px', whiteSpace: 'nowrap' }}>
+                      {fmtNum(cm.rangeKm)}
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <td style={{ textAlign: 'left', padding: '3px 3px' }}>{isTr ? 'Pist (m)' : 'Rwy (m)'}</td>
+                  {compareModels.map((cm) => (
+                    <td key={cm.id} style={{ textAlign: 'right', padding: '3px 3px', whiteSpace: 'nowrap' }}>
+                      {cm.minRunwayM}m
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <td style={{ textAlign: 'left', padding: '3px 3px' }}>{isTr ? 'Koltuk' : 'Seats'}</td>
+                  {compareModels.map((cm) => (
+                    <td key={cm.id} style={{ textAlign: 'right', padding: '3px 3px', whiteSpace: 'nowrap' }}>
+                      {cm.isFreighter ? `${cm.cargoTon}t` : cm.maxSeats}
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <td style={{ textAlign: 'left', padding: '3px 3px' }}>{isTr ? 'Yakıt/K' : 'L/seat'}</td>
+                  {compareModels.map((cm) => {
+                    const perUnit = cm.isFreighter
+                      ? cm.fuelBurnPerKm / Math.max(1, cm.cargoTon || 1)
+                      : cm.fuelBurnPerKm / Math.max(1, cm.maxSeats || 1);
+                    return (
+                      <td key={cm.id} style={{ textAlign: 'right', padding: '3px 3px', whiteSpace: 'nowrap' }}>
+                        {perUnit.toFixed(3)}
+                      </td>
+                    );
+                  })}
+                </tr>
+                <tr>
+                  <td style={{ textAlign: 'left', padding: '3px 3px' }}>{isTr ? 'Fiyat/Kira' : 'Buy/Lease'}</td>
+                  {compareModels.map((cm) => (
+                    <td key={cm.id} style={{ textAlign: 'right', padding: '3px 3px', lineHeight: 1.15 }}>
+                      <div>{fmtCompactMoney(cm.listPrice)}</div>
+                      <div className="muted" style={{ fontSize: 8.2 }}>{fmtCompactMoney(cm.monthlyLease)}</div>
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <td style={{ textAlign: 'left', padding: '3px 3px' }}>EIS</td>
+                  {compareModels.map((cm) => (
+                    <td key={cm.id} style={{ textAlign: 'right', padding: '3px 3px', whiteSpace: 'nowrap', fontSize: 8.4 }}>
+                      {cm.inProductionFrom}–{cm.inProductionTo ?? (isTr ? '→' : '→')}
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <td style={{ textAlign: 'left', padding: '3px 3px' }}>{isTr ? 'Gürültü' : 'Noise'}</td>
+                  {compareModels.map((cm) => {
+                    const nm = noiseBadgeMeta(getAircraftNoiseClass(cm), isTr);
+                    return (
+                      <td key={cm.id} style={{ textAlign: 'right', padding: '3px 3px' }}>
+                        <span className={`tag ${nm.tag}`} style={{ fontSize: 8, padding: '0 3px' }}>
+                          {nm.label}
+                        </span>
+                      </td>
+                    );
+                  })}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* Virtualized catalog list */}
       {itemCount === 0 ? (
         <div className="empty-state">{t('noMarketMatches')}</div>
@@ -446,9 +644,17 @@ export const MarketDrawer: React.FC = () => {
                         </div>
                       </div>
                       <MemoMarketProfile typeId={tp.id} theme={theme} />
-                      <div className="card-foot">
+                      <div className="card-foot" style={{ flexWrap: 'wrap', gap: 5 }}>
                         <button type="button" className="btn xs ghost" onClick={() => handlePreviewRange(tp)}>
                           {t('previewRange')}
+                        </button>
+                        <button
+                          type="button"
+                          className={`btn xs ${compareIds.includes(tp.id) ? 'primary' : 'ghost'}`}
+                          onClick={() => toggleCompare(tp.id)}
+                        >
+                          <GitCompareArrows size={11} />
+                          <span>{compareIds.includes(tp.id) ? (isTr ? '✓ Karşılaştır' : '✓ Pinned') : (isTr ? '+ Karşılaştır' : '+ Compare')}</span>
                         </button>
                         <button type="button" className="btn xs ok ml-auto" onClick={() => buyUsed(u.id)}>
                           {t('buyNow')}
@@ -508,6 +714,9 @@ export const MarketDrawer: React.FC = () => {
                   ? `${tp.inProductionFrom}–${isTr ? 'günümüz' : 'present'}`
                   : `${tp.inProductionFrom}–${tp.inProductionTo}`;
 
+              const isPinned = compareIds.includes(tp.id);
+              const noiseMeta = noiseBadgeMeta(getAircraftNoiseClass(tp), isTr);
+
               return (
                 <div
                   key={tp.id}
@@ -533,6 +742,9 @@ export const MarketDrawer: React.FC = () => {
                             <span className="tag mono">{tp.cabinLayout.layoutLabel}</span>
                           )}
                           {tp.minRunwayM < 1200 && <span className="tag green">STOL</span>}
+                          <span className={`tag ${noiseMeta.tag}`} title={t('nightCurfew')}>
+                            {noiseMeta.label}
+                          </span>
                           {!inProd && (
                             <span className="tag low" title={`EIS ${prodLabel}`}>
                               EIS {prodLabel}
@@ -661,9 +873,17 @@ export const MarketDrawer: React.FC = () => {
                       </>
                     )}
 
-                    <div className="card-foot">
+                    <div className="card-foot" style={{ flexWrap: 'wrap', gap: 5 }}>
                       <button type="button" className="btn xs ghost" onClick={() => handlePreviewRange(tp)}>
                         {t('previewRange')}
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn xs ${isPinned ? 'primary' : 'ghost'}`}
+                        onClick={() => toggleCompare(tp.id)}
+                      >
+                        <GitCompareArrows size={11} />
+                        <span>{isPinned ? (isTr ? '✓ Karşılaştır' : '✓ Pinned') : (isTr ? '+ Karşılaştır' : '+ Compare')}</span>
                       </button>
                       <div className="ml-auto row-gap">
                         {marketTab === 'wet' &&

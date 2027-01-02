@@ -4,9 +4,9 @@
  * - TopCommandBar (HUD)
  * - Workspace: MapViewport (MapLibre GL + deck.gl), NavBar (Rail / Mobile Bottom Bar),
  *   DrawerContainer (Desktop side drawer / Mobile 3-snap bottom sheet),
- *   AirportInspector, FlightInspector, CrisisInbox, QuickStart banner
+ *   AirportInspector, FlightInspector, QuickStart banner
  * - NewsTicker
- * - ModalHost (isolated from CrisisInbox!)
+ * - ModalHost
  * - CommandPalette & GlobalHotkeys
  * - Toast notification stack
  */
@@ -20,7 +20,6 @@ import { CommandPalette, GlobalHotkeys } from './hud/CommandPalette';
 import { NavBar } from './hud/NavBar';
 import { NewsTicker } from './hud/NewsTicker';
 import { TopCommandBar } from './hud/TopCommandBar';
-import { CrisisInbox } from './inbox/CrisisInbox';
 import { AirportInspector } from './inspectors/AirportInspector';
 import { FlightInspector } from './inspectors/FlightInspector';
 import { ModalHost } from './modals/ModalHost';
@@ -130,7 +129,6 @@ export const App: React.FC = () => {
             <NavBar />
             <DrawerContainer />
             <QuickStartBanner />
-            <CrisisInbox />
             <AirportInspector />
             <FlightInspector />
           </>

@@ -24,14 +24,16 @@ export const NewsTicker: React.FC = React.memo(() => {
     for (const [k, v] of Object.entries(rawParams)) {
       params[k] = typeof v === 'boolean' ? String(v) : v;
     }
-    if (latest.key === 'milestoneUnlocked') {
-      if (!params.name && typeof rawParams.milestoneKey === 'string') {
-        const msName = t(rawParams.milestoneKey);
-        params.name = msName === rawParams.milestoneKey ? rawParams.milestoneKey : msName;
+    if (typeof rawParams.milestoneKey === 'string' && rawParams.milestoneKey) {
+      const msName = t(rawParams.milestoneKey);
+      if (msName !== rawParams.milestoneKey) {
+        params.name = msName;
+      } else if (!params.name) {
+        params.name = rawParams.milestoneKey;
       }
-      if (typeof rawParams.reward === 'number') {
-        params.reward = fmtCompactMoney(rawParams.reward);
-      }
+    }
+    if (latest.key === 'milestoneUnlocked' && typeof rawParams.reward === 'number') {
+      params.reward = fmtCompactMoney(rawParams.reward);
     }
     if (latest.key) {
       const translated = t(latest.key, params);

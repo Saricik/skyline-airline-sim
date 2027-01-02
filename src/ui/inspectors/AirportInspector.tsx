@@ -1,24 +1,33 @@
 /**
- * Upgraded Phase 2 Airport Inspector card:
+ * Upgraded Phase 5 Airport Inspector card:
  * - Calls `requestAirportInspection(code)` to load real Tier-1/2/3 ecosystem data
- * - Resident Hub & Visiting Airlines with market-share bars (zero fake baselineDeps!)
- * - Contact-Gate vs. Remote-Stand occupancy strip & congestion bar
- * - IATA Slot Level badge (`L1 / L2 / L3`)
- * - Terminal Co-Investment button (+4 Contact Gates)
- * - Embedded 24-Hour `HubBankHistogram`
- * - HSR corridor badges & Live Multi-Carrier FIDS button
- * - Top O&D market pairs & Open Route quick actions
+ * - Level-3 Peak Slot Availability & Secondary Slot Market price display + quick purchase
+ * - Contact Gate (Körük) vs. Remote Stand (Açık Park / Otobüs) occupancy bar & bump alert
+ * - Night Noise Curfew (23:00–05:30) badge when regulated
+ * - Station Infrastructure Investments (`checkIn`, `gse`, `cargoFacility`, `dedicatedGate`)
+ *   alongside `VIP Lounge` with 2-step confirmation & real benefit pills
+ * - Every resident/visiting airline row clickable to open `AirlineDossierModal`
+ * - Embedded 24-Hour `HubBankHistogram`, HSR corridors, Live FIDS & Top O&D markets
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Building2, PlaneTakeoff, TrainFront, Tv, X } from 'lucide-react';
+import { Building2, Moon, PlaneTakeoff, TrainFront, Tv, X } from 'lucide-react';
 import { AIRPORT_MAP, TOP_HUBS } from '../../data/worldData';
 import { getBaseDemand } from '../../sim/demand';
 import { pairKey } from '../../sim/indexes';
+import {
+  STATION_INVESTMENT_CATALOG,
+  createDefaultStationInvestment,
+  getMaxDedicatedGates,
+  getStationInvestmentQuote,
+  type StationInvestmentKind,
+} from '../../sim/stationInvestments';
 import type { AirportRef } from '../../sim/types';
 import { useSimStore, useT } from '../../store/useSimStore';
 import { fmtCompactMoney, fmtNum } from '../../i18n/i18n';
 import { HubBankHistogram } from '../charts/HubBankHistogram';
+
+type ConfirmKey = 'lounge' | StationInvestmentKind | 'secondarySlot' | null;
 
 export const AirportInspector: React.FC = () => {
   const code = useSimStore((s) => s.selectedAirportCode);
@@ -28,19 +37,22 @@ export const AirportInspector: React.FC = () => {
   const inspectionSlice = useSimStore((s) => s.airportInspection);
   const selectAirport = useSimStore((s) => s.selectAirport);
   const upgradeStation = useSimStore((s) => s.upgradeStation);
+  const upgradeStationInvestment = useSimStore((s) => s.upgradeStationInvestment);
   const coinvestTerminal = useSimStore((s) => s.coinvestTerminal);
+  const leaseSlots = useSimStore((s) => s.leaseSlots);
   const openModal = useSimStore((s) => s.openModal);
   const requestFids = useSimStore((s) => s.requestFids);
   const requestAirportInspection = useSimStore((s) => s.requestAirportInspection);
+  const requestAirlineDossier = useSimStore((s) => s.requestAirlineDossier);
   const lang = useSimStore((s) => s.lang);
   const t = useT();
   const isTr = lang === 'tr';
 
-  const [confirmLounge, setConfirmLounge] = useState(false);
+  const [confirmKey, setConfirmKey] = useState<ConfirmKey>(null);
 
-  // Reset lounge confirmation when switching airports
+  // Reset confirmation states when switching airports
   useEffect(() => {
-    setConfirmLounge(false);
+    setConfirmKey(null);
   }, [code]);
 
   const ap = code ? AIRPORT_MAP[code] : undefined;
@@ -121,7 +133,7 @@ export const AirportInspector: React.FC = () => {
     }
     fallbackCarriers.sort((a, b) => b.dailyDeps - a.dailyDeps);
 
-    // Top 5 O&D markets from this airport
+    // Top 4 O&D markets from this airport
     const topMarkets: Array<{ code: string; city: string; demand: number; served: boolean }> = [];
     const seen = new Set<string>([code]);
     const airportsRecord = AIRPORT_MAP as unknown as Record<string, AirportRef>;
@@ -155,23 +167,54 @@ export const AirportInspector: React.FC = () => {
     };
   }, [code, ap, gameState, stationsByCode, routesByPair]);
 
-  if (!code || !ap || !localData) return null;
+  if (!code || !ap || !localData || !gameState) return null;
 
   const slotLevel = inspection?.slotLevel ?? (ap.trafficTier === 3 ? 3 : ap.trafficTier === 2 ? 2 : 1);
   const carriers = inspection?.residentCarriers ?? localData.fallbackCarriers;
   const totalDailyDeps = inspection?.dailyDeps ?? localData.fallbackTotalDeps;
-  const contactGatesTotal = inspection?.contactGatesTotal ?? (ap.contactGates || 0);
-  const contactGatesUsed = inspection?.contactGatesUsed ?? 0;
+  const gateBreakdown = inspection?.gateBreakdown;
+  const contactGatesTotal = gateBreakdown?.contactGatesTotal ?? inspection?.contactGatesTotal ?? (ap.contactGates || 0);
+  const contactGatesUsed = gateBreakdown?.contactGatesUsed ?? inspection?.contactGatesUsed ?? 0;
   const extraPlayerGates = inspection?.extraPlayerGates ?? 0;
-  const remoteStandsTotal = inspection?.remoteStandsTotal ?? (ap.remoteStands || 4);
+  const remoteStandsTotal = gateBreakdown?.remoteStandsTotal ?? inspection?.remoteStandsTotal ?? (ap.remoteStands || 4);
   const congestionPct = inspection?.slotCongestionPct ?? Math.min(100, Math.round((totalDailyDeps / Math.max(1, ap.slotCap || 60)) * 100));
-  const gateOccPct = inspection?.gateOccupancyPct ?? 0;
+  const gateOccPct = gateBreakdown?.contactOccupancyPct ?? inspection?.gateOccupancyPct ?? 0;
   const hasMroHangar = inspection?.hasMroHangar ?? false;
   const hsrRoutes = inspection?.hsrRoutes ?? [];
+  const curfewInfo = inspection?.curfewInfo;
+  const hasCurfew = Boolean(curfewInfo?.hasCurfew || ap.curfew);
+
+  // Peak hour slot scarcity & secondary market price
+  const hourlyAvail = inspection?.hourlySlotAvailability ?? [];
+  const peakCandidates = hourlyAvail
+    .map((item, hour) => ({ ...item, hour }))
+    .filter((x) => x.isPeakHour);
+  peakCandidates.sort(
+    (a, b) => a.freePoolRemaining - b.freePoolRemaining || b.secondaryPriceUsd - a.secondaryPriceUsd,
+  );
+  const peakEntry = peakCandidates[0] ?? null;
+
+  const peakTotalFree = peakCandidates.reduce((acc, x) => acc + x.freePoolRemaining, 0);
+
+  // Station investments (prefer worker inspection payload, fallback to gameState)
+  const rawInv =
+    inspection?.stationInvestments ??
+    gameState.stationInvestments?.[code] ??
+    createDefaultStationInvestment(code);
+  const stationInv = {
+    airportCode: code,
+    checkInTier: rawInv.checkInTier,
+    gseTier: rawInv.gseTier,
+    cargoFacilityTier: rawInv.cargoFacilityTier,
+    dedicatedGates: rawInv.dedicatedGates,
+  };
+  const airportRef = ap as unknown as AirportRef;
+  const maxDedGates = getMaxDedicatedGates(airportRef);
 
   const tierCls = ap.trafficTier === 3 ? 'high' : ap.trafficTier === 2 ? 'mid' : 'low-traf';
   const tierLbl = t(ap.trafficTier === 3 ? 'trafficHigh' : ap.trafficTier === 2 ? 'trafficMid' : 'trafficLow');
   const congFillCls = congestionPct >= 80 ? 'low' : congestionPct >= 50 ? 'mid' : 'good';
+  const gateFillCls = gateOccPct >= 90 ? 'low' : gateOccPct >= 70 ? 'mid' : 'good';
   const slotBadgeCls = slotLevel === 3 ? 'low' : slotLevel === 2 ? 'amber' : 'green';
   const slotLbl =
     slotLevel === 3
@@ -181,7 +224,7 @@ export const AirportInspector: React.FC = () => {
         : 'IATA L1 OPEN';
 
   const coInvestCost = Math.round(
-    (ap.trafficTier === 3 ? 3_800_000 : ap.trafficTier === 2 ? 2_200_000 : 1_200_000),
+    ap.trafficTier === 3 ? 3_800_000 : ap.trafficTier === 2 ? 2_200_000 : 1_200_000,
   );
 
   const openBuilder = (from: string, to?: string) => {
@@ -193,13 +236,79 @@ export const AirportInspector: React.FC = () => {
     openModal('fids', { airportCode: code, scope: 'airport' });
   };
 
+  const handleOpenDossier = (rivalId: string, isPlayer: boolean) => {
+    if (isPlayer) return;
+    requestAirlineDossier(rivalId);
+    openModal('airlineDossier', { rivalId });
+  };
+
   const loungeCost = localData.loungeTier === 0 ? 1_200_000 : 2_100_000;
+
+  const investmentRows: Array<{
+    kind: StationInvestmentKind;
+    title: string;
+    levelLabel: string;
+    benefitPill: string;
+  }> = [
+    {
+      kind: 'checkIn',
+      title: isTr ? 'Self Check-In' : 'Self Check-In',
+      levelLabel: `T${stationInv.checkInTier}/2`,
+      benefitPill:
+        stationInv.checkInTier >= 2
+          ? isTr ? '-14% İşlem · -4dk · +0.24★' : '-14% Fee · -4m · +0.24★'
+          : stationInv.checkInTier === 1
+            ? isTr ? 'Sıradaki: -14% İşlem · -4dk' : 'Next: -14% Fee · -4m'
+            : isTr ? '-6% İşlem · -2dk · +0.10★' : '-6% Fee · -2m · +0.10★',
+    },
+    {
+      kind: 'gse',
+      title: isTr ? 'Hızlı GSE / De-Icing' : 'Fast GSE / De-Icing',
+      levelLabel: `T${stationInv.gseTier}/2`,
+      benefitPill:
+        stationInv.gseTier >= 2
+          ? isTr ? '-8dk · -28% Hava · -12% Ücret' : '-8m · -28% Weather · -12% Fee'
+          : stationInv.gseTier === 1
+            ? isTr ? 'Sıradaki: -8dk · -28% Hava' : 'Next: -8m · -28% Weather'
+            : isTr ? '-4dk · -10% Hava · -5% Ücret' : '-4m · -10% Weather · -5% Fee',
+    },
+    {
+      kind: 'cargoFacility',
+      title: isTr ? 'Kargo & Soğuk Zincir' : 'Cargo & Cold-Chain',
+      levelLabel: `T${stationInv.cargoFacilityTier}/2`,
+      benefitPill:
+        stationInv.cargoFacilityTier >= 2
+          ? isTr ? '+40% Kargo · -22% Ücret' : '+40% Cargo · -22% Fee'
+          : stationInv.cargoFacilityTier === 1
+            ? isTr ? 'Sıradaki: +40% Kargo · -22%' : 'Next: +40% Cargo · -22%'
+            : isTr ? '+18% Kargo · -10% Ücret' : '+18% Cargo · -10% Fee',
+    },
+    {
+      kind: 'dedicatedGate',
+      title: isTr ? 'Özel Körük Tahsisi' : 'Dedicated Contact Gate',
+      levelLabel: `${stationInv.dedicatedGates}/${maxDedGates}`,
+      benefitPill:
+        isTr ? 'Açık parkı önler · +0.02★/körük' : 'Prevents remote bump · +0.02★',
+    },
+  ];
+
+  // Unused import guard for catalog labels if needed for tooltips
+  const getInvTooltip = (kind: StationInvestmentKind) => {
+    if (kind === 'dedicatedGate') {
+      return isTr
+        ? 'Yoğun saatlerde körük (contact gate) garantisi sağlar.'
+        : 'Guarantees contact-gate access during peak hours.';
+    }
+    const nextIdx = Math.min(2, stationInv[`${kind}Tier`] + 1);
+    const spec = STATION_INVESTMENT_CATALOG[kind][nextIdx];
+    return isTr ? spec.labelTr : spec.labelEn;
+  };
 
   return (
     <section
       className="airport-card bottom-sheet"
       aria-label={`${code} ${ap.city}`}
-      style={{ height: 'auto', width: 344, maxHeight: 'calc(100dvh - 110px)', overflowY: 'auto' }}
+      style={{ height: 'auto', width: 356, maxHeight: 'calc(100dvh - 110px)', overflowY: 'auto' }}
     >
       <div
         className="ac-head"
@@ -228,7 +337,19 @@ export const AirportInspector: React.FC = () => {
               <span className="tag amber mono">STOL {ap.runwayM}m</span>
             )}
             {hasMroHangar && <span className="tag green">MRO</span>}
-            {ap.curfew && <span className="tag amber">{t('curfewBadge')}</span>}
+            {hasCurfew && (
+              <span
+                className="tag amber mono"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                title={
+                  isTr
+                    ? curfewInfo?.labelTr ?? 'Gece Gürültü Kısıtı (23:00–05:30)'
+                    : curfewInfo?.labelEn ?? 'Night Noise Curfew (23:00–05:30)'
+                }
+              >
+                <Moon size={9} /> 23:00–05:30
+              </span>
+            )}
           </div>
           <div className="sub">
             {t('runway')}: <b className="mono">{ap.runwayM}m</b> · {ap.name}
@@ -246,8 +367,8 @@ export const AirportInspector: React.FC = () => {
         </button>
       </div>
 
-      {/* Slot Congestion & Gate Occupancy Strip */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+      {/* Slot Congestion, Level-3 Peak Market & Contact vs. Remote Gate Bar */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
         <div className="lf-row small">
           <span className="muted">{t('congestion')}</span>
           <span className="mono">
@@ -257,6 +378,95 @@ export const AirportInspector: React.FC = () => {
         <div className="bar-track">
           <div className={`bar-fill ${congFillCls}`} style={{ width: `${congestionPct}%` }} />
         </div>
+
+        {/* Contact Gate vs. Remote Stand Occupancy Bar */}
+        <div className="lf-row small" style={{ marginTop: 2 }}>
+          <span className="muted">
+            {isTr ? 'Körük / Açık Park' : 'Contact Gate / Remote'}
+          </span>
+          <span className="mono">
+            <b>{contactGatesTotal === 0 ? (isTr ? 'Sadece Açık' : 'Remote Only') : `${contactGatesUsed}/${contactGatesTotal} (${gateOccPct}%)`}</b>
+            {extraPlayerGates > 0 ? ` +${extraPlayerGates}` : ''}
+          </span>
+        </div>
+        {contactGatesTotal > 0 && (
+          <div className="bar-track" style={{ height: 5 }}>
+            <div className={`bar-fill ${gateFillCls}`} style={{ width: `${Math.min(100, gateOccPct)}%` }} />
+          </div>
+        )}
+        {gateBreakdown?.bumpToRemoteActive && (
+          <div className="warn-strip" style={{ fontSize: 9.8, padding: '3px 6px' }}>
+            {isTr
+              ? `Yoğunluk >90%: Açık Park / Otobüs (+${gateBreakdown.remoteTurnDeltaMin}dk · ${gateBreakdown.remoteSatDelta}★ · ${fmtCompactMoney(gateBreakdown.remoteFeeDeltaUsd)})`
+              : `>90% full: Remote Stand / Bus (+${gateBreakdown.remoteTurnDeltaMin}m · ${gateBreakdown.remoteSatDelta}★ · ${fmtCompactMoney(gateBreakdown.remoteFeeDeltaUsd)})`}
+          </div>
+        )}
+
+        {/* Level-3 Peak Slot Availability & Secondary Market */}
+        {peakEntry && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 6,
+              padding: '4px 6px',
+              borderRadius: 4,
+              background: 'var(--bg-subtle)',
+              border: '1px solid var(--border)',
+              fontSize: 10.2,
+            }}
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+              <span style={{ fontWeight: 600 }}>
+                {slotLevel === 3
+                  ? isTr ? 'L3 Pik Slot Havuzu' : 'L3 Peak Slot Pool'
+                  : isTr ? 'Pik Saat Slot' : 'Peak Hour Slots'}
+              </span>
+              <span className="mono muted" style={{ fontSize: 9.5 }}>
+                {isTr ? `Boş: ${peakTotalFree}` : `Free: ${peakTotalFree}`} ·{' '}
+                {peakEntry.freePoolRemaining > 0
+                  ? isTr
+                    ? `Havuz ${fmtCompactMoney(peakEntry.poolLeasePriceUsd)}`
+                    : `Pool ${fmtCompactMoney(peakEntry.poolLeasePriceUsd)}`
+                  : isTr
+                    ? `İkincil ${fmtCompactMoney(peakEntry.secondaryPriceUsd)}`
+                    : `2nd Mkt ${fmtCompactMoney(peakEntry.secondaryPriceUsd)}`}
+              </span>
+            </div>
+            {localData.served && (
+              confirmKey === 'secondarySlot' ? (
+                <button
+                  type="button"
+                  className="btn xs warn"
+                  onClick={() => {
+                    leaseSlots(code, peakEntry.hour, 1, peakEntry.freePoolRemaining <= 0);
+                    setConfirmKey(null);
+                  }}
+                  onBlur={() => setConfirmKey(null)}
+                >
+                  {isTr ? 'Onayla?' : 'Confirm?'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn xs ghost"
+                  onClick={() => setConfirmKey('secondarySlot')}
+                  title={
+                    peakEntry.freePoolRemaining > 0
+                      ? isTr ? `${String(peakEntry.hour).padStart(2, '0')}:00 havuz slotu kirala` : `Lease ${String(peakEntry.hour).padStart(2, '0')}:00 pool slot`
+                      : isTr ? `${String(peakEntry.hour).padStart(2, '0')}:00 ikincil piyasadan satın al` : `Buy ${String(peakEntry.hour).padStart(2, '0')}:00 secondary slot`
+                  }
+                >
+                  {peakEntry.freePoolRemaining > 0
+                    ? `+1 ${String(peakEntry.hour).padStart(2, '0')}:00`
+                    : `${isTr ? '2. El' : '2nd'} ${fmtCompactMoney(peakEntry.secondaryPriceUsd)}`}
+                </button>
+              )
+            )}
+          </div>
+        )}
+
         <div className="ap-infra-grid mono">
           <div>
             <span>{t('carriersLbl')}</span>
@@ -265,9 +475,7 @@ export const AirportInspector: React.FC = () => {
           <div>
             <span>{t('gatesLbl')}</span>
             <b>
-              {contactGatesTotal === 0
-                ? '0'
-                : `${contactGatesUsed}/${contactGatesTotal} (${gateOccPct}%)`}
+              {contactGatesTotal === 0 ? '0' : `${contactGatesUsed}/${contactGatesTotal}`}
               {extraPlayerGates > 0 ? ` +${extraPlayerGates}` : ''}
             </b>
           </div>
@@ -295,11 +503,14 @@ export const AirportInspector: React.FC = () => {
         />
       )}
 
-      {/* Operating Airlines with Market-Share Bars */}
+      {/* Operating Airlines — EVERY row clickable for AirlineDossierModal */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
         <div className="lf-row small">
           <span className="muted" style={{ fontSize: 9.6, fontWeight: 700, textTransform: 'uppercase' }}>
             {isTr ? 'Hizmet Veren Havayolları & Pay' : 'Resident & Visiting Airlines'} ({carriers.length})
+          </span>
+          <span className="muted" style={{ fontSize: 9.2 }}>
+            {isTr ? 'Detay için tıkla' : 'Click for dossier'}
           </span>
         </div>
         {carriers.length === 0 ? (
@@ -307,46 +518,67 @@ export const AirportInspector: React.FC = () => {
             {isTr ? 'Aktif düzenli sefer yok' : 'No scheduled carriers yet'}
           </div>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 3, maxHeight: 112, overflowY: 'auto' }}>
-            {carriers.slice(0, 8).map((c) => (
-              <div
-                key={c.id}
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 2,
-                  padding: '3px 5px',
-                  borderRadius: 3,
-                  background: c.isPlayer ? 'var(--accent-soft)' : 'var(--bg-subtle)',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 10.6 }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
-                    <i style={{ width: 7, height: 7, borderRadius: 2, background: c.color, flexShrink: 0 }} />
-                    <b className="mono">{c.iata}</b>
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 132 }}>
-                      {c.name}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 3, maxHeight: 138, overflowY: 'auto' }}>
+            {carriers.map((c) => {
+              const clickable = !c.isPlayer;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  disabled={!clickable}
+                  onClick={() => handleOpenDossier(c.id, c.isPlayer)}
+                  title={
+                    clickable
+                      ? isTr
+                        ? `${c.name} dosya istihbaratını aç`
+                        : `Open ${c.name} intelligence dossier`
+                      : undefined
+                  }
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 2,
+                    padding: '4px 6px',
+                    borderRadius: 3,
+                    border: 'none',
+                    textAlign: 'left',
+                    width: '100%',
+                    color: 'inherit',
+                    cursor: clickable ? 'pointer' : 'default',
+                    background: c.isPlayer ? 'var(--accent-soft)' : 'var(--bg-subtle)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 10.6 }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
+                      <i style={{ width: 7, height: 7, borderRadius: 2, background: c.color, flexShrink: 0 }} />
+                      <b className="mono">{c.iata}</b>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 134 }}>
+                        {c.name}
+                      </span>
+                      <span className="tag mono" style={{ fontSize: 8.4, padding: '0 3px' }}>
+                        {(c as { isCargoOnly?: boolean }).isCargoOnly ||
+                        (c.isPlayer && gameState.airline.businessModel === 'cargo')
+                          ? 'C'
+                          : `T${c.tier}`}
+                      </span>
                     </span>
-                    <span className="tag mono" style={{ fontSize: 8.4, padding: '0 3px' }}>
-                      T{c.tier}
+                    <span className="mono" style={{ flexShrink: 0 }}>
+                      {c.dailyDeps}/d · <b>{c.sharePct}%</b>
                     </span>
-                  </span>
-                  <span className="mono" style={{ flexShrink: 0 }}>
-                    {c.dailyDeps}/d · <b>{c.sharePct}%</b>
-                  </span>
-                </div>
-                <div className="bar-track" style={{ height: 3 }}>
-                  <div
-                    style={{
-                      width: `${Math.min(100, c.sharePct)}%`,
-                      height: '100%',
-                      background: c.color,
-                      borderRadius: 2,
-                    }}
-                  />
-                </div>
-              </div>
-            ))}
+                  </div>
+                  <div className="bar-track" style={{ height: 3 }}>
+                    <div
+                      style={{
+                        width: `${Math.min(100, c.sharePct)}%`,
+                        height: '100%',
+                        background: c.color,
+                        borderRadius: 2,
+                      }}
+                    />
+                  </div>
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
@@ -365,20 +597,136 @@ export const AirportInspector: React.FC = () => {
         </div>
       )}
 
-      {/* Gate Mode & Terminal Co-Investment (when served) */}
+      {/* Station Infrastructure Investments (Self Check-In, GSE, Cargo, Dedicated Gate + VIP Lounge) */}
       {localData.served && (
-        <div className="ap-gate-box">
+        <div className="ap-gate-box" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
           <div className="lf-row small">
-            <span>{t('gatesLbl')}</span>
-            <span className="mono">
-              {contactGatesTotal === 0
-                ? t('gateNoJetbridge')
-                : localData.leasedGate
-                  ? `${t('gateContact')} ✓`
-                  : fmtCompactMoney(localData.gateLeaseCost)}
+            <span style={{ fontWeight: 700, fontSize: 10, textTransform: 'uppercase' }}>
+              {isTr ? 'İstasyon Altyapı Yatırımları' : 'Station Infrastructure Investments'}
             </span>
           </div>
-          <div className="seg-switch compact full">
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {investmentRows.map((row) => {
+              const quote = getStationInvestmentQuote(airportRef, stationInv, row.kind);
+              const isConfirming = confirmKey === row.kind;
+              return (
+                <div
+                  key={row.kind}
+                  title={getInvTooltip(row.kind)}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 6,
+                    padding: '4px 6px',
+                    borderRadius: 4,
+                    background: 'var(--bg-panel, var(--surface))',
+                    border: '1px solid var(--border)',
+                  }}
+                >
+                  <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10.6 }}>
+                      <b>{row.title}</b>
+                      <span className="tag mono" style={{ fontSize: 8.6, padding: '0 4px' }}>
+                        {row.levelLabel}
+                      </span>
+                    </div>
+                    <span className="tag green" style={{ fontSize: 8.8, width: 'fit-content', padding: '1px 4px' }}>
+                      {row.benefitPill}
+                    </span>
+                  </div>
+
+                  {quote.ok ? (
+                    isConfirming ? (
+                      <button
+                        type="button"
+                        className="btn xs warn"
+                        style={{ flexShrink: 0 }}
+                        onClick={() => {
+                          upgradeStationInvestment(code, row.kind);
+                          setConfirmKey(null);
+                        }}
+                        onBlur={() => setConfirmKey(null)}
+                      >
+                        {isTr ? 'Onayla?' : 'Confirm?'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn xs ghost"
+                        style={{ flexShrink: 0 }}
+                        onClick={() => setConfirmKey(row.kind)}
+                      >
+                        {fmtCompactMoney(quote.costUsd)}
+                      </button>
+                    )
+                  ) : (
+                    <span className="tag mono" style={{ fontSize: 8.8, flexShrink: 0 }}>
+                      {quote.reason === 'noContactGates' ? (isTr ? 'Körük Yok' : 'No Gates') : 'MAX'}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+
+            {/* VIP Lounge row alongside station investments */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 6,
+                padding: '4px 6px',
+                borderRadius: 4,
+                background: 'var(--bg-panel, var(--surface))',
+                border: '1px solid var(--border)',
+              }}
+            >
+              <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10.6 }}>
+                  <b>{localData.loungeTier === 0 ? 'Lounge' : 'VIP Lounge'}</b>
+                  <span className="tag mono" style={{ fontSize: 8.6, padding: '0 4px' }}>
+                    T{localData.loungeTier}/2
+                  </span>
+                </div>
+                <span className="tag green" style={{ fontSize: 8.8, width: 'fit-content', padding: '1px 4px' }}>
+                  {isTr ? 'Business/First talep & marka' : 'Business/First demand & rating'}
+                </span>
+              </div>
+              {localData.loungeTier < 2 ? (
+                confirmKey === 'lounge' ? (
+                  <button
+                    type="button"
+                    className="btn xs warn"
+                    style={{ flexShrink: 0 }}
+                    onClick={() => {
+                      upgradeStation(code, 'lounge');
+                      setConfirmKey(null);
+                    }}
+                    onBlur={() => setConfirmKey(null)}
+                  >
+                    {isTr ? 'Onayla?' : 'Confirm?'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn xs ghost"
+                    style={{ flexShrink: 0 }}
+                    onClick={() => setConfirmKey('lounge')}
+                  >
+                    {fmtCompactMoney(loungeCost)}
+                  </button>
+                )
+              ) : (
+                <span className="tag mono" style={{ fontSize: 8.8, flexShrink: 0 }}>
+                  MAX
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="seg-switch compact full" style={{ marginTop: 2 }}>
             <button
               type="button"
               className={localData.gateMode === 'contact' ? 'active' : ''}
@@ -456,31 +804,6 @@ export const AirportInspector: React.FC = () => {
         <button type="button" className="btn xs ghost" onClick={handleOpenFids} title={t('fidsBtn')}>
           <Tv size={12} /> FIDS
         </button>
-        {localData.served && localData.loungeTier < 2 && (
-          confirmLounge ? (
-            <button
-              type="button"
-              className="btn xs warn ml-auto"
-              onClick={() => {
-                upgradeStation(code, 'lounge');
-                setConfirmLounge(false);
-              }}
-              onBlur={() => setConfirmLounge(false)}
-            >
-              {isTr
-                ? `Onayla (${fmtCompactMoney(loungeCost)})?`
-                : `Confirm (${fmtCompactMoney(loungeCost)})?`}
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="btn xs ghost ml-auto"
-              onClick={() => setConfirmLounge(true)}
-            >
-              {localData.loungeTier === 0 ? 'Lounge' : 'VIP'}
-            </button>
-          )
-        )}
       </div>
     </section>
   );

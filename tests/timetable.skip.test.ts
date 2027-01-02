@@ -398,54 +398,62 @@ describe('Skip Weeks Robustness & Async Worker Contracts', () => {
     expect(summaries2.every((s) => !s.crisisHit)).toBe(true);
   });
 
-  it('respects pauseOnCrisis with an already-active crisis', () => {
+  it('auto-resolves an already-active legacy crisis in background without pausing skipWeeks', () => {
     const { engine, state } = createTestAirline('IST');
     const startDay = state.clock.day;
 
     const fakeCrisis = {
       id: 'test_crisis',
-      title: 'Fuel Spike',
-      desc: 'Test active crisis',
-      options: [{ label: 'Absorb', cost: 0, repDelta: 0 }],
+      icon: 'warn',
+      trTitle: 'Yakıt Şoku',
+      enTitle: 'Fuel Spike',
+      choices: [
+        { id: 'safe', cash: -500_000, rep: 0.02, tr: 'Güvenli', en: 'Safe' },
+        { id: 'bal', cash: -200_000, rep: 0.0, tr: 'Dengeli', en: 'Balanced' },
+        { id: 'agg', cash: 0, rep: -0.04, tr: 'Agresif', en: 'Aggressive' },
+      ],
     } as any;
 
-    // pauseOnCrisis: true -> stops immediately with crisisHit: true and 0 days elapsed
+    // Even when pauseOnCrisis=true is passed by a legacy caller, Phase 5 auto-resolves
+    // crises using the standing playbook and skips all 4 full weeks (28 days) uninterrupted!
     state.activeCrisis = fakeCrisis;
-    const pausedRes = engine.skipWeeks(4, true);
-    expect(pausedRes).toHaveLength(1);
-    expect(pausedRes[0].crisisHit).toBe(true);
-    expect(state.clock.day).toBe(startDay);
+    state.clock.paused = false;
+    // Direct simulateOneWeek end pauses for review (normal skip UX), whereas simulateDay
+    // crisis handling MUST NOT set clock.paused = true.
+    const simEngineSrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'sim', 'simEngine.ts'), 'utf8');
+    const crisisTriggerBlock = simEngineSrc.match(/applyCrisisPolicyChoice\(picked[\s\S]{0,160}/);
+    expect(crisisTriggerBlock, 'simulateDay crisis block must exist').not.toBeNull();
+    expect(crisisTriggerBlock![0]).not.toMatch(/clock\.paused\s*=\s*true/);
 
-    // pauseOnCrisis: false -> skips all 4 full weeks (28 days) without stopping
-    state.activeCrisis = fakeCrisis;
-    const forceRes = engine.skipWeeks(4, false);
-    expect(forceRes).toHaveLength(4);
-    expect(forceRes.every((s) => !s.crisisHit)).toBe(true);
+    const res = engine.skipWeeks(4, true);
+    expect(res).toHaveLength(4);
+    expect(res.every((s) => !s.crisisHit)).toBe(true);
     expect(state.clock.day - startDay).toBe(28);
+    expect(state.activeCrisis).toBeNull();
+    expect(state.crisisHistory?.some((e) => e.crisisId === 'test_crisis' && e.autoApplied)).toBe(true);
   });
 
-  it('verifies async chunked SKIP_WEEKS + CANCEL_SKIP_WEEKS in worker and no silent onClose in modal', () => {
+  it('verifies async chunked SKIP_WEEKS + CANCEL_SKIP_WEEKS in worker and clean background-crisis modal', () => {
     const workerSrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'worker', 'sim.worker.ts'), 'utf8');
     expect(workerSrc).toMatch(/case\s+'CANCEL_SKIP_WEEKS'/);
     expect(workerSrc).toMatch(/skipCancelRequested/);
     expect(workerSrc).toMatch(/setTimeout\s*\(\s*resolve\s*,\s*0\s*\)/);
-    expect(workerSrc).toMatch(/blockedByExistingCrisis\s*:\s*true/);
+    expect(workerSrc).not.toMatch(/blockedByExistingCrisis\s*:\s*true/);
     expect(workerSrc).toMatch(/weeks\s*:\s*accumulated\.slice\(\)/);
 
     const protocolSrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'worker', 'protocol.ts'), 'utf8');
     expect(protocolSrc).toMatch(/'CANCEL_SKIP_WEEKS'/);
-    expect(protocolSrc).toMatch(/blockedByExistingCrisis\?:\s*boolean/);
 
     const modalSrc = fs.readFileSync(
       path.join(REPO_ROOT, 'src', 'ui', 'modals', 'SkipWeeksModal.tsx'),
       'utf8'
     );
-    // The skipProgress effect must NOT call onClose() on crisisHit
+    // The skipProgress effect must NOT call onClose() during/after skip
     const skipEffect = modalSrc.match(/useEffect\(\(\) => \{\s*if \(!skipProgress\) return;([\s\S]*?)\},\s*\[skipProgress\]\);/);
     expect(skipEffect, 'skipProgress useEffect must exist in SkipWeeksModal.tsx').not.toBeNull();
     expect(skipEffect![1]).not.toMatch(/onClose\s*\(/);
     expect(modalSrc).toMatch(/cancelSkipWeeks/);
-    expect(modalSrc).toMatch(/setCrisisExpanded\s*\(\s*true\s*\)/);
+    expect(modalSrc).not.toMatch(/pauseOnCrisis|setCrisisExpanded/);
     expect(modalSrc).toMatch(/skipProgress\?\.weeks/);
   });
 });

@@ -4,6 +4,9 @@
  * ZERO react, react-dom, DOM, or window.FL imports.
  */
 
+import type { CrisisLogEntry } from './crisisPolicy';
+import type { StationInvestmentState } from './stationInvestments';
+
 export type RegionCode = 'EU' | 'AS' | 'NA' | 'SA' | 'AF' | 'OC';
 export type ClimateCode = 'med' | 'temp' | 'nordic' | 'trop' | 'desert' | 'south';
 export type WeatherCode = 'clear' | 'wind' | 'rain' | 'fog' | 'storm' | 'snow';
@@ -32,6 +35,119 @@ export type CabinPower = 'none' | 'usb' | 'ac_usb';
 export type CabinCatering = 'bob' | 'snack' | 'hotmeal';
 export type CabinBaggage = 'basic' | 'standard' | 'flex';
 export type DistanceTier = 'short' | 'medium' | 'long';
+
+export type AirlineBusinessModel = 'full_service' | 'ulcc' | 'regional' | 'cargo';
+export type SeasonalProfile = 'flat' | 'summer_peak' | 'winter_peak';
+
+export interface BusinessModelSpec {
+  id: AirlineBusinessModel;
+  labelEn: string;
+  labelTr: string;
+  shortLabelEn: string;
+  shortLabelTr: string;
+  descEn: string;
+  descTr: string;
+  caskMult: number;
+  premDemandMult: number;
+  ecoElasticityMult: number;
+  turnaroundMult: number;
+  regionalFeeMult: number;
+  psoBonusMult: number;
+  cargoYieldMult: number;
+  brandCeiling: number;
+  starterAircraftId: string;
+  shortRunwayStarterId?: string;
+  starterEcoSeats?: number;
+  starterCashMult: number;
+  preferRemoteStand: boolean;
+}
+
+export const BUSINESS_MODEL_SPECS: Readonly<Record<AirlineBusinessModel, BusinessModelSpec>> = {
+  full_service: {
+    id: 'full_service',
+    labelEn: 'Full-Service / Premium',
+    labelTr: 'Premium / Tam Hizmet',
+    shortLabelEn: 'FSC',
+    shortLabelTr: 'Tam Hizmet',
+    descEn: 'Balanced network carrier with stronger Business/First demand and a 5.0★ brand ceiling.',
+    descTr: 'Güçlü Business/First talebi ve 5.0★ marka tavanı sunan tam hizmet ağ taşıyıcısı.',
+    caskMult: 1.07,
+    premDemandMult: 1.16,
+    ecoElasticityMult: 0.96,
+    turnaroundMult: 1.04,
+    regionalFeeMult: 1.0,
+    psoBonusMult: 1.0,
+    cargoYieldMult: 1.0,
+    brandCeiling: 5.0,
+    starterAircraftId: 'a320neo',
+    starterCashMult: 1.0,
+    preferRemoteStand: false,
+  },
+  ulcc: {
+    id: 'ulcc',
+    labelEn: 'Ultra Low-Cost (ULCC)',
+    labelTr: 'Düşük Bütçeli (ULCC)',
+    shortLabelEn: 'ULCC',
+    shortLabelTr: 'ULCC',
+    descEn: 'Lowest unit cost, fast 186Y turns, remote-stand savings, and price-sensitive leisure demand.',
+    descTr: 'En düşük birim maliyet, hızlı 186Y dönüşler, açık park tasarrufu ve fiyat odaklı yüksek talep.',
+    caskMult: 0.84,
+    premDemandMult: 0.65,
+    ecoElasticityMult: 1.24,
+    turnaroundMult: 0.84,
+    regionalFeeMult: 0.92,
+    psoBonusMult: 0.9,
+    cargoYieldMult: 0.8,
+    brandCeiling: 4.1,
+    starterAircraftId: 'a320neo',
+    starterEcoSeats: 186,
+    starterCashMult: 0.92,
+    preferRemoteStand: true,
+  },
+  regional: {
+    id: 'regional',
+    labelEn: 'Regional / Feeder',
+    labelTr: 'Bölgesel / Besleyici',
+    shortLabelEn: 'Regional',
+    shortLabelTr: 'Bölgesel',
+    descEn: 'Lower secondary-airport fees, strong PSO subsidies, and short-runway turboprop agility.',
+    descTr: 'Düşük bölgesel meydan ücretleri, güçlü PSO destekleri ve kısa pist turboprop esnekliği.',
+    caskMult: 0.94,
+    premDemandMult: 0.95,
+    ecoElasticityMult: 1.04,
+    turnaroundMult: 0.92,
+    regionalFeeMult: 0.78,
+    psoBonusMult: 1.18,
+    cargoYieldMult: 0.95,
+    brandCeiling: 4.6,
+    starterAircraftId: 'a220_100',
+    shortRunwayStarterId: 'atr72',
+    starterCashMult: 0.88,
+    preferRemoteStand: false,
+  },
+  cargo: {
+    id: 'cargo',
+    labelEn: 'Dedicated Cargo',
+    labelTr: 'Özel Kargo',
+    shortLabelEn: 'Cargo',
+    shortLabelTr: 'Kargo',
+    descEn: 'High freight yields, belly/freighter focus, remote apron ramps, and resilient macro demand.',
+    descTr: 'Yüksek kargo getirisi, freighter odaklı operasyon, açık apron ve dirençli ticari talep.',
+    caskMult: 0.92,
+    premDemandMult: 0.5,
+    ecoElasticityMult: 0.7,
+    turnaroundMult: 0.95,
+    regionalFeeMult: 0.9,
+    psoBonusMult: 0.8,
+    cargoYieldMult: 1.24,
+    brandCeiling: 4.5,
+    starterAircraftId: 'b738f',
+    shortRunwayStarterId: 'atr72f',
+    starterCashMult: 1.05,
+    preferRemoteStand: true,
+  },
+};
+
 
 export interface AirportRef {
   code: string;
@@ -241,6 +357,8 @@ export interface Airline {
   iata: string;
   color: string;
   hubCode: string;
+  businessModel?: AirlineBusinessModel;
+  logoId?: string;
   cash: number;
   reputation: number;
   repModifier: number;
@@ -332,6 +450,8 @@ export interface Route {
   overbookingPct?: OverbookingPct;
   /** Optional Phase 2 cargo rate multiplier */
   cargoRateMult?: number;
+  /** Optional seasonal route demand profile */
+  seasonalProfile?: SeasonalProfile;
 }
 
 export interface Assignment {
@@ -756,6 +876,12 @@ export interface GameState {
   initialEquity?: number;
   /** Optional Phase 2 cumulative retained earnings / capital contributions */
   retainedEarnings?: number;
+  /** Standing crisis playbook policies (0=safe, 1=balanced default, 2=aggressive) */
+  crisisPolicies?: Record<string, number>;
+  /** Background crisis auto-resolution log */
+  crisisHistory?: CrisisLogEntry[];
+  /** Airport station infrastructure investments keyed by airport code */
+  stationInvestments?: Record<string, StationInvestmentState>;
 }
 
 export interface DemandBreakdown {
@@ -1123,6 +1249,10 @@ export interface SlotPortfolio {
   weeklyUtilization: number;
   /** Hours flagged below 80% usage risking revocation */
   atRiskHours: number[];
+  /** Consecutive weeks below 80% utilization per UTC hour (length 24) */
+  lowUtilWeeksByHour?: number[];
+  /** Cumulative slots reclaimed under 80/20 rule */
+  reclaimedTotal?: number;
 }
 
 export interface TerminalCoInvestment {

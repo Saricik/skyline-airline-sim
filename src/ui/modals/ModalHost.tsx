@@ -9,6 +9,7 @@ import { AirportFidsModal } from './AirportFidsModal';
 import { SkipWeeksModal, formatStructuredNews } from './SkipWeeksModal';
 import { StartupWizard } from './StartupWizard';
 import { SaveManagerModal } from './SaveManagerModal';
+import { AirlineDossierModal } from './AirlineDossierModal';
 
 function NewsArchiveModal({ onClose }: { onClose: () => void }) {
   const t = useT();
@@ -53,10 +54,8 @@ function NewsArchiveModal({ onClose }: { onClose: () => void }) {
 }
 
 /**
- * Isolated ModalHost: reads ONLY `activeModal` from Zustand and NEVER reads
- * or reacts to `pendingCrisis`. Incoming crises in `CrisisInbox` can never
- * unmount, reset, or wipe out an open Cabin Configurator, Fare Editor,
- * Route Analysis, Route Studio, FIDS, or Skip Weeks modal.
+ * Isolated ModalHost: reads ONLY `activeModal` from Zustand so background
+ * events and crises never unmount, reset, or wipe out an open modal.
  */
 export function ModalHost() {
   const activeModal = useActiveModal();
@@ -119,6 +118,8 @@ export function ModalHost() {
         return <RouteCreationModal payload={activeModal.payload} onClose={handleClose} />;
       case 'fids':
         return <AirportFidsModal payload={activeModal.payload} onClose={handleClose} />;
+      case 'airlineDossier':
+        return <AirlineDossierModal payload={activeModal.payload} onClose={handleClose} />;
       case 'skipWeeks':
         return <SkipWeeksModal onClose={handleClose} onLockChange={setModalLocked} />;
       case 'saves':

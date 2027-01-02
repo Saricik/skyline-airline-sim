@@ -84,12 +84,10 @@ interface RawTender {
 export const WorldFeed: React.FC = () => {
   const gameState = useSimStore((s) => s.gameState);
   const latestNews = useSimStore((s) => s.latestNews);
-  const pendingCrisis = useSimStore((s) => s.pendingCrisis);
   const worldIntel = useSimStore((s) => s.worldIntel?.intel);
   const requestWorldIntel = useSimStore((s) => s.requestWorldIntel);
   const lang = useSimStore((s) => s.lang);
   const setActiveTab = useSimStore((s) => s.setActiveTab);
-  const setCrisisExpanded = useSimStore((s) => s.setCrisisExpanded);
   const selectAirport = useSimStore((s) => s.selectAirport);
   const requestMapFocus = useSimStore((s) => s.requestMapFocus);
   const t = useT();
@@ -108,21 +106,6 @@ export const WorldFeed: React.FC = () => {
     const out: FeedItem[] = [];
 
     // Action Required
-    if (pendingCrisis) {
-      out.push({
-        id: `crisis-${pendingCrisis.id}`,
-        category: 'action',
-        severity: 'bad',
-        title:
-          (isTr ? pendingCrisis.trTitle : pendingCrisis.enTitle) ||
-          (pendingCrisis.titleKey ? t(pendingCrisis.titleKey) : pendingCrisis.id),
-        detail:
-          (isTr ? pendingCrisis.trDesc : pendingCrisis.enDesc) ||
-          (pendingCrisis.descKey ? t(pendingCrisis.descKey) : ''),
-        badge: isTr ? 'KRİZ' : 'CRISIS',
-        openCrisis: true,
-      });
-    }
 
     const unassignedRoutes = gameState.routes.filter(
       (r) =>
@@ -380,7 +363,7 @@ export const WorldFeed: React.FC = () => {
     }
 
     return out;
-  }, [gameState, latestNews, pendingCrisis, worldIntel, isTr, t]);
+  }, [gameState, latestNews, worldIntel, isTr, t]);
 
   const filtered = items.filter((it) => it.category === category);
   const countByCat = (cat: FeedCategory) => items.filter((it) => it.category === cat).length;
@@ -434,17 +417,8 @@ export const WorldFeed: React.FC = () => {
                 {it.badge && <span className="tag mono">{it.badge}</span>}
               </div>
               {it.detail && <div className="sub" style={{ marginTop: 0 }}>{it.detail}</div>}
-              {(it.focusCode || it.inspectTab || it.openCrisis) && (
+              {(it.focusCode || it.inspectTab) && (
                 <div className="row-gap" style={{ marginTop: 2 }}>
-                  {it.openCrisis && (
-                    <button
-                      type="button"
-                      className="btn xs primary"
-                      onClick={() => setCrisisExpanded(true)}
-                    >
-                      {isTr ? 'Karar Ver' : 'Decide'}
-                    </button>
-                  )}
                   {it.focusCode && (
                     <button
                       type="button"

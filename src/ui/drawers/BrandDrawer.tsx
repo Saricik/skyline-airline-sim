@@ -9,6 +9,7 @@ import {
   MILESTONES,
 } from '../../data';
 import { renderProfile } from '../../art/aircraftArt';
+import { AIRLINE_LOGOS, AirlineLogo, DEFAULT_LOGO_ID } from '../../art/airlineLogos';
 import { fmtCompactMoney, fmtMoney, fmtNum } from '../../i18n/i18n';
 import type { CateringMode, FfpTierId } from '../../sim/types';
 import type { CabinPayload } from '../../worker/protocol';
@@ -39,6 +40,7 @@ const SECONDARY_PALETTE = [
 /**
  * Brand & Livery Studio drawer:
  * - Exposes BOTH primary AND livery.secondary accent color pickers + all motifs (incl. belly_paint, retro_cheatline, ribbon)
+ * - 20-emblem Airline Logo switcher synced to tail livery & HUD
  * - Memoized live SVG preview via src/art/aircraftArt.ts
  * - Shareable Cabin Preset JSON export/import
  * - Frequent Flyer Program (FFP) tiers
@@ -68,6 +70,7 @@ export const BrandDrawer: React.FC = () => {
     pattern: 'wave',
   };
   const iata = gameState?.airline.iata ?? 'SL';
+  const logoId = gameState?.airline.logoId ?? DEFAULT_LOGO_ID;
 
   const previewSvg = useMemo(
     () =>
@@ -78,10 +81,11 @@ export const BrandDrawer: React.FC = () => {
           secondary: liv.secondary,
           pattern: liv.pattern,
           iata,
+          logoId,
         },
         { height: 94, blueprint: true, className: 'livery-svg', theme },
       ),
-    [previewModel, liv.primary, liv.secondary, liv.pattern, iata, theme],
+    [previewModel, liv.primary, liv.secondary, liv.pattern, iata, logoId, theme],
   );
 
   const hubStats = useMemo(() => {
@@ -278,6 +282,53 @@ export const BrandDrawer: React.FC = () => {
                 {lang === 'en' ? pt.en : pt.tr}
               </button>
             ))}
+          </div>
+        </div>
+
+        <div className="field">
+          <span>{t('airlineLogoLabel')}</span>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
+              gap: 5,
+            }}
+          >
+            {AIRLINE_LOGOS.map((lg) => {
+              const active = logoId === lg.id;
+              return (
+                <button
+                  key={lg.id}
+                  type="button"
+                  onClick={() => updateLivery({ logoId: lg.id })}
+                  title={isTr ? lg.nameTr : lg.nameEn}
+                  aria-label={isTr ? lg.nameTr : lg.nameEn}
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 3,
+                    padding: '6px 4px',
+                    borderRadius: 6,
+                    border: `1.5px solid ${active ? 'var(--accent)' : 'var(--border)'}`,
+                    background: active ? 'var(--accent-soft)' : 'var(--bg-subtle)',
+                    cursor: 'pointer',
+                    color: 'var(--text)',
+                  }}
+                >
+                  <AirlineLogo
+                    logoId={lg.id}
+                    primary={liv.primary}
+                    secondary={liv.secondary || '#7dd3fc'}
+                    size={22}
+                  />
+                  <span style={{ fontSize: 8.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%' }}>
+                    {(isTr ? lg.nameTr : lg.nameEn).split(' ')[0]}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>

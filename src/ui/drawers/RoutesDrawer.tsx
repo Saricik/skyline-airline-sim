@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import { AIRCRAFT_MAP, AIRPORT_MAP, getAirportSlotLevel, getHsrCorridor } from '../../data';
 import { pairKey } from '../../sim/indexes';
-import type { Aircraft, OverbookingPct, Rival, RmPolicy, Route } from '../../sim/types';
+import type { Aircraft, OverbookingPct, Rival, RmPolicy, Route, SeasonalProfile } from '../../sim/types';
 import { fmtCompactMoney, fmtDist } from '../../i18n/i18n';
 import { useSimStore, useT } from '../../store/useSimStore';
 
@@ -44,6 +44,7 @@ interface RouteRowData {
   maxSlotLevel: 1 | 2 | 3;
   rmPolicy: RmPolicy;
   overbookingPct: OverbookingPct;
+  seasonalProfile: SeasonalProfile;
   profit: number;
   lf: number;
   be: number;
@@ -83,6 +84,12 @@ const RM_POLICIES: Array<{ id: RmPolicy; label: string; trLabel: string }> = [
   { id: 'load', label: 'Load', trLabel: 'Doluluk' },
 ];
 
+const SEASONAL_OPTIONS: Array<{ id: SeasonalProfile; label: string; trLabel: string }> = [
+  { id: 'flat', label: 'Flat', trLabel: 'Sabit' },
+  { id: 'summer_peak', label: 'Sum+', trLabel: 'Yaz+' },
+  { id: 'winter_peak', label: 'Win+', trLabel: 'Kış+' },
+];
+
 const OVERBOOKING_OPTIONS: readonly OverbookingPct[] = [0, 2, 5];
 const EMPTY_ROUTES: Route[] = [];
 const EMPTY_FLEET: Aircraft[] = [];
@@ -101,6 +108,7 @@ export const RoutesDrawer: React.FC = () => {
   const closeRoute = useSimStore((s) => s.closeRoute);
   const autoOptimizeFares = useSimStore((s) => s.autoOptimizeFares);
   const setRmPolicy = useSimStore((s) => s.setRmPolicy);
+  const setRouteSeasonalProfile = useSimStore((s) => s.setRouteSeasonalProfile);
   const openModal = useSimStore((s) => s.openModal);
   const selectRoute = useSimStore((s) => s.selectRoute);
   const requestMapFocus = useSimStore((s) => s.requestMapFocus);
@@ -174,6 +182,10 @@ export const RoutesDrawer: React.FC = () => {
       const rmPolicy: RmPolicy = (r.rmPolicy as RmPolicy) || 'balanced';
       const overbookingPct: OverbookingPct =
         r.overbookingPct === 2 || r.overbookingPct === 5 ? r.overbookingPct : 0;
+      const seasonalProfile: SeasonalProfile =
+        r.seasonalProfile === 'summer_peak' || r.seasonalProfile === 'winter_peak'
+          ? r.seasonalProfile
+          : 'flat';
 
       if (filter === 'unprofitable' && profit >= 0) continue;
       if (filter === 'unassigned' && freq > 0) continue;
@@ -199,6 +211,7 @@ export const RoutesDrawer: React.FC = () => {
         maxSlotLevel,
         rmPolicy,
         overbookingPct,
+        seasonalProfile,
         profit,
         lf,
         be,
@@ -747,6 +760,32 @@ export const RoutesDrawer: React.FC = () => {
                         </div>
                       </div>
                     )}
+
+                    {/* Phase 5: 1-click Seasonal Demand Profile */}
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 6,
+                        flexWrap: 'wrap',
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <span className="muted" style={{ fontSize: 9.8 }}>{t('seasonalProfile')}:</span>
+                      <div className="seg-switch compact" role="group" aria-label={t('seasonalProfile')}>
+                        {SEASONAL_OPTIONS.map((so) => (
+                          <button
+                            key={so.id}
+                            type="button"
+                            className={d.seasonalProfile === so.id ? 'active' : ''}
+                            onClick={() => setRouteSeasonalProfile(d.id, so.id)}
+                          >
+                            {isTr ? so.trLabel : so.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
 
                     <div className="card-foot" style={{ flexWrap: 'wrap' }} onClick={(e) => e.stopPropagation()}>
                       <button

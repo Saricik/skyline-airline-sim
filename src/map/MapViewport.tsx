@@ -12,6 +12,7 @@
  *   when paused, webglcontextlost/restored recovery, and Two-Tap Touch Route Drawing.
  */
 
+import type * as GeoJSON from 'geojson';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl, { type Map as MapLibreMap } from 'maplibre-gl';
 import { AIRPORT_MAP, AIRPORTS } from '../data/worldData';

@@ -240,3 +240,217 @@ export function computeHourlyBankCongestion(
     peakOccupancyPct,
   };
 }
+
+export interface HourlySlotAvailability {
+  capacity: number;
+  incumbentUsed: number;
+  freePoolRemaining: number;
+  secondaryMarketAvailable: number;
+  poolLeasePriceUsd: number;
+  secondaryPriceUsd: number;
+  isPeakHour: boolean;
+  congested: boolean;
+}
+
+export interface SlotReclamationResult {
+  portfolio: SlotPortfolio;
+  reclaimedTotal: number;
+  reclaimedByHour: number[];
+  warningHours: number[];
+  currentWeek: number;
+}
+
+const MAJOR_SLOT_CONSTRAINED_HUBS: ReadonlySet<string> = new Set([
+  'LHR', 'HND', 'JFK', 'FRA', 'AMS', 'IST', 'CDG', 'DXB', 'SIN', 'ORD', 'ATL',
+  'MAD', 'FCO', 'MUC', 'ZRH', 'ORY', 'LCY', 'NRT', 'PEK', 'PVG', 'ICN', 'SYD',
+  'HKG', 'DOH', 'LAX', 'SFO', 'EWR', 'LGA', 'LGW', 'BCN', 'LIS', 'DUB', 'VIE',
+]);
+
+/** Secondary/reliever airports that remain affordable & open compared to congested primaries. */
+const SECONDARY_OPEN_AIRPORTS: ReadonlySet<string> = new Set([
+  'STN', 'LTN', 'SAW', 'BGY', 'CIA', 'HHN', 'BVA', 'CRL', 'NYO', 'GRO', 'REU',
+]);
+
+/**
+ * Realistic IATA hourly slot availability model.
+ * - At Level-3 hubs during peak hours (06–10, 16–20), incumbent carriers consume 88%–100%
+ *   of runway/slot capacity leaving only 0–2 free pool slots, while secondary market pairs
+ *   trade between $350K and $2.4M depending on hub tier and peak demand.
+ * - Off-peak night windows (22–05) and Level-1/2 or secondary airports (STN, LTN, SAW, BGY)
+ *   stay open and affordable.
+ */
+export function getHourlySlotAvailability(
+  airport: AirportRef,
+  hour: number,
+  incumbentHourlyMovements = 0,
+  playerOwnedAtHour = 0
+): HourlySlotAvailability {
+  const h = ((Math.floor(hour) % 24) + 24) % 24;
+  const level = getAirportSlotLevel(airport);
+  const capacity = getHourlyMovementCapacity(airport);
+  const code = (airport.code || '').toUpperCase();
+  const isSecondaryOpen = SECONDARY_OPEN_AIRPORTS.has(code);
+  const isMajorHub = MAJOR_SLOT_CONSTRAINED_HUBS.has(code);
+  const isPeakHour = (h >= 6 && h <= 10) || (h >= 16 && h <= 20);
+  const isOffPeakNight = h >= 22 || h <= 5;
+
+  // Deterministic per-airport/hour baseline incumbent share
+  let hash = 0;
+  for (let i = 0; i < code.length; i++) hash = (hash * 31 + code.charCodeAt(i)) | 0;
+  const jitter = ((Math.abs(hash + h * 17) % 100) / 100); // 0..0.99
+
+  let targetIncumbentRatio: number;
+  if (isSecondaryOpen) {
+    targetIncumbentRatio = isPeakHour ? 0.56 + jitter * 0.16 : isOffPeakNight ? 0.14 + jitter * 0.12 : 0.36 + jitter * 0.14;
+  } else if (level === 3 && (isMajorHub || airport.annualPaxM >= 35)) {
+    if (isPeakHour) {
+      // Peak hours consume 88%–100% of capacity
+      targetIncumbentRatio = 0.88 + jitter * 0.12;
+    } else if (isOffPeakNight) {
+      targetIncumbentRatio = 0.22 + jitter * 0.18;
+    } else {
+      targetIncumbentRatio = 0.62 + jitter * 0.2;
+    }
+  } else if (level === 3) {
+    targetIncumbentRatio = isPeakHour ? 0.74 + jitter * 0.18 : isOffPeakNight ? 0.18 + jitter * 0.15 : 0.48 + jitter * 0.18;
+  } else if (level === 2) {
+    targetIncumbentRatio = isPeakHour ? 0.52 + jitter * 0.18 : isOffPeakNight ? 0.12 + jitter * 0.1 : 0.32 + jitter * 0.16;
+  } else {
+    targetIncumbentRatio = isPeakHour ? 0.32 + jitter * 0.14 : isOffPeakNight ? 0.06 + jitter * 0.08 : 0.18 + jitter * 0.12;
+  }
+
+  const baselineIncumbent = Math.round(capacity * targetIncumbentRatio);
+  let incumbentUsed = Math.min(capacity, Math.max(Math.max(0, incumbentHourlyMovements), baselineIncumbent));
+
+  const playerOwned = Math.max(0, Math.floor(playerOwnedAtHour || 0));
+  let freePoolRemaining = Math.max(0, capacity - incumbentUsed - playerOwned);
+
+  // Enforce strict realistic 0–2 free pool slots during Level-3 peak hours at major hubs
+  if (level === 3 && !isSecondaryOpen && isMajorHub && isPeakHour && freePoolRemaining > 2) {
+    const capFree = Math.min(2, freePoolRemaining);
+    incumbentUsed = Math.max(incumbentUsed, capacity - playerOwned - capFree);
+    freePoolRemaining = capFree;
+  }
+
+  const congested = (incumbentUsed + playerOwned) / Math.max(1, capacity) >= 0.85 || freePoolRemaining <= 1;
+
+  // Pool lease price (monthly)
+  const poolLeasePriceUsd = isSecondaryOpen
+    ? Math.round(getSlotLeasePrice(airport, h) * 0.42)
+    : getSlotLeasePrice(airport, h);
+
+  // Secondary market availability & pricing ($350K–$2.4M at constrained hubs)
+  const secondaryMarketAvailable =
+    level === 3 && !isSecondaryOpen
+      ? isPeakHour
+        ? Math.max(1, Math.min(4, Math.round(1 + (1 - jitter) * 3)))
+        : Math.max(2, Math.min(6, Math.round(2 + (1 - jitter) * 4)))
+      : level === 2
+        ? 4
+        : 6;
+
+  let secondaryPriceUsd = 0;
+  if (level === 3 && !isSecondaryOpen) {
+    const paxFactor = Math.max(0.35, Math.min(1.0, (airport.annualPaxM || 20) / 88));
+    const peakFactor = isPeakHour ? 1.0 : isOffPeakNight ? 0.35 : 0.62;
+    const scarcityBonus = freePoolRemaining === 0 ? 1.18 : freePoolRemaining === 1 ? 1.05 : 0.92;
+    const raw = (350_000 + paxFactor * 1_650_000) * peakFactor * scarcityBonus;
+    secondaryPriceUsd = Math.round(Math.max(350_000, Math.min(2_400_000, raw)));
+  } else if (isSecondaryOpen || level === 2) {
+    secondaryPriceUsd = isPeakHour ? 160_000 : isOffPeakNight ? 55_000 : 95_000;
+  } else {
+    secondaryPriceUsd = 0;
+  }
+
+  return {
+    capacity,
+    incumbentUsed,
+    freePoolRemaining,
+    secondaryMarketAvailable,
+    poolLeasePriceUsd,
+    secondaryPriceUsd,
+    isPeakHour,
+    congested,
+  };
+}
+
+/**
+ * Enforce IATA 80/20 "Use-It-Or-Lose-It" slot reclamation over a 4-week rolling window.
+ * If a Level-3 hourly slot bucket stays below 80% utilization for 4 consecutive weeks,
+ * unused excess slots are reclaimed by the coordinator.
+ */
+export function reclaimUnusedSlots8020(
+  portfolio: SlotPortfolio,
+  currentWeek: number
+): SlotReclamationResult {
+  const ownedHourly = portfolio.ownedHourly.slice();
+  const usedHourly = portfolio.usedHourly.slice();
+  const lowUtilWeeksByHour =
+    portfolio.lowUtilWeeksByHour && portfolio.lowUtilWeeksByHour.length === 24
+      ? portfolio.lowUtilWeeksByHour.slice()
+      : new Array<number>(24).fill(0);
+  const reclaimedByHour = new Array<number>(24).fill(0);
+  const warningHours: number[] = [];
+  let reclaimedTotal = 0;
+
+  if (portfolio.slotLevel < 3) {
+    for (let h = 0; h < 24; h++) lowUtilWeeksByHour[h] = 0;
+    return {
+      portfolio: evaluateSlotCompliance8020({
+        ...portfolio,
+        ownedHourly,
+        usedHourly,
+        lowUtilWeeksByHour,
+      }),
+      reclaimedTotal: 0,
+      reclaimedByHour,
+      warningHours,
+      currentWeek,
+    };
+  }
+
+  for (let h = 0; h < 24; h++) {
+    const owned = Math.max(0, ownedHourly[h] || 0);
+    if (owned <= 0) {
+      lowUtilWeeksByHour[h] = 0;
+      continue;
+    }
+    const used = Math.max(0, usedHourly[h] || 0);
+    const ratio = used / (owned * 7);
+
+    if (ratio < 0.8) {
+      lowUtilWeeksByHour[h] += 1;
+      if (lowUtilWeeksByHour[h] >= 4) {
+        // Keep only the minimum slots supported by 80% usage of actual operations
+        const minNeeded = used > 0 ? Math.ceil(used / (7 * 0.8)) : 0;
+        const reclaimCount = Math.max(1, owned - minNeeded);
+        const actualReclaim = Math.min(owned, reclaimCount);
+        ownedHourly[h] = Math.max(0, owned - actualReclaim);
+        reclaimedByHour[h] = actualReclaim;
+        reclaimedTotal += actualReclaim;
+        lowUtilWeeksByHour[h] = 0;
+      } else {
+        warningHours.push(h);
+      }
+    } else {
+      lowUtilWeeksByHour[h] = 0;
+    }
+  }
+
+  const updated = evaluateSlotCompliance8020({
+    ...portfolio,
+    ownedHourly,
+    usedHourly,
+    lowUtilWeeksByHour,
+    reclaimedTotal: (portfolio.reclaimedTotal || 0) + reclaimedTotal,
+  });
+
+  return {
+    portfolio: updated,
+    reclaimedTotal,
+    reclaimedByHour,
+    warningHours,
+    currentWeek,
+  };
+}
+

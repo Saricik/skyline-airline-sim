@@ -7,14 +7,25 @@ import {
   Handshake,
   Megaphone,
   Newspaper,
+  Plane,
+  Plus,
   Search,
+  Trash2,
   Trophy,
 } from 'lucide-react';
-import { ALLIANCES } from '../../data';
-import { fmtCompactMoney } from '../../i18n/i18n';
+import { AIRPORTS, ALLIANCES } from '../../data';
+import { searchAirportsSmart } from '../../data/search';
+import { AIRLINE_LOGOS, AirlineLogo, DEFAULT_LOGO_ID } from '../../art/airlineLogos';
+import { fmtCompactMoney, fmtNum } from '../../i18n/i18n';
 import type { AllianceId, AllianceState } from '../../sim/alliances';
 import type { CharterBlockOffer, CorporateRfp, PsoTender } from '../../sim/contracts';
-import type { AirlineSubsidiary, MarketingCampaign, MarketingScope } from '../../sim/subsidiaries';
+import {
+  SUBSIDIARY_ARCHETYPE_SPECS,
+  getSubsidiarySetupCost,
+  type AirlineSubsidiary,
+  type MarketingCampaign,
+  type MarketingScope,
+} from '../../sim/subsidiaries';
 import type { SubsidiaryArchetype } from '../../worker/protocol';
 import { useSimStore, useT } from '../../store/useSimStore';
 import { WorldFeed } from '../world/WorldFeed';
@@ -47,12 +58,20 @@ const TIER_FILTERS: Array<{ id: TierFilter; en: string; tr: string }> = [
   { id: 'cargo', en: 'Cargo', tr: 'Kargo' },
 ];
 
+const SUB_ARCHETYPES: SubsidiaryArchetype[] = [
+  'ulcc',
+  'premium',
+  'regional_feeder',
+  'leisure_charter',
+  'cargo_express',
+];
+
 /**
- * Promoted World & Rivals primary drawer (Phase 2 + Phase 3):
- * - Leaderboard (virtualized 454-carrier 3-tier global table with clickable column-header sort, Tier/Cargo chips & search)
+ * Promoted World & Rivals primary drawer (Phase 2–5):
+ * - Leaderboard (virtualized 454-carrier 3-tier global table; click any rival row to open Airline Dossier)
  * - Alliances & Partnerships (Starline, OneSky, AeroTeam join/leave + gateway feed rules)
  * - Contracts (PSO Regional Subsidy Tenders, Tour-Operator Charter Blocks, Corporate B2B RFPs)
- * - Group & Marketing (Route/Hub Launch Marketing & Airline-Within-an-Airline Subsidiaries)
+ * - Group & Marketing (Launch Marketing & AI-Operated 5-Archetype Subsidiary AOC Command Center)
  * - World Intelligence Feed (`WorldFeed`)
  */
 export const WorldDrawer: React.FC = () => {
@@ -70,7 +89,11 @@ export const WorldDrawer: React.FC = () => {
   const bidCorporateRfp = useSimStore((s) => s.bidCorporateRfp);
   const launchMarketing = useSimStore((s) => s.launchMarketing);
   const createSubsidiary = useSimStore((s) => s.createSubsidiary);
+  const addSubsidiaryRoute = useSimStore((s) => s.addSubsidiaryRoute);
+  const removeSubsidiaryRoute = useSimStore((s) => s.removeSubsidiaryRoute);
+  const updateSubsidiaryAutonomy = useSimStore((s) => s.updateSubsidiaryAutonomy);
   const requestMapFocus = useSimStore((s) => s.requestMapFocus);
+  const openModal = useSimStore((s) => s.openModal);
   const toast = useSimStore((s) => s.toast);
 
   const [subTab, setSubTab] = useState<WorldSubTab>('leaderboard');
@@ -89,7 +112,13 @@ export const WorldDrawer: React.FC = () => {
   const [subName, setSubName] = useState('');
   const [subIata, setSubIata] = useState('');
   const [subHub, setSubHub] = useState('');
-  const [subArchetype, setSubArchetype] = useState<SubsidiaryArchetype>('regional_feeder');
+  const [subHubQuery, setSubHubQuery] = useState('');
+  const [subArchetype, setSubArchetype] = useState<SubsidiaryArchetype>('ulcc');
+  const [subLogoId, setSubLogoId] = useState<string>(DEFAULT_LOGO_ID);
+  const [subPrimary, setSubPrimary] = useState('#0f766e');
+  const [subSecondary, setSubSecondary] = useState('#f59e0b');
+  const [subCapitalUsd, setSubCapitalUsd] = useState<number>(getSubsidiarySetupCost('ulcc'));
+  const [subRouteDraft, setSubRouteDraft] = useState<Record<string, { from: string; to: string }>>({});
 
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -241,6 +270,7 @@ export const WorldDrawer: React.FC = () => {
     const nm = subName.trim();
     const iata = subIata.trim().toUpperCase().replace(/[^A-Z]/g, '');
     const hub = (subHub || gameState.airline.hubCode).trim().toUpperCase();
+    const minCap = getSubsidiarySetupCost(subArchetype);
     if (!nm || iata.length < 2) {
       toast(
         isTr
@@ -255,12 +285,15 @@ export const WorldDrawer: React.FC = () => {
       iata: iata.slice(0, 2),
       hubCode: hub,
       archetype: subArchetype,
-      primaryColor: gameState.airline.livery.secondary || '#0f766e',
-      secondaryColor: gameState.airline.livery.primary,
+      primaryColor: subPrimary,
+      secondaryColor: subSecondary,
+      logoId: subLogoId,
+      capitalUsd: Math.max(minCap, subCapitalUsd || minCap),
     });
     setSubName('');
     setSubIata('');
     setSubHub('');
+    setSubHubQuery('');
   };
 
   const virtualItems = rowVirtualizer.getVirtualItems();
@@ -429,6 +462,16 @@ export const WorldDrawer: React.FC = () => {
                       data-index={vi.index}
                       ref={rowVirtualizer.measureElement}
                       className={`lb-row${b.isYou ? ' you' : ''}`}
+                      onClick={() => {
+                        if (!b.isYou) openModal('airlineDossier', { rivalId: b.id });
+                      }}
+                      title={
+                        !b.isYou
+                          ? isTr
+                            ? `${b.name} istihbarat dosyasını aç`
+                            : `Open ${b.name} intelligence dossier`
+                          : undefined
+                      }
                       style={{
                         position: 'absolute',
                         top: 0,
@@ -437,6 +480,7 @@ export const WorldDrawer: React.FC = () => {
                         height: 34,
                         transform: `translateY(${vi.start}px)`,
                         padding: '0 8px',
+                        cursor: !b.isYou ? 'pointer' : 'default',
                       }}
                     >
                       <span style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0, overflow: 'hidden' }}>
@@ -461,7 +505,8 @@ export const WorldDrawer: React.FC = () => {
                           <button
                             type="button"
                             className={`btn xs ${isHi ? 'primary' : 'ghost'}`}
-                            onClick={() => {
+                            onClick={(e) => {
+                              e.stopPropagation();
                               setHighlightedId(isHi ? null : b.id);
                               if (!isHi) requestMapFocus({ code: b.hub, zoom: 2.5 });
                             }}
@@ -732,15 +777,16 @@ export const WorldDrawer: React.FC = () => {
             )}
           </form>
 
-          <form className="card" onSubmit={handleCreateSubsidiary} style={{ gap: 6 }}>
+          <form className="card" onSubmit={handleCreateSubsidiary} style={{ gap: 7 }}>
             <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
               <Building size={13} />
               <span>
                 {isTr
-                  ? `Grup İştirak Havayolları (${subsidiaries.length})`
-                  : `Airline Group Subsidiaries (${subsidiaries.length})`}
+                  ? `İştirak AOC Komuta Merkezi (${subsidiaries.length})`
+                  : `Subsidiary AOC Command Center (${subsidiaries.length})`}
               </span>
             </div>
+
             <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 0.6fr', gap: 5 }}>
               <input
                 type="text"
@@ -759,46 +805,366 @@ export const WorldDrawer: React.FC = () => {
                 style={{ fontSize: 11, padding: '4px 6px' }}
               />
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '0.8fr 1.2fr', gap: 5 }}>
-              <input
-                type="text"
-                maxLength={4}
-                value={subHub}
-                onChange={(e) => setSubHub(e.target.value.toUpperCase())}
-                placeholder={`${isTr ? 'Merkez' : 'Hub'} (${gameState.airline.hubCode})`}
-                className="mono"
-                style={{ fontSize: 11, padding: '4px 6px' }}
-              />
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
               <select
                 value={subArchetype}
-                onChange={(e) => setSubArchetype(e.target.value as SubsidiaryArchetype)}
+                onChange={(e) => {
+                  const next = e.target.value as SubsidiaryArchetype;
+                  setSubArchetype(next);
+                  setSubCapitalUsd(getSubsidiarySetupCost(next));
+                }}
                 style={{ fontSize: 11, padding: '4px 5px' }}
               >
-                <option value="regional_feeder">{isTr ? 'Bölgesel Besleyici' : 'Regional Feeder'}</option>
-                <option value="ulcc_leisure">{isTr ? 'ULCC Tatil Taşıyıcısı' : 'ULCC Leisure'}</option>
+                {SUB_ARCHETYPES.map((arch) => {
+                  const spec = SUBSIDIARY_ARCHETYPE_SPECS[arch];
+                  return (
+                    <option key={arch} value={arch}>
+                      {isTr ? spec.labelTr : spec.labelEn}
+                    </option>
+                  );
+                })}
               </select>
+              <label className="small muted mono" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <span>{t('subCapital')}:</span>
+                <input
+                  type="number"
+                  min={getSubsidiarySetupCost(subArchetype)}
+                  step={1_000_000}
+                  value={subCapitalUsd}
+                  onChange={(e) => setSubCapitalUsd(Number(e.target.value))}
+                  className="mono"
+                  style={{ fontSize: 10.5, padding: '3px 5px', width: '100%' }}
+                />
+              </label>
             </div>
-            <button type="submit" className="btn xs primary full">
-              {isTr ? 'İştirak AOC Kur' : 'Capitalize Subsidiary AOC'}
-            </button>
-            {subsidiaries.length > 0 && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                {subsidiaries.map((sub) => (
-                  <div key={sub.id} className="ops-subrow mono">
-                    <span>
-                      <i style={{ display: 'inline-block', width: 7, height: 7, borderRadius: 2, background: sub.livery.primary, marginRight: 4 }} />
-                      <b>{sub.name}</b> ({sub.iata} · {sub.hubCode})
-                    </span>
-                    <span className="tag blue">
-                      {sub.archetype === 'regional_feeder'
-                        ? isTr ? 'Bölgesel Besleyici' : 'Regional Feeder'
-                        : isTr ? 'ULCC Tatil' : 'ULCC Leisure'}
-                    </span>
-                  </div>
-                ))}
+
+            {/* Smart Hub search */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 5, alignItems: 'center' }}>
+                <input
+                  type="text"
+                  value={subHubQuery}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setSubHubQuery(v);
+                    if (/^[A-Za-z]{3}$/.test(v.trim())) {
+                      setSubHub(v.trim().toUpperCase());
+                    }
+                  }}
+                  placeholder={
+                    isTr
+                      ? `Hub ara (IST, ADB, LHR...) [Seçili: ${subHub || gameState.airline.hubCode}]`
+                      : `Search hub (IST, ADB, LHR...) [Selected: ${subHub || gameState.airline.hubCode}]`
+                  }
+                  style={{ fontSize: 11, padding: '4px 6px' }}
+                />
+                <span className="tag blue mono">{subHub || gameState.airline.hubCode}</span>
               </div>
-            )}
+              {subHubQuery.trim().length > 0 && (
+                <div className="chip-row" style={{ flexWrap: 'wrap', gap: 3 }}>
+                  {searchAirportsSmart(AIRPORTS, subHubQuery, 6).map((ap) => (
+                    <button
+                      key={ap.code}
+                      type="button"
+                      className={`chip-btn mono${(subHub || gameState.airline.hubCode) === ap.code ? ' active' : ''}`}
+                      style={{ fontSize: 9.5, padding: '2px 6px' }}
+                      onClick={() => {
+                        setSubHub(ap.code);
+                        setSubHubQuery('');
+                      }}
+                    >
+                      {ap.code} · {ap.city}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Colors & Logo Picker */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span className="small muted">{isTr ? 'Renkler:' : 'Colors:'}</span>
+                <input
+                  type="color"
+                  value={subPrimary}
+                  onChange={(e) => setSubPrimary(e.target.value)}
+                  aria-label={isTr ? 'Ana renk' : 'Primary color'}
+                  style={{ width: 26, height: 22, padding: 0, border: '1px solid var(--border-strong)', borderRadius: 3, cursor: 'pointer' }}
+                />
+                <input
+                  type="color"
+                  value={subSecondary}
+                  onChange={(e) => setSubSecondary(e.target.value)}
+                  aria-label={isTr ? 'İkincil renk' : 'Secondary color'}
+                  style={{ width: 26, height: 22, padding: 0, border: '1px solid var(--border-strong)', borderRadius: 3, cursor: 'pointer' }}
+                />
+              </div>
+              <span className="small muted mono">
+                Min: {fmtCompactMoney(getSubsidiarySetupCost(subArchetype))}
+              </span>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(10, minmax(0, 1fr))', gap: 3 }}>
+              {AIRLINE_LOGOS.map((lg) => {
+                const active = subLogoId === lg.id;
+                return (
+                  <button
+                    key={lg.id}
+                    type="button"
+                    onClick={() => setSubLogoId(lg.id)}
+                    title={isTr ? lg.nameTr : lg.nameEn}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      padding: 3,
+                      borderRadius: 4,
+                      border: `1.5px solid ${active ? 'var(--accent)' : 'var(--border)'}`,
+                      background: active ? 'var(--accent-soft)' : 'var(--bg-subtle)',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <AirlineLogo logoId={lg.id} primary={subPrimary} secondary={subSecondary} size={16} />
+                  </button>
+                );
+              })}
+            </div>
+
+            <button type="submit" className="btn xs primary full">
+              {isTr
+                ? `İştirak AOC Kur (${fmtCompactMoney(Math.max(getSubsidiarySetupCost(subArchetype), subCapitalUsd || 0))})`
+                : `Capitalize Subsidiary AOC (${fmtCompactMoney(Math.max(getSubsidiarySetupCost(subArchetype), subCapitalUsd || 0))})`}
+            </button>
           </form>
+
+          {/* Active Subsidiary AOC Command Cards */}
+          {subsidiaries.map((sub) => {
+            const spec = SUBSIDIARY_ARCHETYPE_SPECS[sub.archetype] ?? SUBSIDIARY_ARCHETYPE_SPECS.regional_feeder;
+            const draft = subRouteDraft[sub.id] ?? { from: sub.hubCode, to: '' };
+            const routes = sub.routes ?? [];
+            const fleet = sub.fleet ?? [];
+            const autonomy = sub.autonomy ?? { autoFleet: true, autoFreq: true, autoPricing: true };
+            const cashVal = sub.cashUsd ?? sub.cash ?? 0;
+            const wkProfit = sub.weeklyNetProfit ?? (sub.dailyRevenue - sub.dailyCost) * 7;
+            const divs = sub.totalDividendsPaid ?? 0;
+            const feeder = sub.dailyHubFeederPax ?? 0;
+            const destSuggestions =
+              draft.to.trim().length > 0 && !/^[A-Z]{3}$/.test(draft.to.trim())
+                ? searchAirportsSmart(AIRPORTS, draft.to, 5)
+                : [];
+
+            return (
+              <div
+                key={sub.id}
+                className="card"
+                style={{
+                  gap: 7,
+                  borderLeft: `3px solid ${sub.livery.primary}`,
+                }}
+              >
+                <div className="card-head" style={{ alignItems: 'center' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                    <AirlineLogo
+                      logoId={sub.logoId ?? DEFAULT_LOGO_ID}
+                      primary={sub.livery.primary}
+                      secondary={sub.livery.secondary || '#f59e0b'}
+                      size={24}
+                    />
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                        <b style={{ fontSize: 12 }}>{sub.name}</b>
+                        <span className="tag mono">{sub.iata} · {sub.hubCode}</span>
+                        <span className="tag blue">{isTr ? spec.labelTr : spec.labelEn}</span>
+                      </div>
+                      <div className="small muted mono">
+                        {t('subCash')}: <b>{fmtCompactMoney(cashVal)}</b>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* AI Autonomous Operations Report KPIs */}
+                <div
+                  className="skip-kpi-grid mono"
+                  style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 4, fontSize: 10 }}
+                >
+                  <div className="kpi" style={{ padding: '4px 6px' }}>
+                    <span className="lbl">{isTr ? 'Hft. Kâr' : 'Wk Net'}</span>
+                    <b className={wkProfit >= 0 ? 'pos' : 'neg'}>{fmtCompactMoney(wkProfit)}</b>
+                  </div>
+                  <div className="kpi" style={{ padding: '4px 6px' }}>
+                    <span className="lbl">{t('subDividends')}</span>
+                    <b className="pos">{fmtCompactMoney(divs)}</b>
+                  </div>
+                  <div className="kpi" style={{ padding: '4px 6px' }}>
+                    <span className="lbl">{t('subFeederPax')}</span>
+                    <b>{fmtNum(feeder)}/{isTr ? 'g' : 'd'}</b>
+                  </div>
+                  <div className="kpi" style={{ padding: '4px 6px' }}>
+                    <span className="lbl">{isTr ? 'AI Filo' : 'AI Fleet'}</span>
+                    <b>{fleet.length}</b>
+                  </div>
+                </div>
+
+                {/* AI Autonomy Toggles */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <span className="small muted" style={{ fontSize: 9.5, fontWeight: 700 }}>
+                    {t('subAutonomyTitle')}:
+                  </span>
+                  {(
+                    [
+                      { key: 'autoFleet', label: isTr ? 'AI Filo Alımı' : 'AI Fleet' },
+                      { key: 'autoFreq', label: isTr ? 'AI Frekans' : 'AI Freq' },
+                      { key: 'autoPricing', label: isTr ? 'AI Fiyat' : 'AI Pricing' },
+                    ] as const
+                  ).map((tg) => {
+                    const on = Boolean(autonomy[tg.key]);
+                    return (
+                      <button
+                        key={tg.key}
+                        type="button"
+                        className={`chip-btn${on ? ' active' : ''}`}
+                        style={{ fontSize: 9.5, padding: '2px 6px' }}
+                        onClick={() => updateSubsidiaryAutonomy(sub.id, { [tg.key]: !on })}
+                      >
+                        {tg.label}: {on ? (isTr ? 'AÇIK' : 'ON') : (isTr ? 'KAPALI' : 'OFF')}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Autonomous Fleet List */}
+                {fleet.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <span className="small muted" style={{ fontSize: 9.5, fontWeight: 700 }}>
+                      <Plane size={10} style={{ display: 'inline', marginRight: 3 }} />
+                      {isTr ? 'AI Tarafından Yönetilen Filo' : 'AI-Acquired Fleet'}
+                    </span>
+                    <div className="chip-row" style={{ flexWrap: 'wrap', gap: 3 }}>
+                      {fleet.slice(0, 12).map((ac) => (
+                        <span key={ac.id} className="tag mono" style={{ fontSize: 9 }}>
+                          {ac.name.replace(/^(Airbus|Boeing)\s+/i, '')} ({ac.leased ? (isTr ? 'Kira' : 'L') : (isTr ? 'S' : 'O')})
+                        </span>
+                      ))}
+                      {fleet.length > 12 && (
+                        <span className="tag mono">+{fleet.length - 12}</span>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Player-Controlled Route Network Manager */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, borderTop: '1px solid var(--border)', paddingTop: 6 }}>
+                  <span className="small muted" style={{ fontSize: 9.5, fontWeight: 700 }}>
+                    {isTr ? `Rota Ağı Yönetimi (${routes.length})` : `Route Network Manager (${routes.length})`}
+                  </span>
+                  <div style={{ display: 'grid', gridTemplateColumns: '64px 1fr auto', gap: 4 }}>
+                    <input
+                      type="text"
+                      maxLength={3}
+                      value={draft.from}
+                      onChange={(e) =>
+                        setSubRouteDraft((p) => ({
+                          ...p,
+                          [sub.id]: { ...draft, from: e.target.value.toUpperCase().replace(/[^A-Z]/g, '') },
+                        }))
+                      }
+                      placeholder={sub.hubCode}
+                      className="mono"
+                      style={{ fontSize: 10.5, padding: '3px 5px' }}
+                    />
+                    <input
+                      type="text"
+                      value={draft.to}
+                      onChange={(e) =>
+                        setSubRouteDraft((p) => ({
+                          ...p,
+                          [sub.id]: { ...draft, to: e.target.value.toUpperCase() },
+                        }))
+                      }
+                      placeholder={isTr ? 'Varış IATA / şehir...' : 'Dest IATA / city...'}
+                      style={{ fontSize: 10.5, padding: '3px 6px' }}
+                    />
+                    <button
+                      type="button"
+                      className="btn xs ok"
+                      onClick={() => {
+                        const fr = (draft.from || sub.hubCode).trim().toUpperCase();
+                        const toRaw = draft.to.trim().toUpperCase();
+                        const toMatch =
+                          /^[A-Z]{3}$/.test(toRaw)
+                            ? toRaw
+                            : searchAirportsSmart(AIRPORTS, toRaw, 1)[0]?.code ?? '';
+                        if (!fr || !toMatch || fr === toMatch) {
+                          toast(
+                            isTr
+                              ? 'Geçerli bir havalimanı çifti girin.'
+                              : 'Enter a valid airport pair.',
+                            'warn',
+                          );
+                          return;
+                        }
+                        addSubsidiaryRoute(sub.id, fr, toMatch);
+                        setSubRouteDraft((p) => ({ ...p, [sub.id]: { from: sub.hubCode, to: '' } }));
+                      }}
+                    >
+                      <Plus size={11} />
+                      <span>{t('subAddRoute')}</span>
+                    </button>
+                  </div>
+                  {destSuggestions.length > 0 && (
+                    <div className="chip-row" style={{ flexWrap: 'wrap', gap: 3 }}>
+                      {destSuggestions.map((ap) => (
+                        <button
+                          key={ap.code}
+                          type="button"
+                          className="chip-btn mono"
+                          style={{ fontSize: 9, padding: '1px 5px' }}
+                          onClick={() =>
+                            setSubRouteDraft((p) => ({
+                              ...p,
+                              [sub.id]: { ...draft, to: ap.code },
+                            }))
+                          }
+                        >
+                          {ap.code} · {ap.city}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {routes.length === 0 ? (
+                    <div className="small muted">{t('subNoRoutes')}</div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                      {routes.map((rt) => (
+                        <div key={rt.id} className="ops-subrow mono" style={{ fontSize: 9.8, padding: '3px 6px', gap: 6 }}>
+                          <span><b>{rt.from} ↔ {rt.to}</b></span>
+                          <span className="muted">
+                            {rt.dailyFreq}x · {Math.round(rt.loadFactorPct)}% · {fmtNum(rt.dailyPax)} {isTr ? 'ylc' : 'pax'}
+                          </span>
+                          <span className={rt.dailyNet >= 0 ? 'pos' : 'neg'} style={{ marginLeft: 'auto' }}>
+                            {fmtCompactMoney(rt.dailyNet)}
+                          </span>
+                          <button
+                            type="button"
+                            className="icon-btn xs"
+                            style={{ width: 18, height: 18, color: 'var(--red)' }}
+                            onClick={() => removeSubsidiaryRoute(sub.id, rt.id)}
+                            title={isTr ? 'Hattı kaldır' : 'Remove route'}
+                            aria-label={isTr ? 'Hattı kaldır' : 'Remove route'}
+                          >
+                            <Trash2 size={10} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
 

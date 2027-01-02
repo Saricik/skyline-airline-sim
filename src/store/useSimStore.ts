@@ -8,13 +8,12 @@
  * - Isolates `clock` (`day`, `week`, `year`, `month`, `dayOfMonth`, `minuteOfDay`, `paused`, `speed`)
  *   so only `<ClockText />` re-renders on `CLOCK_TICK`.
  * - Updates `gameState` and normalized lookup maps ONLY on `STATE_SNAPSHOT` / `DAY_COMMITTED`.
- * - Keeps `pendingCrisis` strictly independent of `activeModal` so incoming crises
- *   NEVER unmount or destroy open inspector/configurator modals.
+ * - Crises execute autonomously in the background via standing Crisis Management Policies
+ *   without ever interrupting active modals or the simulation clock.
  */
 
 import { create } from 'zustand';
 import type {
-  ActiveCrisis,
   Aircraft,
   CorridorEvalResult,
   FinancialStatements,
@@ -43,12 +42,12 @@ import {
 } from '../i18n/i18n';
 import {
   isMuted as getAudioMuted,
-  playAlert,
   playChime,
   playMilestone,
   toggleMute as toggleAudioMute,
 } from '../audio/soundEngine';
 import type {
+  AirlineDossierPayload,
   AirportInspectionPayload,
   AllianceId,
   AncillaryUpdatePayload,
@@ -58,6 +57,7 @@ import type {
   CheckKind,
   ClockTickPayload,
   CrewRole,
+  CrisisPolicyChoiceIndex,
   DryLeaseTermMonths,
   FidsRow,
   FidsScope,
@@ -76,10 +76,13 @@ import type {
   RouteTimetableAllocation,
   RouteTimetablePreviewPayload,
   SalaryTier,
+  SeasonalProfile,
   SimSpeed,
   SkipProgressPayload,
+  StationInvestmentKind,
   StructuredNewsPayload,
   SubsidiaryArchetype,
+  SubsidiaryAutonomyPayload,
   WorkerCommand,
   WorkerEvent,
 } from '../worker/protocol';
@@ -110,7 +113,8 @@ export type ModalType =
   | 'skipWeeks'
   | 'saves'
   | 'wizard'
-  | 'news';
+  | 'news'
+  | 'airlineDossier';
 
 export interface RouteStudioModalPayload {
   fromCode?: string;
@@ -228,6 +232,12 @@ export interface BalanceSheetSlice {
 
 export interface WorldIntelSlice {
   intel: Record<string, unknown> | null;
+  loading: boolean;
+}
+
+export interface AirlineDossierSlice {
+  rivalId: string;
+  data: AirlineDossierPayload | null;
   loading: boolean;
 }
 
@@ -449,6 +459,7 @@ export interface SimStoreState {
   airportInspection: AirportInspectionSlice | null;
   balanceSheet: BalanceSheetSlice | null;
   worldIntel: WorldIntelSlice | null;
+  airlineDossier: AirlineDossierSlice | null;
   skipProgress: SkipProgressPayload | null;
   trackedFlightTelemetry: FlightTelemetry | null;
 
@@ -461,9 +472,6 @@ export interface SimStoreState {
   trackedFlightId: string | null;
   trackedFlightIndex: number | null;
   activeModal: ActiveModal | null;
-  /** Independent of activeModal so crises never destroy open modal work. */
-  pendingCrisis: ActiveCrisis | null;
-  crisisExpanded: boolean;
   routeBuilder: RouteBuilderState;
   commandPaletteOpen: boolean;
   alertsOpen: boolean;
@@ -496,7 +504,6 @@ export interface SimStoreState {
   assignAircraft: (aircraftId: string, routeId: string, deltaFreq?: number, wave?: WaveId) => void;
   unassignAircraft: (aircraftId: string, routeId: string, freq?: number) => void;
   moveAircraftRoute: (aircraftId: string, oldRouteId: string, newRouteId: string, freq?: number) => void;
-  setAssignmentWave: (aircraftId: string, routeId: string, wave: WaveId) => void;
   buyAircraft: (typeId: string, qty: number, engineId?: string) => void;
   leaseAircraft: (typeId: string, engineId?: string, termMonths?: DryLeaseTermMonths) => void;
   wetLeaseAircraft: (typeId: string, weeks: number, engineId?: string) => void;
@@ -561,7 +568,6 @@ export interface SimStoreState {
   }) => void;
   skipWeeks: (weeks: number, pauseOnCrisis?: boolean) => void;
   cancelSkipWeeks: () => void;
-  resolveCrisis: (choiceId: string) => void;
   requestFids: (airportCode?: string, scope?: FidsScope) => void;
   requestRouteAnalysis: (routeId: string) => void;
   requestFlightTelemetry: (flightIndex: number) => void;
@@ -573,9 +579,15 @@ export interface SimStoreState {
   assignToFleetGroup: (aircraftIds: string[], groupId: string | null) => void;
   assignRotation: (aircraftId: string, rotation: RotationPayload) => void;
   removeRotation: (aircraftId: string, rotationId: string) => void;
-  leaseSlots: (airportCode: string, hour: number, count: number) => void;
+  leaseSlots: (
+    airportCode: string,
+    hour: number,
+    count: number,
+    useSecondaryMarket?: boolean,
+  ) => void;
   releaseSlots: (airportCode: string, hour: number, count: number) => void;
   coinvestTerminal: (airportCode: string, extraGates: number) => void;
+  upgradeStationInvestment: (airportCode: string, kind: StationInvestmentKind) => void;
   setAircraftBase: (aircraftId: string, baseCode: string) => void;
   buildMroHangar: (airportCode: string, size: HangarSize, bays?: number) => void;
   runDCheck: (aircraftId: string) => void;
@@ -583,10 +595,11 @@ export interface SimStoreState {
   renewLease: (aircraftId: string, termMonths: DryLeaseTermMonths) => void;
   issueBond: (amount: number, termDays: number, couponApr?: number) => void;
   setRmPolicy: (routeId: string, rmPolicy: RmPolicy, overbookingPct: OverbookingPct) => void;
+  setRouteSeasonalProfile: (routeId: string, profile: SeasonalProfile) => void;
   requestAirportInspection: (airportCode: string) => void;
   requestBalanceSheet: () => void;
   setRivalTrafficCap: (maxCount: number, enabled?: boolean) => void;
-  // Phase 3 Commands
+  // Phase 3 & 5 Commands
   joinAlliance: (allianceId: AllianceId) => void;
   leaveAlliance: () => void;
   acceptPsoTender: (tenderId: string) => void;
@@ -600,7 +613,14 @@ export interface SimStoreState {
     archetype: SubsidiaryArchetype;
     primaryColor?: string;
     secondaryColor?: string;
+    logoId?: string;
+    capitalUsd?: number;
   }) => void;
+  addSubsidiaryRoute: (subsidiaryId: string, fromCode: string, toCode: string) => void;
+  removeSubsidiaryRoute: (subsidiaryId: string, routeId: string) => void;
+  updateSubsidiaryAutonomy: (subsidiaryId: string, autonomy: SubsidiaryAutonomyPayload) => void;
+  setCrisisPolicy: (crisisId: string, choiceIdx: CrisisPolicyChoiceIndex) => void;
+  requestAirlineDossier: (rivalId: string) => void;
   installColdChainKit: (aircraftId: string) => void;
   setCargoTariffs: (routeId: string, tariffs: CargoTariffsPayload) => void;
   requestFifthFreedom: (fromCode: string, toCode: string) => void;
@@ -616,7 +636,6 @@ export interface SimStoreState {
   trackFlight: (flightId: string | null, flightIndex?: number | null) => void;
   openModal: (type: ModalType, payload?: ActiveModal['payload']) => void;
   closeModal: () => void;
-  setCrisisExpanded: (expanded: boolean) => void;
   setRouteBuilder: (partial: Partial<RouteBuilderState>) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setAlertsOpen: (open: boolean) => void;
@@ -644,7 +663,6 @@ let workerInstance: Worker | null = null;
 let requestCounter = 1;
 let toastCounter = 1;
 let focusNonce = 1;
-let lastCrisisSoundKey = '';
 
 const DEFAULT_CLOCK: ClockTickPayload = {
   day: 1,
@@ -789,7 +807,6 @@ export const useSimStore = create<SimStoreState>((set, get) => {
             }
           : get().clock;
 
-        const crisis = nextState?.activeCrisis ?? null;
         const prevModal = get().activeModal;
 
         set({
@@ -798,7 +815,6 @@ export const useSimStore = create<SimStoreState>((set, get) => {
           globalRank: ev.globalRank,
           activeSlotId: ev.activeSlotId,
           clock: clockPatch,
-          pendingCrisis: crisis,
           ...normalized,
           latestNews: nextState?.newsLog ? toStructuredNews(nextState.newsLog.slice(0, 20)) : [],
           // Close wizard automatically once a game starts/loads; never clobber other modals!
@@ -807,7 +823,21 @@ export const useSimStore = create<SimStoreState>((set, get) => {
         });
 
         if (ev.actionResult && !ev.actionResult.ok) {
-          get().toast(formatActionError(ev.actionResult.reason, get().lang), 'warn');
+          const lang = get().lang;
+          if (ev.actionResult.reason === 'slotPoolExhausted') {
+            const d = ev.actionResult.data as { secondaryPriceUsd?: number } | undefined;
+            const price = d?.secondaryPriceUsd
+              ? ` ($${Math.round(d.secondaryPriceUsd).toLocaleString('en-US')})`
+              : '';
+            get().toast(
+              lang === 'tr'
+                ? `Havuz slotu tükendi. İkincil piyasadan satın alabilirsiniz${price}.`
+                : `Slot pool exhausted. Available on secondary market${price}.`,
+              'warn',
+            );
+          } else {
+            get().toast(formatActionError(ev.actionResult.reason, lang), 'warn');
+          }
         }
         break;
       }
@@ -828,14 +858,11 @@ export const useSimStore = create<SimStoreState>((set, get) => {
             }
           : get().clock;
 
-        const crisis = nextState?.activeCrisis ?? null;
-
-        // Hard invariant: NEVER modify activeModal on DAY_COMMITTED or crisis arrival.
+        // Hard invariant: NEVER modify activeModal on DAY_COMMITTED.
         set({
           gameState: nextState,
           globalRank: ev.globalRank,
           clock: clockPatch,
-          pendingCrisis: crisis,
           ...normalized,
           latestNews: nextState?.newsLog
             ? toStructuredNews(nextState.newsLog.slice(0, 20))
@@ -858,14 +885,6 @@ export const useSimStore = create<SimStoreState>((set, get) => {
                   }),
               'ok',
             );
-          }
-        }
-
-        if (ev.crisisActive && crisis) {
-          const soundKey = `${crisis.id}_${ev.day}`;
-          if (soundKey !== lastCrisisSoundKey) {
-            lastCrisisSoundKey = soundKey;
-            playAlert();
           }
         }
         break;
@@ -1022,6 +1041,17 @@ export const useSimStore = create<SimStoreState>((set, get) => {
         break;
       }
 
+      case 'AIRLINE_DOSSIER_RESULT': {
+        set({
+          airlineDossier: {
+            rivalId: ev.rivalId,
+            data: ev.dossier ?? null,
+            loading: false,
+          },
+        });
+        break;
+      }
+
       case 'ERROR': {
         set({ workerError: ev.error.message });
         get().toast(ev.error.message, 'bad');
@@ -1058,6 +1088,7 @@ export const useSimStore = create<SimStoreState>((set, get) => {
     airportInspection: null,
     balanceSheet: null,
     worldIntel: null,
+    airlineDossier: null,
     skipProgress: null,
     trackedFlightTelemetry: null,
 
@@ -1069,9 +1100,7 @@ export const useSimStore = create<SimStoreState>((set, get) => {
     trackedFlightId: null,
     trackedFlightIndex: null,
     activeModal: { type: 'wizard' },
-    pendingCrisis: null,
-    crisisExpanded: false,
-    routeBuilder: { open: false, from: 'IST', to: 'LHR' },
+    routeBuilder: { open: false, from: 'LHR', to: 'JFK' },
     commandPaletteOpen: false,
     alertsOpen: false,
     mapState: DEFAULT_MAP_STATE,
@@ -1129,8 +1158,7 @@ export const useSimStore = create<SimStoreState>((set, get) => {
         selectedAirportCode: options.hubCode,
         activeTab: 'routes',
         activeModal: null,
-        pendingCrisis: null,
-        crisisExpanded: false,
+        airlineDossier: null,
       });
       sendCommand({ type: 'NEW_GAME', options, slotId });
       get().requestMapFocus({ code: options.hubCode, zoom: 3.5 });
@@ -1201,10 +1229,6 @@ export const useSimStore = create<SimStoreState>((set, get) => {
 
     moveAircraftRoute: (aircraftId, oldRouteId, newRouteId, freq) => {
       sendCommand({ type: 'MOVE_AIRCRAFT_ROUTE', aircraftId, oldRouteId, newRouteId, freq });
-    },
-
-    setAssignmentWave: (aircraftId, routeId, wave) => {
-      sendCommand({ type: 'SET_ASSIGNMENT_WAVE', aircraftId, routeId, wave });
     },
 
     buyAircraft: (typeId, qty, engineId) => {
@@ -1362,11 +1386,6 @@ export const useSimStore = create<SimStoreState>((set, get) => {
       sendCommand({ type: 'CANCEL_SKIP_WEEKS' });
     },
 
-    resolveCrisis: (choiceId) => {
-      set({ pendingCrisis: null, crisisExpanded: false });
-      sendCommand({ type: 'RESOLVE_CRISIS', choiceId });
-    },
-
     requestFids: (airportCode, scope) => {
       set({
         fids: {
@@ -1424,8 +1443,8 @@ export const useSimStore = create<SimStoreState>((set, get) => {
       sendCommand({ type: 'REMOVE_ROTATION', aircraftId, rotationId });
     },
 
-    leaseSlots: (airportCode, hour, count) => {
-      sendCommand({ type: 'LEASE_SLOTS', airportCode, hour, count });
+    leaseSlots: (airportCode, hour, count, useSecondaryMarket) => {
+      sendCommand({ type: 'LEASE_SLOTS', airportCode, hour, count, useSecondaryMarket });
     },
 
     releaseSlots: (airportCode, hour, count) => {
@@ -1434,6 +1453,10 @@ export const useSimStore = create<SimStoreState>((set, get) => {
 
     coinvestTerminal: (airportCode, extraGates) => {
       sendCommand({ type: 'COINVEST_TERMINAL', airportCode, extraGates });
+    },
+
+    upgradeStationInvestment: (airportCode, kind) => {
+      sendCommand({ type: 'UPGRADE_STATION_INVESTMENT', airportCode, kind });
     },
 
     setAircraftBase: (aircraftId, baseCode) => {
@@ -1464,6 +1487,10 @@ export const useSimStore = create<SimStoreState>((set, get) => {
       sendCommand({ type: 'SET_RM_POLICY', routeId, rmPolicy, overbookingPct });
     },
 
+    setRouteSeasonalProfile: (routeId, profile) => {
+      sendCommand({ type: 'SET_ROUTE_SEASONAL_PROFILE', routeId, profile });
+    },
+
     requestAirportInspection: (airportCode) => {
       set({
         airportInspection: {
@@ -1491,7 +1518,7 @@ export const useSimStore = create<SimStoreState>((set, get) => {
       sendCommand({ type: 'SET_RIVAL_TRAFFIC_CAP', maxCount, enabled });
     },
 
-    // Phase 3 Commands
+    // Phase 3 & 5 Commands
     joinAlliance: (allianceId) => {
       sendCommand({ type: 'JOIN_ALLIANCE', allianceId });
     },
@@ -1518,6 +1545,35 @@ export const useSimStore = create<SimStoreState>((set, get) => {
 
     createSubsidiary: (payload) => {
       sendCommand({ type: 'CREATE_SUBSIDIARY', ...payload });
+    },
+
+    addSubsidiaryRoute: (subsidiaryId, fromCode, toCode) => {
+      sendCommand({ type: 'ADD_SUBSIDIARY_ROUTE', subsidiaryId, fromCode, toCode });
+    },
+
+    removeSubsidiaryRoute: (subsidiaryId, routeId) => {
+      sendCommand({ type: 'REMOVE_SUBSIDIARY_ROUTE', subsidiaryId, routeId });
+    },
+
+    updateSubsidiaryAutonomy: (subsidiaryId, autonomy) => {
+      sendCommand({ type: 'UPDATE_SUBSIDIARY_AUTONOMY', subsidiaryId, autonomy });
+    },
+
+    setCrisisPolicy: (crisisId, choiceIdx) => {
+      sendCommand({ type: 'SET_CRISIS_POLICY', crisisId, choiceIdx });
+    },
+
+    requestAirlineDossier: (rivalId) => {
+      set({
+        airlineDossier: {
+          rivalId,
+          data: get().airlineDossier?.rivalId === rivalId
+            ? get().airlineDossier?.data ?? null
+            : null,
+          loading: true,
+        },
+      });
+      sendCommand({ type: 'GET_AIRLINE_DOSSIER', rivalId });
     },
 
     installColdChainKit: (aircraftId) => {
@@ -1582,8 +1638,6 @@ export const useSimStore = create<SimStoreState>((set, get) => {
     },
 
     closeModal: () => set({ activeModal: null }),
-
-    setCrisisExpanded: (expanded) => set({ crisisExpanded: expanded }),
 
     setRouteBuilder: (partial) =>
       set((s) => ({ routeBuilder: { ...s.routeBuilder, ...partial } })),
@@ -1693,7 +1747,7 @@ export const useClock = () => useSimStore((s) => s.clock);
 export const useGameState = () => useSimStore((s) => s.gameState);
 export const useActiveTab = () => useSimStore((s) => s.activeTab);
 export const useActiveModal = () => useSimStore((s) => s.activeModal);
-export const usePendingCrisis = () => useSimStore((s) => s.pendingCrisis);
+export const useAirlineDossier = () => useSimStore((s) => s.airlineDossier);
 export const useMapState = () => useSimStore((s) => s.mapState);
 export const useLang = () => useSimStore((s) => s.lang);
 export const useTheme = () => useSimStore((s) => s.theme);

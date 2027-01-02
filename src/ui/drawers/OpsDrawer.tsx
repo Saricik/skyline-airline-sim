@@ -1,8 +1,23 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, Building2, CheckCircle2, Clock, Layers, Users, Wrench } from 'lucide-react';
-import { AIRCRAFT_MAP, AIRPORT_MAP, DIRECTORS, getAirportSlotLevel } from '../../data';
+import {
+  AlertTriangle,
+  Building2,
+  CheckCircle2,
+  Clock,
+  Layers,
+  ShieldAlert,
+  Users,
+  Wrench,
+} from 'lucide-react';
+import { AIRCRAFT_MAP, AIRPORT_MAP, CRISES, DIRECTORS, getAirportSlotLevel } from '../../data';
 import { formatFamilyName } from '../../data/search';
 import { computeAircraftCrewPlan, getCrewRequirements } from '../../sim/crew';
+import {
+  CRISIS_POLICY_LABELS,
+  getCrisisPolicyChoice,
+  type CrisisLogEntry,
+  type CrisisPolicyChoiceIndex,
+} from '../../sim/crisisPolicy';
 import { SimIndexes } from '../../sim/indexes';
 import {
   A_CHECK_INTERVAL_FH,
@@ -12,19 +27,42 @@ import {
   computeHangarBuildQuote,
   hasEligibleMroHangar,
 } from '../../sim/mro';
-import { evaluateSlotCompliance8020 } from '../../sim/slots';
-import { getAirportTraffic, getStationGateMode } from '../../sim/turnaround';
+import { evaluateSlotCompliance8020, getHourlySlotAvailability } from '../../sim/slots';
+import {
+  createDefaultStationInvestment,
+  getStationInvestmentQuote,
+  type StationInvestmentKind,
+  type StationInvestmentState,
+} from '../../sim/stationInvestments';
+import {
+  computeGateAssignmentOutcome,
+  getAirportTraffic,
+  getStationGateMode,
+} from '../../sim/turnaround';
 import type { AircraftTypeRef, AirportRef, SlotPortfolio } from '../../sim/types';
 import { fmtCompactMoney } from '../../i18n/i18n';
 import { useSimStore, useT } from '../../store/useSimStore';
 
-type OpsSubTab = 'crew' | 'mro' | 'stations';
+type OpsSubTab = 'crew' | 'mro' | 'stations' | 'crisis';
+
+const POLICY_MODES: readonly CrisisPolicyChoiceIndex[] = [0, 1, 2];
+const STATION_INVESTMENT_KINDS: Array<{
+  kind: StationInvestmentKind;
+  tr: string;
+  en: string;
+}> = [
+  { kind: 'checkIn', tr: 'Check-In', en: 'Check-In' },
+  { kind: 'gse', tr: 'GSE', en: 'GSE' },
+  { kind: 'cargoFacility', tr: 'Kargo Deposu', en: 'Cargo Facility' },
+  { kind: 'dedicatedGate', tr: 'Özel Körük', en: 'Dedicated Gate' },
+];
 
 /**
- * Operations drawer split into 3 clean segmented sub-tabs:
+ * Operations drawer split into 4 clean segmented sub-tabs:
  * - Crew & Directors
  * - MRO & Checks (Fleet Commonality & CCQ dashboard, Hangar Bays narrow/wide, A/C/D-Checks, refit groundedDays)
- * - Stations & Gates (ground tiers, gate modes, 24h Hourly Slot Portfolio & 80/20 compliance)
+ * - Stations & Gates (ground tiers, Contact/Remote gates, Level-3 Peak Slot Scarcity + Secondary Market, Station Investments)
+ * - Crisis Playbook (standing policies executed cleanly in the background + Crisis History log)
  */
 export const OpsDrawer: React.FC = () => {
   const t = useT();
@@ -40,9 +78,11 @@ export const OpsDrawer: React.FC = () => {
   const runMaintenance = useSimStore((s) => s.runMaintenance);
   const buildMroHangar = useSimStore((s) => s.buildMroHangar);
   const upgradeStation = useSimStore((s) => s.upgradeStation);
+  const upgradeStationInvestment = useSimStore((s) => s.upgradeStationInvestment);
   const setMaintBudget = useSimStore((s) => s.setMaintBudget);
   const leaseSlots = useSimStore((s) => s.leaseSlots);
   const releaseSlots = useSimStore((s) => s.releaseSlots);
+  const setCrisisPolicy = useSimStore((s) => s.setCrisisPolicy);
 
   const [subTab, setSubTab] = useState<OpsSubTab>('crew');
   const [showAllMro, setShowAllMro] = useState(false);
@@ -177,6 +217,17 @@ export const OpsDrawer: React.FC = () => {
         >
           <Building2 size={12} />
           <span>{isTr ? 'İstasyon & Slot' : 'Stations & Slots'}</span>
+        </button>
+        <button
+          type="button"
+          className={subTab === 'crisis' ? 'active' : ''}
+          onClick={() => setSubTab('crisis')}
+        >
+          <ShieldAlert size={12} />
+          <span>{isTr ? 'Kriz Yönetimi' : 'Crisis Playbook'}</span>
+          {(gameState.crisisHistory?.length ?? 0) > 0 && (
+            <span className="tag blue">{gameState.crisisHistory?.length}</span>
+          )}
         </button>
       </div>
 
@@ -523,7 +574,7 @@ export const OpsDrawer: React.FC = () => {
         </>
       )}
 
-      {/* Sub-tab 3: Stations, Gates & 24h Hourly Slot Portfolio */}
+      {/* Sub-tab 3: Stations, Gates, Level-3 Peak Slot Scarcity & Station Investments */}
       {subTab === 'stations' && (
         <div className="card">
           <div className="card-head">
@@ -568,23 +619,63 @@ export const OpsDrawer: React.FC = () => {
             const usedAtHour = portfolio?.usedHourly?.[slotHour] ?? 0;
             const noGates = tr.contactGatesTotal === 0;
 
+            const inv: StationInvestmentState =
+              (gameState.stationInvestments?.[code] as StationInvestmentState | undefined) ??
+              createDefaultStationInvestment(code);
+            const gateOutcome = ap
+              ? computeGateAssignmentOutcome(
+                  ap as unknown as AirportRef,
+                  slotHour,
+                  Math.max(1, Math.round(tr.totalDailyDeps / 14)),
+                  inv.dedicatedGates,
+                  gMode === 'remote',
+                )
+              : null;
+            const slotAvail =
+              ap && slotLvl >= 2
+                ? getHourlySlotAvailability(
+                    ap as unknown as AirportRef,
+                    slotHour,
+                    undefined,
+                    ownedAtHour,
+                  )
+                : null;
+
             return (
-              <div key={code} className="ops-st-block">
+              <div key={code} className="ops-st-block" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                 <div className="ops-st-head">
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
                     <b className="mono">{code}</b>
                     <span className="muted small">{ap?.city}</span>
                     {code === gameState.airline.hubCode && (
                       <span className="tag blue">{isTr ? 'MERKEZ' : 'HUB'}</span>
                     )}
-                    <span className={`tag mono${slotLvl === 3 ? ' amber' : ''}`}>L{slotLvl}</span>
+                    <span className={`tag mono${slotLvl === 3 ? ' low' : slotLvl === 2 ? ' amber' : ' green'}`}>
+                      L{slotLvl}
+                    </span>
                   </span>
                   <span className="muted small mono">
                     {noGates
                       ? t('gateNoJetbridge')
-                      : `${t('gatesLbl')} ${tr.contactGatesUsed}/${tr.contactGatesTotal} (${tr.gateOccupancyPct}%)`}
+                      : `${t('contactGate')} ${tr.contactGatesUsed}/${tr.contactGatesTotal + inv.dedicatedGates} (${tr.gateOccupancyPct}%)`}
                   </span>
                 </div>
+
+                {/* Contact Gate vs Remote Stand occupancy breakdown */}
+                {gateOutcome && (
+                  <div className="ops-subrow mono" style={{ fontSize: 10 }}>
+                    <span>
+                      {t('contactGate')}: <b>{tr.contactGatesTotal + inv.dedicatedGates}</b>
+                      {inv.dedicatedGates > 0 ? ` (+${inv.dedicatedGates} ${isTr ? 'özel' : 'ded.'})` : ''} ·{' '}
+                      {t('remoteStand')}: <b>{tr.remoteStandsTotal}</b>
+                    </span>
+                    <span className={`tag ${gateOutcome.gateType === 'remote' ? 'amber' : 'green'}`}>
+                      {gateOutcome.gateType === 'remote'
+                        ? isTr ? 'Açık Park (+14dk)' : 'Remote (+14m)'
+                        : isTr ? 'Körük' : 'Contact'}
+                    </span>
+                  </div>
+                )}
 
                 <div className="ops-row">
                   <span className="muted small">{t('groundLbl')}</span>
@@ -611,54 +702,299 @@ export const OpsDrawer: React.FC = () => {
                       disabled={noGates}
                       onClick={() => upgradeStation(code, 'gate', 'contact')}
                     >
-                      {t('gateContact')}
+                      {t('contactGate')}
                     </button>
                     <button
                       type="button"
                       className={gMode === 'remote' ? 'active' : ''}
                       onClick={() => upgradeStation(code, 'gate', 'remote')}
                     >
-                      {t('gateRemote')}
+                      {t('remoteStand')}
                     </button>
                   </div>
                 </div>
 
-                {slotLvl >= 2 && (
-                  <div className="ops-row">
-                    <span className="small muted mono">
-                      Slot {String(slotHour).padStart(2, '0')}Z: <b>{usedAtHour}/{ownedAtHour}</b>
-                      {portfolio && (
-                        <span
-                          className={`tag ${portfolio.compliant8020 ? 'green' : 'low'}`}
-                          style={{ marginLeft: 5 }}
-                        >
-                          80/20 {Math.round(portfolio.weeklyUtilization * 100)}%
+                {/* Realistic Level-2/3 Hourly Slot Scarcity + Secondary Market */}
+                {slotLvl >= 2 && slotAvail && (
+                  <div
+                    style={{
+                      background: 'var(--bg-subtle)',
+                      border: '1px solid var(--border)',
+                      borderRadius: 5,
+                      padding: '5px 7px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                    }}
+                  >
+                    <div className="ops-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                      <span className="small mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                        <b>{String(slotHour).padStart(2, '0')}:00</b>
+                        <span className={`tag ${slotAvail.isPeakHour ? 'low' : 'green'}`}>
+                          {slotAvail.isPeakHour ? t('peakHourBadge') : t('offPeakBadge')}
                         </span>
-                      )}
+                        <span>
+                          {t('incumbentLoad')}: <b>{slotAvail.incumbentUsed}/{slotAvail.capacity}</b>
+                        </span>
+                        <span className={slotAvail.freePoolRemaining === 0 ? 'neg' : 'pos'}>
+                          {t('freePoolRemaining')}: <b>{slotAvail.freePoolRemaining}</b>
+                        </span>
+                      </span>
+                    </div>
+
+                    <div className="ops-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                      <span className="small muted mono">
+                        {isTr ? 'Sahip:' : 'Owned:'} <b>{usedAtHour}/{ownedAtHour}</b>
+                        {portfolio && (
+                          <span
+                            className={`tag ${portfolio.compliant8020 ? 'green' : 'low'}`}
+                            style={{ marginLeft: 5 }}
+                          >
+                            80/20 {Math.round(portfolio.weeklyUtilization * 100)}%
+                          </span>
+                        )}
+                      </span>
+                      <span className="asg-btns">
+                        <button
+                          type="button"
+                          className="btn xs ghost"
+                          disabled={ownedAtHour <= 0}
+                          onClick={() => releaseSlots(code, slotHour, 1)}
+                        >
+                          −Slot
+                        </button>
+                        {slotAvail.freePoolRemaining > 0 ? (
+                          <button
+                            type="button"
+                            className="btn xs primary"
+                            onClick={() => leaseSlots(code, slotHour, 1, false)}
+                            title={fmtCompactMoney(slotAvail.poolLeasePriceUsd)}
+                          >
+                            +{isTr ? 'Havuz' : 'Pool'} ({fmtCompactMoney(slotAvail.poolLeasePriceUsd)})
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn xs ok"
+                            disabled={slotAvail.secondaryMarketAvailable <= 0}
+                            onClick={() => leaseSlots(code, slotHour, 1, true)}
+                            title={t('buySecondarySlot')}
+                          >
+                            {t('secondaryMarket')} ({fmtCompactMoney(slotAvail.secondaryPriceUsd)})
+                          </button>
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Station Investments: Check-In, GSE, Cargo Facility, Dedicated Gates */}
+                {ap && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 3, paddingTop: 2 }}>
+                    <span className="small muted" style={{ fontWeight: 700, fontSize: 9.5 }}>
+                      {t('stationInvestmentsTitle')}
                     </span>
-                    <span className="asg-btns">
-                      <button
-                        type="button"
-                        className="btn xs ghost"
-                        disabled={ownedAtHour <= 0}
-                        onClick={() => releaseSlots(code, slotHour, 1)}
-                      >
-                        −Slot
-                      </button>
-                      <button
-                        type="button"
-                        className="btn xs primary"
-                        onClick={() => leaseSlots(code, slotHour, 1)}
-                      >
-                        +Slot
-                      </button>
-                    </span>
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                        gap: 4,
+                      }}
+                    >
+                      {STATION_INVESTMENT_KINDS.map((sk) => {
+                        const q = getStationInvestmentQuote(
+                          ap as unknown as AirportRef,
+                          inv,
+                          sk.kind,
+                        );
+                        const curLvl =
+                          sk.kind === 'checkIn'
+                            ? inv.checkInTier
+                            : sk.kind === 'gse'
+                              ? inv.gseTier
+                              : sk.kind === 'cargoFacility'
+                                ? inv.cargoFacilityTier
+                                : inv.dedicatedGates;
+                        const label = isTr ? sk.tr : sk.en;
+                        return (
+                          <button
+                            key={sk.kind}
+                            type="button"
+                            className={`btn xs ${q.ok ? 'ghost' : 'primary'}`}
+                            disabled={!q.ok}
+                            onClick={() => upgradeStationInvestment(code, sk.kind)}
+                            style={{
+                              justifyContent: 'space-between',
+                              fontSize: 9.6,
+                              padding: '3px 6px',
+                            }}
+                            title={
+                              q.ok
+                                ? `${label} → ${q.nextLevel} (${fmtCompactMoney(q.costUsd)})`
+                                : `${label} Max (${curLvl})`
+                            }
+                          >
+                            <span>
+                              {label} <b>L{curLvl}</b>
+                            </span>
+                            <span className="mono muted">
+                              {q.ok ? fmtCompactMoney(q.costUsd) : 'MAX'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </div>
             );
           })}
         </div>
+      )}
+
+      {/* Sub-tab 4: Background Crisis Management Playbook */}
+      {subTab === 'crisis' && (
+        <>
+          <div className="card" style={{ gap: 8 }}>
+            <div className="card-head">
+              <div className="card-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <ShieldAlert size={13} />
+                <span>{t('crisisMgmtTitle')}</span>
+              </div>
+              <span className="tag green">{isTr ? 'Arka Plan Otomatik' : 'Auto Background'}</span>
+            </div>
+            <div className="small muted">
+              {isTr
+                ? 'Krizler artık oyunu veya Hafta Atla akışını durdurmaz; aşağıdaki kalıcı politikalara göre arka planda anında uygulanır.'
+                : 'Crises never pause the game or Skip Weeks; they execute automatically in the background per your standing policies below.'}
+            </div>
+
+            {CRISES.map((crisis) => {
+              const selectedIdx: CrisisPolicyChoiceIndex =
+                gameState.crisisPolicies?.[crisis.id] !== undefined
+                  ? (gameState.crisisPolicies[crisis.id] as CrisisPolicyChoiceIndex)
+                  : 1;
+              return (
+                <div
+                  key={crisis.id}
+                  style={{
+                    border: '1px solid var(--border)',
+                    borderRadius: 6,
+                    padding: '8px 9px',
+                    background: 'var(--bg-subtle)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                >
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                      <b style={{ fontSize: 11.5 }}>{isTr ? crisis.trTitle : crisis.enTitle}</b>
+                      {crisis.region && <span className="tag mono">{crisis.region}</span>}
+                    </div>
+                    <div className="small muted" style={{ fontSize: 10.2, marginTop: 2 }}>
+                      {isTr ? crisis.trDesc : crisis.enDesc}
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 4 }}>
+                    {POLICY_MODES.map((idx) => {
+                      const resolved = getCrisisPolicyChoice(crisis, { [crisis.id]: idx });
+                      const ch = resolved.choice;
+                      const lbl = CRISIS_POLICY_LABELS[idx];
+                      const active = selectedIdx === idx;
+                      const cashStr = ch.cash === 0 ? '$0' : fmtCompactMoney(ch.cash);
+                      const repPct = ch.rep ? `${ch.rep > 0 ? '+' : ''}${ch.rep.toFixed(2)}★` : '0★';
+                      const otpImpact = ch.delayBoost
+                        ? `OTP ${ch.delayBoost > 0 ? '-' : '+'}${Math.round(Math.abs(ch.delayBoost) * 100)}%`
+                        : 'OTP 0%';
+                      const demImpact =
+                        ch.demandMult && ch.demandMult !== 1
+                          ? `${isTr ? 'Talep' : 'Dem'} ${ch.demandMult > 1 ? '+' : ''}${Math.round((ch.demandMult - 1) * 100)}%`
+                          : `${isTr ? 'Talep' : 'Dem'} 0%`;
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => setCrisisPolicy(crisis.id, idx)}
+                          style={{
+                            border: `1.5px solid ${active ? 'var(--accent)' : 'var(--border)'}`,
+                            background: active ? 'var(--accent-soft)' : 'var(--bg-card)',
+                            borderRadius: 6,
+                            padding: '6px 5px',
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 2,
+                            color: 'var(--text)',
+                          }}
+                        >
+                          <span style={{ fontSize: 10, fontWeight: 800 }}>
+                            {isTr ? lbl.tr : lbl.en}
+                            {idx === 1 ? (isTr ? ' ★' : ' ★') : ''}
+                          </span>
+                          <span className="mono" style={{ fontSize: 9.2, color: ch.cash < 0 ? 'var(--red)' : 'var(--green)' }}>
+                            {cashStr}
+                          </span>
+                          <span className="mono muted" style={{ fontSize: 8.8 }}>
+                            {otpImpact} · {repPct}
+                          </span>
+                          <span className="mono muted" style={{ fontSize: 8.8 }}>
+                            {demImpact}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="card" style={{ gap: 6 }}>
+            <div className="card-head">
+              <div className="card-title">{t('crisisHistoryTitle')}</div>
+              <span className="tag mono">{gameState.crisisHistory?.length ?? 0}</span>
+            </div>
+            {!gameState.crisisHistory || gameState.crisisHistory.length === 0 ? (
+              <div className="small muted">{t('noCrisisHistory')}</div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 240, overflowY: 'auto' }}>
+                {([...gameState.crisisHistory] as CrisisLogEntry[])
+                  .reverse()
+                  .slice(0, 30)
+                  .map((entry, idx) => {
+                    const pLbl = CRISIS_POLICY_LABELS[entry.choiceIndex] ?? CRISIS_POLICY_LABELS[1];
+                    return (
+                    <div key={`${entry.day}_${entry.crisisId}_${idx}`} className="ops-subrow" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 2, padding: '5px 7px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', gap: 6 }}>
+                        <span className="mono" style={{ fontSize: 10 }}>
+                          <b>{t('dayLabel')} {entry.day}</b> · {isTr ? entry.titleTr : entry.titleEn}
+                        </span>
+                        <span className="tag blue" style={{ fontSize: 8.5 }}>
+                          {isTr ? pLbl.tr : pLbl.en}
+                        </span>
+                      </div>
+                      <div className="small muted" style={{ fontSize: 9.8 }}>
+                        {isTr ? entry.choiceTr : entry.choiceEn}
+                      </div>
+                      <div className="mono small" style={{ fontSize: 9.2 }}>
+                        <span className={entry.cashDelta < 0 ? 'neg' : 'pos'}>
+                          {entry.cashDelta === 0 ? '$0' : fmtCompactMoney(entry.cashDelta)}
+                        </span>
+                        {' · '}
+                        <span className={entry.repDelta < 0 ? 'neg' : 'pos'}>
+                          {entry.repDelta > 0 ? '+' : ''}{entry.repDelta.toFixed(2)}★
+                        </span>
+                      </div>
+                    </div>
+                    );
+                  })}
+              </div>
+            )}
+          </div>
+        </>
       )}
     </div>
   );

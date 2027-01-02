@@ -1,11 +1,12 @@
 /**
  * Decongested Top Command Bar HUD.
- * - Brand badge
+ * - Brand badge rendering the player's chosen vector AirlineLogo
  * - 5 clickable KPI pills deep-linking to Finance, Fleet, Routes, Ops, Finance
  * - Isolated `<ClockText />` subscriber so only the date string re-renders on `CLOCK_TICK`
  * - Speed controls (Pause, 1x, 3x, 10x, 30x) + Skip Weeks shortcut
  * - Global Command Search trigger (`Ctrl+K` / `/`)
- * - Save / Settings popover menu
+ * - Quick link to Ops -> Kriz Yönetimi (background crisis playbook)
+ * - Save / Settings popover menu (Dünya Olayları opens news cleanly)
  * - Collapses cleanly to 2 KPIs + clock on mobile viewports (`<= 768px`)
  */
 
@@ -21,12 +22,13 @@ import {
   PlusCircle,
   Search,
   Settings,
+  ShieldAlert,
   Sun,
   Volume2,
   VolumeX,
   Tv,
-  AlertTriangle,
 } from 'lucide-react';
+import { AirlineLogo } from '../../art/airlineLogos';
 import { useClock, useSimStore, useT } from '../../store/useSimStore';
 import {
   getAmbienceVolume,
@@ -118,10 +120,12 @@ const SpeedControls: React.FC = React.memo(() => {
 SpeedControls.displayName = 'SpeedControls';
 
 export const TopCommandBar: React.FC = () => {
-  const airlineName = useSimStore((s) => s.gameState?.airline.name ?? 'SkyLine');
+  const airlineName = useSimStore((s) => s.gameState?.airline.name ?? 'SkyLine Airways');
   const iata = useSimStore((s) => s.gameState?.airline.iata ?? 'SL');
-  const hubCode = useSimStore((s) => s.gameState?.airline.hubCode ?? 'IST');
+  const hubCode = useSimStore((s) => s.gameState?.airline.hubCode ?? 'LHR');
+  const logoId = useSimStore((s) => s.gameState?.airline.logoId);
   const primaryColor = useSimStore((s) => s.gameState?.airline.livery.primary ?? '#1d4f91');
+  const secondaryColor = useSimStore((s) => s.gameState?.airline.livery.secondary ?? '#f59e0b');
   const cash = useSimStore((s) => s.gameState?.airline.cash ?? 0);
   const netProfit = useSimStore((s) => s.gameState?.lastPL?.netProfit ?? 0);
   const fleetCount = useSimStore((s) => s.gameState?.fleet.length ?? 0);
@@ -129,7 +133,6 @@ export const TopCommandBar: React.FC = () => {
   const otpPct = useSimStore((s) => s.gameState?.airline.otpPct ?? 92);
   const rating = useSimStore((s) => s.gameState?.airline.rating ?? 3.5);
   const fuelPrice = useSimStore((s) => s.gameState?.fuelPrice ?? 0.88);
-  const hasCrisis = useSimStore((s) => s.pendingCrisis !== null);
   const activeEventsCount = useSimStore((s) => s.gameState?.activeEvents.length ?? 0);
   const savePhase = useSimStore((s) => s.saveStatus?.phase ?? 'idle');
 
@@ -137,7 +140,6 @@ export const TopCommandBar: React.FC = () => {
   const setActiveTab = useSimStore((s) => s.setActiveTab);
   const openModal = useSimStore((s) => s.openModal);
   const setCommandPaletteOpen = useSimStore((s) => s.setCommandPaletteOpen);
-  const setCrisisExpanded = useSimStore((s) => s.setCrisisExpanded);
   const lang = useSimStore((s) => s.lang);
   const theme = useSimStore((s) => s.theme);
   const muted = useSimStore((s) => s.muted);
@@ -179,17 +181,36 @@ export const TopCommandBar: React.FC = () => {
         <button
           type="button"
           className="brand-badge"
-          style={{ background: 'transparent', borderTop: 'none', borderBottom: 'none', borderLeft: 'none', cursor: 'pointer', textAlign: 'left' }}
+          style={{
+            background: 'transparent',
+            borderTop: 'none',
+            borderBottom: 'none',
+            borderLeft: 'none',
+            cursor: 'pointer',
+            textAlign: 'left',
+          }}
           onClick={() => setActiveTab('brand')}
           title={t('navBrand')}
         >
-          <span className="brand-dot mono" style={{ background: primaryColor }}>
-            {iata}
+          <span
+            className="brand-dot"
+            style={{
+              background: 'var(--bg-subtle)',
+              border: `1.5px solid ${primaryColor}`,
+              display: 'grid',
+              placeItems: 'center',
+              width: 30,
+              height: 30,
+              borderRadius: 7,
+              flexShrink: 0,
+            }}
+          >
+            <AirlineLogo logoId={logoId} primary={primaryColor} secondary={secondaryColor} size={22} />
           </span>
           <div className="brand-text">
             <span className="brand-name">{airlineName}</span>
             <span className="brand-hub mono">
-              {hubCode} · ★ {rating.toFixed(1)}
+              {iata} · {hubCode} · ★ {rating.toFixed(1)}
             </span>
           </div>
         </button>
@@ -281,20 +302,16 @@ export const TopCommandBar: React.FC = () => {
             </span>
           </button>
 
-          {/* Crisis Inbox quick badge */}
-          {hasCrisis && (
-            <button
-              type="button"
-              className="icon-btn badge-host"
-              style={{ borderColor: 'var(--amber)', color: 'var(--amber)' }}
-              onClick={() => setCrisisExpanded(true)}
-              title={t('crisisTitle')}
-              aria-label={t('crisisTitle')}
-            >
-              <AlertTriangle size={13} />
-              <span className="notif-dot">!</span>
-            </button>
-          )}
+          {/* Ops -> Crisis Management Playbook quick link */}
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setActiveTab('ops')}
+            title={lang === 'tr' ? 'Ops → Kriz Yönetimi' : 'Ops → Crisis Playbook'}
+            aria-label={lang === 'tr' ? 'Kriz Yönetimi' : 'Crisis Playbook'}
+          >
+            <ShieldAlert size={13} />
+          </button>
 
           {/* Save / Settings menu */}
           <div ref={menuRef} style={{ position: 'relative' }}>
@@ -318,9 +335,16 @@ export const TopCommandBar: React.FC = () => {
 
             {menuOpen && (
               <div
-                className="alerts-popover"
+                className="alerts-popover hud-menu-pop"
                 role="menu"
-                style={{ top: 'calc(100% + 6px)', right: 0, width: 236 }}
+                style={{
+                  top: 'calc(100% + 6px)',
+                  right: 0,
+                  width: 236,
+                  zIndex: 65,
+                  maxHeight: 'calc(100dvh - 84px)',
+                  overflowY: 'auto',
+                }}
               >
                 <div className="pop-head">
                   <b>{lang === 'tr' ? 'Menü & Ayarlar' : 'Menu & Settings'}</b>
@@ -475,11 +499,7 @@ export const TopCommandBar: React.FC = () => {
                   className="btn full ghost"
                   style={{ justifyContent: 'flex-start' }}
                   onClick={() => {
-                    if (hasCrisis) {
-                      setCrisisExpanded(true);
-                    } else {
-                      openModal('news');
-                    }
+                    openModal('news');
                     setMenuOpen(false);
                   }}
                 >

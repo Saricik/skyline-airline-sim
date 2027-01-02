@@ -164,6 +164,16 @@ function emitFlightBuffer(): void {
   );
 }
 
+function emitAirportInspection(airportCode: string): void {
+  const inspection = engine.getAirportInspection(airportCode);
+  if (!inspection) return;
+  postEvent({
+    type: 'AIRPORT_INSPECTION_RESULT',
+    airportCode,
+    inspection: inspection as AirportInspectionPayload,
+  });
+}
+
 function stopLoop(): void {
   if (tickTimer !== null) {
     clearInterval(tickTimer);
@@ -173,7 +183,7 @@ function stopLoop(): void {
 
 function syncLoopState(): void {
   const s = engine.state;
-  const shouldRun = !!s && !s.clock.paused && !s.activeCrisis;
+  const shouldRun = !!s && !s.clock.paused;
   if (!shouldRun) {
     stopLoop();
     return;
@@ -184,7 +194,7 @@ function syncLoopState(): void {
   lastClockEmitAt = lastTickAt;
   tickTimer = setInterval(() => {
     const cur = engine.state;
-    if (!cur || cur.clock.paused || cur.activeCrisis) {
+    if (!cur || cur.clock.paused) {
       stopLoop();
       return;
     }
@@ -206,8 +216,15 @@ function syncLoopState(): void {
           globalRank: engine.getGlobalRank(),
           milestonesUnlocked: res.milestonesUnlocked,
           newsAdded: res.newsAdded as StructuredNewsPayload[],
-          crisisActive: !!cur.activeCrisis,
+          crisisActive: false,
         });
+      }
+
+      if (
+        engine.subsidiaries.length > 0 ||
+        results.some((r) => r.newsAdded.some((n) => n.category === 'crisis'))
+      ) {
+        postEvent({ type: 'WORLD_INTEL_RESULT', intel: engine.getWorldIntel() });
       }
 
       if (cur.clock.day % 7 === 0) {
@@ -229,7 +246,7 @@ function syncLoopState(): void {
       emitClockTick();
       lastClockEmitAt = now;
 
-      if (cur.clock.paused || cur.activeCrisis) {
+      if (cur.clock.paused) {
         emitFlightBuffer();
         stopLoop();
         return;
@@ -566,7 +583,7 @@ async function handleCommand(cmd: WorkerCommand): Promise<void> {
     case 'SET_SPEED': {
       if (!assertHasState(cmd)) return;
       engine.state!.clock.speed = toSimSpeed(cmd.speed);
-      if (!engine.state!.activeCrisis) engine.state!.clock.paused = false;
+      engine.state!.clock.paused = false;
       emitClockTick();
       emitFlightBuffer();
       scheduleAutosave();
@@ -578,7 +595,7 @@ async function handleCommand(cmd: WorkerCommand): Promise<void> {
       if (!assertHasState(cmd)) return;
       const cur = engine.state!;
       const next = cmd.paused !== undefined ? !!cmd.paused : !cur.clock.paused;
-      cur.clock.paused = cur.activeCrisis ? true : next;
+      cur.clock.paused = next;
       emitClockTick();
       emitFlightBuffer();
       scheduleAutosave();
@@ -789,6 +806,7 @@ async function handleCommand(cmd: WorkerCommand): Promise<void> {
         res = engine.upgradeLounge(cmd.airportCode, 'lounge');
       }
       emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      emitAirportInspection(cmd.airportCode);
       emitFlightBuffer();
       scheduleAutosave();
       break;
@@ -984,7 +1002,6 @@ async function handleCommand(cmd: WorkerCommand): Promise<void> {
       skipCancelRequested = false;
 
       const total = Math.max(1, Math.min(52, Math.floor(cmd.weeks || 1)));
-      const pauseOnCrisis = cmd.pauseOnCrisis ?? true;
       const accumulated: SkipWeekSummary[] = [];
       let actionOk = true;
       let actionReason: string | undefined;
@@ -1008,39 +1025,17 @@ async function handleCommand(cmd: WorkerCommand): Promise<void> {
       };
 
       try {
-        // Active crisis trap: never silently advance 1 day and close modal!
-        if (pauseOnCrisis && engine.state!.activeCrisis) {
-          actionOk = false;
-          actionReason = 'activeCrisis';
-          postEvent({
-            type: 'SKIP_PROGRESS',
-            requestId: reqId,
-            progress: {
-              completedWeeks: 0,
-              totalWeeks: total,
-              currentWeek: engine.state!.clock.week,
-              done: true,
-              crisisHit: true,
-              blockedByExistingCrisis: true,
-              weeks: [],
-              lastWeekSummary: makeCurrentWeekSummary(true),
-            },
-          });
-          return;
-        }
-
         for (let i = 0; i < total; i++) {
           if (skipCancelRequested) break;
-          const sum = engine.simulateOneWeek(pauseOnCrisis);
+          const sum = engine.simulateOneWeek(false);
           if (!sum) break;
-          const crisisHit = !!sum.crisisHit;
           const entry: SkipWeekSummary = {
             ...sum,
-            crisisHit,
+            crisisHit: false,
             events: (sum.events || []) as StructuredNewsPayload[],
           };
           accumulated.push(entry);
-          const isDone = i + 1 >= total || crisisHit || skipCancelRequested;
+          const isDone = i + 1 >= total || skipCancelRequested;
           postEvent({
             type: 'SKIP_PROGRESS',
             requestId: reqId,
@@ -1049,13 +1044,13 @@ async function handleCommand(cmd: WorkerCommand): Promise<void> {
               totalWeeks: total,
               currentWeek: entry.week,
               done: isDone,
-              crisisHit,
-              ...(skipCancelRequested && !crisisHit ? { cancelled: true } : {}),
+              crisisHit: false,
+              ...(skipCancelRequested ? { cancelled: true } : {}),
               weeks: accumulated.slice(),
               lastWeekSummary: entry,
             },
           });
-          if (crisisHit || skipCancelRequested) break;
+          if (skipCancelRequested) break;
           if (i + 1 < total) {
             await new Promise<void>((resolve) => setTimeout(resolve, 0));
             if (skipCancelRequested) {
@@ -1124,6 +1119,7 @@ async function handleCommand(cmd: WorkerCommand): Promise<void> {
         emitStateSnapshot(reqId, actionReason ? { ok: actionOk, reason: actionReason } : { ok: actionOk });
         emitClockTick();
         emitFlightBuffer();
+        postEvent({ type: 'WORLD_INTEL_RESULT', intel: engine.getWorldIntel() });
         const env = engine.exportEnvelope();
         if (env) {
           autosave.schedule(env);
@@ -1255,8 +1251,9 @@ async function handleCommand(cmd: WorkerCommand): Promise<void> {
 
     case 'LEASE_SLOTS': {
       if (!assertHasState(cmd)) return;
-      const res = engine.leaseSlots(cmd.airportCode, cmd.hour, cmd.count);
+      const res = engine.leaseSlots(cmd.airportCode, cmd.hour, cmd.count, !!cmd.useSecondaryMarket);
       emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      emitAirportInspection(cmd.airportCode);
       scheduleAutosave();
       break;
     }
@@ -1265,6 +1262,7 @@ async function handleCommand(cmd: WorkerCommand): Promise<void> {
       if (!assertHasState(cmd)) return;
       const res = engine.releaseSlots(cmd.airportCode, cmd.hour, cmd.count);
       emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      emitAirportInspection(cmd.airportCode);
       scheduleAutosave();
       break;
     }
@@ -1273,6 +1271,16 @@ async function handleCommand(cmd: WorkerCommand): Promise<void> {
       if (!assertHasState(cmd)) return;
       const res = engine.coinvestTerminal(cmd.airportCode, cmd.extraGates);
       emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      emitAirportInspection(cmd.airportCode);
+      scheduleAutosave();
+      break;
+    }
+
+    case 'UPGRADE_STATION_INVESTMENT': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.upgradeStationInvestment(cmd.airportCode, cmd.kind);
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      emitAirportInspection(cmd.airportCode);
       scheduleAutosave();
       break;
     }
@@ -1330,6 +1338,14 @@ async function handleCommand(cmd: WorkerCommand): Promise<void> {
       if (!assertHasState(cmd)) return;
       const res = engine.setRouteRmPolicy(cmd.routeId, cmd.rmPolicy, cmd.overbookingPct);
       emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason });
+      scheduleAutosave();
+      break;
+    }
+
+    case 'SET_ROUTE_SEASONAL_PROFILE': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.setRouteSeasonalProfile(cmd.routeId, cmd.profile);
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
       scheduleAutosave();
       break;
     }
@@ -1434,10 +1450,59 @@ async function handleCommand(cmd: WorkerCommand): Promise<void> {
         archetype: cmd.archetype,
         primaryColor: cmd.primaryColor,
         secondaryColor: cmd.secondaryColor,
+        logoId: cmd.logoId,
+        capitalUsd: cmd.capitalUsd,
       });
       emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
       postEvent({ type: 'WORLD_INTEL_RESULT', intel: engine.getWorldIntel() });
       scheduleAutosave();
+      break;
+    }
+
+    case 'ADD_SUBSIDIARY_ROUTE': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.addSubsidiaryRoute(cmd.subsidiaryId, cmd.fromCode, cmd.toCode);
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      postEvent({ type: 'WORLD_INTEL_RESULT', intel: engine.getWorldIntel() });
+      scheduleAutosave();
+      break;
+    }
+
+    case 'REMOVE_SUBSIDIARY_ROUTE': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.removeSubsidiaryRoute(cmd.subsidiaryId, cmd.routeId);
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      postEvent({ type: 'WORLD_INTEL_RESULT', intel: engine.getWorldIntel() });
+      scheduleAutosave();
+      break;
+    }
+
+    case 'UPDATE_SUBSIDIARY_AUTONOMY': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.updateSubsidiaryAutonomy(cmd.subsidiaryId, cmd.autonomy);
+      emitStateSnapshot(reqId, { ok: res.ok, reason: res.reason, data: res });
+      postEvent({ type: 'WORLD_INTEL_RESULT', intel: engine.getWorldIntel() });
+      scheduleAutosave();
+      break;
+    }
+
+    case 'SET_CRISIS_POLICY': {
+      if (!assertHasState(cmd)) return;
+      const res = engine.setCrisisPolicy(cmd.crisisId, cmd.choiceIdx);
+      emitStateSnapshot(reqId, { ok: res.ok, data: res });
+      postEvent({ type: 'WORLD_INTEL_RESULT', intel: engine.getWorldIntel() });
+      scheduleAutosave();
+      break;
+    }
+
+    case 'GET_AIRLINE_DOSSIER': {
+      if (!assertHasState(cmd)) return;
+      postEvent({
+        type: 'AIRLINE_DOSSIER_RESULT',
+        requestId: reqId,
+        rivalId: cmd.rivalId,
+        dossier: engine.getAirlineDossier(cmd.rivalId),
+      });
       break;
     }
 

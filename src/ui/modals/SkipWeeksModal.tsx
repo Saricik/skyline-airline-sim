@@ -176,15 +176,12 @@ export function SkipWeeksModal({ onClose, onLockChange }: SkipWeeksModalProps) {
   const gameState = useSimStore((s) => s.gameState);
   const globalRank = useSimStore((s) => s.globalRank);
   const skipProgress = useSimStore((s) => s.skipProgress);
-  const pendingCrisis = useSimStore((s) => s.pendingCrisis);
   const workerError = useSimStore((s) => s.workerError);
   const skipWeeks = useSimStore((s) => s.skipWeeks);
   const cancelSkipWeeks = useSimStore((s) => s.cancelSkipWeeks);
-  const setCrisisExpanded = useSimStore((s) => s.setCrisisExpanded);
   const clearSkipProgress = useSimStore((s) => s.clearSkipProgress);
 
   const [weeksToSkip, setWeeksToSkip] = useState<number>(4);
-  const [pauseOnCrisis, setPauseOnCrisis] = useState<boolean>(true);
   const [running, setRunning] = useState<boolean>(false);
   const [cancelling, setCancelling] = useState<boolean>(false);
   const [localRows, setLocalRows] = useState<WeekRow[]>([]);
@@ -204,19 +201,19 @@ export function SkipWeeksModal({ onClose, onLockChange }: SkipWeeksModalProps) {
     };
   }, [onLockChange]);
 
-  // Accumulate local fallback rows safely AND handle completion/crisis/cancel WITHOUT ever closing the modal!
+  // Accumulate local fallback rows safely AND handle completion/cancel WITHOUT ever closing the modal!
   useEffect(() => {
     if (!skipProgress) return;
     if (Array.isArray(skipProgress.weeks) && skipProgress.weeks.length > 0) {
       setLocalRows(skipProgress.weeks);
-    } else if (skipProgress.lastWeekSummary && !skipProgress.blockedByExistingCrisis) {
+    } else if (skipProgress.lastWeekSummary) {
       const s = skipProgress.lastWeekSummary;
       setLocalRows((prev) => {
         if (prev.some((r) => r.week === s.week)) return prev;
         return [...prev, s].sort((a, b) => a.week - b.week);
       });
     }
-    if (skipProgress.done || skipProgress.crisisHit || skipProgress.cancelled) {
+    if (skipProgress.done || skipProgress.cancelled) {
       setRunning(false);
       setCancelling(false);
     }
@@ -284,7 +281,7 @@ export function SkipWeeksModal({ onClose, onLockChange }: SkipWeeksModalProps) {
     startCashRef.current = gameState?.airline.cash ?? 0;
     startRankRef.current = globalRank || 1;
     setRunning(true);
-    skipWeeks(weeksToSkip, pauseOnCrisis);
+    skipWeeks(weeksToSkip);
   };
 
   const handleCancel = () => {
@@ -298,16 +295,7 @@ export function SkipWeeksModal({ onClose, onLockChange }: SkipWeeksModalProps) {
     onClose();
   };
 
-  const handleOpenCrisis = () => {
-    clearSkipProgress();
-    onClose();
-    setCrisisExpanded(true);
-  };
-
   const isCancelled = Boolean(skipProgress?.cancelled);
-  const hitCrisis = Boolean(skipProgress?.crisisHit);
-  const blockedByCrisis = Boolean(skipProgress?.blockedByExistingCrisis);
-  const hasActiveCrisis = Boolean(pendingCrisis) || hitCrisis || blockedByCrisis;
 
   const currentCash = rows.length ? rows[rows.length - 1].cash : (gameState?.airline.cash ?? 0);
   const cashDelta = currentCash - startCashRef.current;
@@ -335,40 +323,6 @@ export function SkipWeeksModal({ onClose, onLockChange }: SkipWeeksModalProps) {
         </button>
       </div>
 
-      {/* Prominent amber crisis alert when a crisis is already active OR paused the skip */}
-      {hasActiveCrisis && !running && (
-        <div className="skip-alert amber" role="alert">
-          <div className="skip-alert-body">
-            <AlertTriangle size={16} style={{ color: 'var(--amber)', flexShrink: 0, marginTop: 1 }} />
-            <div>
-              <b>
-                {hitCrisis && !blockedByCrisis && rows.length > 0
-                  ? isTr
-                    ? `Kriz nedeniyle hafta atlama ${completedWeeks}. haftada durduruldu.`
-                    : `Skip paused at week ${completedWeeks} due to an incoming crisis.`
-                  : isTr
-                    ? 'Bekleyen bir kriz kararı var'
-                    : 'There is a pending crisis decision'}
-              </b>
-              <div style={{ fontSize: 10.6, opacity: 0.9, marginTop: 2 }}>
-                {isTr
-                  ? "Bekleyen bir kriz kararı var — 'Krizde duraklat' açıkken hafta atlama hemen durur. Önce krizi çözebilir veya bu seçeneği kapatabilirsiniz."
-                  : "A crisis decision is waiting — with 'Pause on crisis' enabled, skipping stops immediately. Resolve the crisis first or disable that option."}
-              </div>
-            </div>
-          </div>
-          <button type="button" className="btn xs primary" onClick={handleOpenCrisis}>
-            {hitCrisis && !blockedByCrisis && rows.length > 0
-              ? isTr
-                ? 'Krizi Çöz'
-                : 'Resolve Crisis'
-              : isTr
-                ? 'Krizi Aç / Çöz'
-                : 'Open / Resolve Crisis'}
-          </button>
-        </div>
-      )}
-
       {/* Clear worker error banner (modal never stays stuck!) */}
       {localError && !running && (
         <div className="skip-alert red" role="alert">
@@ -384,7 +338,12 @@ export function SkipWeeksModal({ onClose, onLockChange }: SkipWeeksModalProps) {
         </div>
       )}
 
-      <p className="muted small">{t('skipDesc')}</p>
+      <p className="muted small">
+        {t('skipDesc')}{' '}
+        {isTr
+          ? 'Krizler, Operasyon → Kriz Yönetimi sekmesindeki politikalarınıza göre arka planda otomatik çözülür.'
+          : 'Crises resolve automatically in the background per your standing policies under Ops → Crisis Playbook.'}
+      </p>
 
       <div className="skip-controls">
         <label className="slider-one">
@@ -414,25 +373,15 @@ export function SkipWeeksModal({ onClose, onLockChange }: SkipWeeksModalProps) {
             </button>
           ))}
         </div>
-        <label className="toggle-row">
-          <input
-            type="checkbox"
-            checked={pauseOnCrisis}
-            disabled={running}
-            onChange={(e) => setPauseOnCrisis(e.target.checked)}
-          />
-          <span>{t('skipPauseCrisis')}</span>
-        </label>
       </div>
 
-      {(running || rows.length > 0 || isCancelled || hitCrisis) && (
+      {(running || rows.length > 0 || isCancelled) && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           <div className="bar-track">
             <div
-              className={`bar-fill ${hitCrisis ? 'warn' : isCancelled ? 'warn' : 'good'}`}
+              className={`bar-fill ${isCancelled ? 'warn' : 'good'}`}
               style={{
                 width: `${progressPct}%`,
-                background: hitCrisis ? 'var(--amber)' : undefined,
               }}
             />
           </div>
@@ -444,16 +393,12 @@ export function SkipWeeksModal({ onClose, onLockChange }: SkipWeeksModalProps) {
                   : 'Cancelling…'
                 : isCancelled
                   ? t('skipCancelled')
-                  : hitCrisis
-                    ? isTr
-                      ? `Kriz nedeniyle duraklatıldı (${completedWeeks}/${totalWeeks})`
-                      : `Paused on crisis (${completedWeeks}/${totalWeeks})`
-                    : skipProgress?.done
-                      ? t('skipDone')
-                      : t('skipRunning', {
-                          cur: Math.min(totalWeeks, completedWeeks + (running ? 1 : 0)),
-                          tot: totalWeeks,
-                        })}
+                  : skipProgress?.done
+                    ? t('skipDone')
+                    : t('skipRunning', {
+                        cur: Math.min(totalWeeks, completedWeeks + (running ? 1 : 0)),
+                        tot: totalWeeks,
+                      })}
             </span>
             <span>
               {completedWeeks}/{totalWeeks} {t('weekShort')} ({progressPct}%)

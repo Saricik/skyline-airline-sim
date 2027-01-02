@@ -323,3 +323,73 @@ export function computeSectorOpsCharges(
     badWeatherRemote: !tp.isFreighter && ((gateA === 'remote' && badWA) || (gateB === 'remote' && badWB)),
   };
 }
+
+export interface GateAssignmentOutcome {
+  gateType: 'contact' | 'remote';
+  contactOccupancyPct: number;
+  turnDeltaMin: number;
+  feeDeltaUsd: number;
+  satisfactionDelta: number;
+  weatherDelayAdd: number;
+}
+
+/**
+ * Determine whether a flight gets a Contact Gate (Körük) or Remote Stand (Açık Park / Otobüs).
+ * - When contact gate occupancy exceeds 90% and the airline lacks dedicated gates,
+ *   extra flights are bumped to remote stands (+14 min turn, -0.25★ premium sat,
+ *   +6% delay risk in rain/snow/storm, -$280 gate fee savings).
+ * - ULCCs (`preferRemoteStand: true`) intentionally select remote stands to reduce fees.
+ */
+export function computeGateAssignmentOutcome(
+  airport: AirportRef | null | undefined,
+  hour: number,
+  hourlyDepsTotal: number,
+  dedicatedGates = 0,
+  preferRemoteStand = false,
+  weatherCode = 'clear'
+): GateAssignmentOutcome {
+  const contactGates = Math.max(0, airport?.contactGates || 0);
+  const h = ((Math.floor(hour) % 24) + 24) % 24;
+  const isPeak = (h >= 6 && h <= 10) || (h >= 16 && h <= 20);
+  // Effective hourly contact gate throughput (gates turn slightly faster at peak hubs)
+  const gateTurnsPerHour = airport && airport.trafficTier >= 3 ? 0.92 : 0.85;
+  const effContactCap = contactGates > 0 ? Math.max(1, contactGates * gateTurnsPerHour) : 0;
+
+  // Compute physical contact gate occupancy percentage
+  const demandShare = effContactCap > 0 ? Math.max(0, hourlyDepsTotal) / effContactCap : 1;
+  const peakBase = isPeak ? 0.14 : 0;
+  const contactOccupancyPct =
+    contactGates === 0
+      ? 100
+      : Math.min(100, Math.round((demandShare + (demandShare > 0 ? peakBase : 0)) * 100));
+
+  const isBadWeather =
+    weatherCode === 'rain' || weatherCode === 'snow' || weatherCode === 'storm';
+
+  const hasDedicatedCoverage = Math.max(0, Math.floor(dedicatedGates || 0)) > 0;
+  const forcedRemote =
+    contactGates === 0 || (contactOccupancyPct > 90 && !hasDedicatedCoverage);
+  const gateType: 'contact' | 'remote' =
+    preferRemoteStand || forcedRemote ? 'remote' : 'contact';
+
+  if (gateType === 'remote') {
+    return {
+      gateType: 'remote',
+      contactOccupancyPct,
+      turnDeltaMin: 14,
+      feeDeltaUsd: -280,
+      satisfactionDelta: -0.25,
+      weatherDelayAdd: isBadWeather ? 0.06 : 0,
+    };
+  }
+
+  return {
+    gateType: 'contact',
+    contactOccupancyPct,
+    turnDeltaMin: 0,
+    feeDeltaUsd: 0,
+    satisfactionDelta: 0,
+    weatherDelayAdd: 0,
+  };
+}
+

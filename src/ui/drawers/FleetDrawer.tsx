@@ -1,29 +1,31 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
-  ArrowLeftRight,
   ArrowUpDown,
+  CalendarClock,
   Layers,
   LayoutGrid,
   List,
+  Moon,
   Package,
   Plus,
   Search,
   Trash2,
   Wrench,
 } from 'lucide-react';
-import { AIRCRAFT_MAP, AIRPORT_MAP, getEngineById, WAVES } from '../../data';
+import { AIRCRAFT_MAP, AIRPORT_MAP, getEngineById } from '../../data';
 import { formatFamilyName } from '../../data/search';
 import { renderProfile } from '../../art/aircraftArt';
 import { computeAircraftCrewPlan } from '../../sim/crew';
+import { evaluateNightCurfew } from '../../sim/curfew';
 import { SimIndexes } from '../../sim/indexes';
 import { computeFleetCommonality } from '../../sim/mro';
 import { getP2FConversionQuote } from '../../sim/performance';
+import { formatHour24 } from '../../sim/timetable';
 import { getRouteGateMode, getRouteGroundTier, roundTripHours } from '../../sim/turnaround';
-import type { Aircraft, AircraftTypeRef, AirportRef, Livery, Route, WaveId } from '../../sim/types';
+import type { Aircraft, AircraftTypeRef, AirportRef, Livery, Route } from '../../sim/types';
 import { fmtCompactMoney, fmtHours } from '../../i18n/i18n';
 import { useSimStore, useT } from '../../store/useSimStore';
-import { RouteAssignPopover } from './RouteAssignPopover';
 
 type FleetFilter = 'all' | 'idle' | 'maintDue' | 'grounded' | 'leased' | 'cargo';
 type FleetSort = 'util' | 'condition' | 'age' | 'name';
@@ -92,9 +94,7 @@ export const FleetDrawer: React.FC = () => {
   const gameState = useSimStore((s) => s.gameState);
   const routesById = useSimStore((s) => s.routesById);
   const theme = useSimStore((s) => s.theme);
-  const assignAircraft = useSimStore((s) => s.assignAircraft);
   const unassignAircraft = useSimStore((s) => s.unassignAircraft);
-  const setAssignmentWave = useSimStore((s) => s.setAssignmentWave);
   const runMaintenance = useSimStore((s) => s.runMaintenance);
   const maintainAllFleet = useSimStore((s) => s.maintainAllFleet);
   const saleLeaseback = useSimStore((s) => s.saleLeaseback);
@@ -121,11 +121,6 @@ export const FleetDrawer: React.FC = () => {
   const [viewMode, setViewMode] = useState<ViewMode>('cards');
   const [newGroupName, setNewGroupName] = useState('');
   const [showGroupBar, setShowGroupBar] = useState(false);
-
-  const [popoverState, setPopoverState] = useState<{
-    aircraftId: string;
-    replaceRouteId?: string | null;
-  } | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -559,7 +554,7 @@ export const FleetDrawer: React.FC = () => {
                       type="button"
                       className="icon-btn xs"
                       style={{ width: 20, height: 20 }}
-                      onClick={() => setPopoverState({ aircraftId: ac.id })}
+                      onClick={() => openModal('routeStudio', { preselectAircraftId: ac.id })}
                       title={isTr ? 'Rota ata' : 'Assign route'}
                     >
                       <Plus size={11} />
@@ -751,7 +746,7 @@ export const FleetDrawer: React.FC = () => {
                       </div>
                     )}
 
-                    {/* Assignments with wave pills */}
+                    {/* Assignments with actual scheduled HH:MM departure times */}
                     <div className="asg-list">
                       {(ac.assignments || []).length === 0 ? (
                         <div className="muted small">{t('noAssignments')}</div>
@@ -759,79 +754,66 @@ export const FleetDrawer: React.FC = () => {
                         ac.assignments.map((asg) => {
                           const r = routesById[asg.routeId];
                           if (!r) return null;
-                          const curWave: WaveId = asg.wave || 'morning';
-                          const hasCurfew = Boolean(
-                            AIRPORT_MAP[r.from]?.curfew || AIRPORT_MAP[r.to]?.curfew,
+                          const tp = AIRCRAFT_MAP[ac.typeId];
+                          const depHours =
+                            Array.isArray(asg.departureHours) && asg.departureHours.length > 0
+                              ? asg.departureHours.slice(0, asg.freqPerDay)
+                              : [];
+                          const timesText =
+                            depHours.length > 0
+                              ? depHours
+                                  .map((h) => formatHour24(h).replace(/\(\+1g\)|\(\+2g\)/g, '').trim())
+                                  .join(', ')
+                              : isTr
+                                ? `${asg.freqPerDay}× / gün`
+                                : `${asg.freqPerDay}× / day`;
+                          const hasCurfewHit = depHours.some(
+                            (h) =>
+                              evaluateNightCurfew(r.from, h, tp).inCurfewWindow ||
+                              evaluateNightCurfew(r.to, h, tp).inCurfewWindow,
                           );
-                          const curfewWarn = curWave === 'night' && hasCurfew;
                           return (
                             <div
                               key={asg.routeId}
                               className="asg-row"
-                              style={{ flexWrap: 'wrap', gap: 4 }}
+                              style={{ flexWrap: 'wrap', gap: 5, alignItems: 'center' }}
                             >
-                              <span className="mono">
-                                <b>
-                                  {r.from} ↔ {r.to}
-                                </b>{' '}
-                                <small className="muted">({asg.freqPerDay}x)</small>
-                              </span>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: 1 }}>
+                                <span className="mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                                  <b>
+                                    {r.from} ↔ {r.to}
+                                  </b>
+                                  <small className="muted">({asg.freqPerDay}x)</small>
+                                  {hasCurfewHit && (
+                                    <span className="tag amber" style={{ fontSize: 8.5, display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                                      <Moon size={8} />
+                                      {isTr ? 'Gece' : 'Curfew'}
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="mono muted" style={{ fontSize: 10 }}>
+                                  {timesText}
+                                </span>
+                              </div>
                               <span className="asg-btns">
-                                {(gameState?.routes.length ?? 0) > 1 && (
-                                  <button
-                                    type="button"
-                                    className="btn xs ghost"
-                                    title={t('moveRouteBtn')}
-                                    onClick={() =>
-                                      setPopoverState({
-                                        aircraftId: ac.id,
-                                        replaceRouteId: r.id,
-                                      })
-                                    }
-                                  >
-                                    <ArrowLeftRight size={11} />
-                                  </button>
-                                )}
+                                <button
+                                  type="button"
+                                  className="btn xs ghost"
+                                  onClick={() => openModal('routeStudio', { editRouteId: r.id })}
+                                  title={isTr ? 'Çizelgeyi Düzenle' : 'Edit Schedule'}
+                                >
+                                  <CalendarClock size={11} />
+                                  <span>{isTr ? 'Çizelgeyi Düzenle' : 'Edit Schedule'}</span>
+                                </button>
                                 <button
                                   type="button"
                                   className="btn xs ghost"
                                   onClick={() => unassignAircraft(ac.id, r.id, 1)}
+                                  title={isTr ? '1 frekans azalt' : 'Remove 1 daily freq'}
                                 >
                                   −
                                 </button>
-                                <button
-                                  type="button"
-                                  className="btn xs ghost"
-                                  onClick={() => assignAircraft(ac.id, r.id, 1, curWave)}
-                                >
-                                  +
-                                </button>
                               </span>
-                              <div
-                                style={{
-                                  width: '100%',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: 5,
-                                  flexWrap: 'wrap',
-                                }}
-                              >
-                                <div className="wave-bar">
-                                  {WAVES.map((w) => (
-                                    <button
-                                      key={w.id}
-                                      type="button"
-                                      className={`wave-pill${curWave === w.id ? ' active' : ''}${curWave === w.id && w.id === 'night' && hasCurfew ? ' warn' : ''}`}
-                                      onClick={() => setAssignmentWave(ac.id, r.id, w.id)}
-                                    >
-                                      {t(w.key)}
-                                    </button>
-                                  ))}
-                                </div>
-                                {curfewWarn && (
-                                  <span className="tag amber">{t('waveCurfewWarn')}</span>
-                                )}
-                              </div>
                             </div>
                           );
                         })
@@ -842,11 +824,11 @@ export const FleetDrawer: React.FC = () => {
                       <button
                         type="button"
                         className="btn xs ok full"
-                        onClick={() => setPopoverState({ aircraftId: ac.id })}
+                        onClick={() => openModal('routeStudio', { preselectAircraftId: ac.id })}
                         disabled={item.grounded}
                       >
                         <Plus size={12} />
-                        <span>{t('addAssignment')}</span>
+                        <span>{isTr ? 'Rota Ata' : 'Assign Route'}</span>
                       </button>
                     )}
 
@@ -941,13 +923,6 @@ export const FleetDrawer: React.FC = () => {
         </div>
       )}
 
-      {popoverState && (
-        <RouteAssignPopover
-          aircraftId={popoverState.aircraftId}
-          replaceRouteId={popoverState.replaceRouteId ?? null}
-          onClose={() => setPopoverState(null)}
-        />
-      )}
     </div>
   );
 };

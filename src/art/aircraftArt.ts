@@ -6,6 +6,7 @@
 import { AIRCRAFT_MAP } from '../data/aircraft';
 import type { AircraftManufacturer, AircraftType, CabinConfig, CabinLayoutSpec, Lang, LiveryConfig, Theme } from '../data/types';
 import { getLang, getTheme, t } from '../i18n/i18n';
+import { renderAirlineLogoSvgString } from './airlineLogos';
 
 interface HouseColor {
   primary: string;
@@ -76,11 +77,16 @@ interface AircraftArtSpec {
   label: string;
 }
 
+export interface AircraftLiveryInput extends LiveryConfig {
+  logoId?: string;
+}
+
 export interface ResolvedLiveryColors {
   primary: string;
   secondary: string;
   pattern: string;
   iata: string;
+  logoId?: string;
 }
 
 export interface RenderProfileOptions {
@@ -106,7 +112,7 @@ function makeUid(prefix: string): string {
   return `${prefix}_${Math.floor(Math.random() * 1e9)}`;
 }
 
-export function getLiveryColors(typeId: string, livery?: LiveryConfig | null): ResolvedLiveryColors {
+export function getLiveryColors(typeId: string, livery?: AircraftLiveryInput | null): ResolvedLiveryColors {
   const tp = AIRCRAFT_MAP[typeId] ?? null;
   if (livery && livery.primary) {
     return {
@@ -114,10 +120,11 @@ export function getLiveryColors(typeId: string, livery?: LiveryConfig | null): R
       secondary: livery.secondary || '#94a3b8',
       pattern: livery.pattern || 'wave',
       iata: livery.iata || '',
+      logoId: livery.logoId,
     };
   }
   const hc = (tp && HOUSE_COLORS[tp.manufacturer]) || HOUSE_COLORS.Airbus;
-  return { primary: hc.primary, secondary: hc.secondary, pattern: hc.pattern, iata: '' };
+  return { primary: hc.primary, secondary: hc.secondary, pattern: hc.pattern, iata: '', logoId: livery?.logoId };
 }
 
 // Geometry specs per aircraft family (viewBox 0 0 320 96, nose left, tail right)
@@ -374,7 +381,7 @@ function renderLiveryOverlay(sp: AircraftArtSpec, liv: ResolvedLiveryColors): st
 
 export function renderProfile(
   typeId: string,
-  livery?: LiveryConfig | null,
+  livery?: AircraftLiveryInput | null,
   opts: RenderProfileOptions = {},
 ): string {
   const sp = resolveSpec(typeId);
@@ -535,9 +542,34 @@ export function renderProfile(
       `<path d="M ${sp.x1 - 50} ${sp.yC + 3} L ${sp.x1 - 12} ${sp.yC + 3} L ${sp.x1 - 2} ${sp.yC + 10} L ${sp.x1 - 30} ${sp.yC + 10} Z" fill="${wingCol}" stroke="${strokeCol}" stroke-width="0.55"/>`;
   }
 
-  const tailBadge = liv.iata
-    ? `<text x="${sp.x1 - (sp.kind === 'a380' || sp.kind === 'b747' ? 28 : 24)}" y="${sp.tailTop + (sp.kind === 'a380' || sp.kind === 'b747' ? 22 : 16)}" fill="#ffffff" font-size="9.5" font-weight="800" text-anchor="middle" font-family="Consolas, monospace">${esc(liv.iata)}</text>`
-    : '';
+  const yTailBase = sp.yC - sp.h / 2 + 4;
+  const tailH = Math.max(18, yTailBase - sp.tailTop);
+  const isJumbo = sp.kind === 'a380' || sp.kind === 'b747';
+  const isWideLike = sp.kind === 'wide' || sp.kind === 'quad';
+  const isTTail = sp.kind === 'prop' || sp.kind === 'prop_low' || sp.kind === 'rear';
+  const tailCenterX = sp.x1 - (isJumbo ? 27 : (isWideLike ? 24 : (sp.kind === 'supersonic' ? 24 : 22)));
+  const tailCenterY = sp.tailTop + tailH * (isTTail ? 0.54 : 0.48);
+  const logoSize = Math.round(isJumbo ? 22 : (isWideLike ? 19 : 16));
+
+  let tailClipDef = '';
+  let tailBadge = '';
+  let fuselageIata = '';
+
+  if (liv.logoId) {
+    tailClipDef = `<clipPath id="${uid}_t"><path d="${tailPath}"/></clipPath>`;
+    const lx = (tailCenterX - logoSize / 2).toFixed(1);
+    const ly = (tailCenterY - logoSize / 2).toFixed(1);
+    tailBadge =
+      `<g clip-path="url(#${uid}_t)">` +
+      `<g transform="translate(${lx}, ${ly})" opacity="0.96">` +
+      renderAirlineLogoSvgString(liv.logoId, '#ffffff', liv.secondary, logoSize) +
+      `</g></g>`;
+    if (liv.iata && !sp.freighter && sp.h >= 20) {
+      fuselageIata = `<text x="${sp.x0 + 48}" y="${(sp.yC - sp.h / 2 + 5.6).toFixed(1)}" fill="${liv.primary}" font-size="5.6" font-weight="800" letter-spacing="0.6" font-family="Consolas, monospace" opacity="0.88">${esc(liv.iata)}</text>`;
+    }
+  } else if (liv.iata) {
+    tailBadge = `<text x="${sp.x1 - (isJumbo ? 28 : 24)}" y="${sp.tailTop + (isJumbo ? 22 : 16)}" fill="#ffffff" font-size="9.5" font-weight="800" text-anchor="middle" font-family="Consolas, monospace">${esc(liv.iata)}</text>`;
+  }
 
   const metaTxt = opts.blueprint
     ? `<text x="8" y="90" fill="${isLight ? '#64748b' : '#94a3b8'}" font-size="8" font-family="Consolas, monospace">${esc(sp.label)} · ${esc(liv.pattern.toUpperCase())}</text>`
@@ -549,12 +581,13 @@ export function renderProfile(
     `<defs>` +
       `<linearGradient id="${uid}_f" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${fuseTop}"/><stop offset="65%" stop-color="${fuseTop}"/><stop offset="100%" stop-color="${fuseBot}"/></linearGradient>` +
       `<clipPath id="${uid}_c"><path d="${fusePath}"/></clipPath>` +
+      tailClipDef +
     `</defs>` +
     bgGrid + shadow +
     `<path d="${tailPath}" fill="${liv.primary}" stroke="${strokeCol}" stroke-width="0.7"/>` +
     `<path d="${fusePath}" fill="url(#${uid}_f)" stroke="${strokeCol}" stroke-width="0.85"/>` +
     `<g clip-path="url(#${uid}_c)">${renderLiveryOverlay(sp, liv)}</g>` +
-    mask + wins + doors + propOrEng + tailBadge + metaTxt +
+    mask + wins + doors + fuselageIata + propOrEng + tailBadge + metaTxt +
   `</svg>`;
 }
 

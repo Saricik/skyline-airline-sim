@@ -28,8 +28,10 @@ import {
   type Airport,
 } from '../../data';
 import { formatFamilyName, searchAirportsSmart } from '../../data/search';
+import { CURFEW_AIRPORTS, evaluateNightCurfew } from '../../sim/curfew';
 import { getBaseCargoDemandTon, getBaseDemand, getReferenceFares } from '../../sim/demand';
 import { haversineKm } from '../../sim/geo';
+import { getHourlySlotAvailability } from '../../sim/slots';
 import {
   computeFreeGaps24h,
   findNextNonOverlappingStart,
@@ -1391,6 +1393,14 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
               <span className={`tag mono ${toSlot === 3 ? 'low' : toSlot === 2 ? 'amber' : 'green'}`}>
                 {toCode} IATA L{toSlot}
               </span>
+              {(Boolean(CURFEW_AIRPORTS[fromCode]) || Boolean(CURFEW_AIRPORTS[toCode])) && (
+                <span className="tag amber mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <Moon size={10} />
+                  {isTr ? 'Gece Kısıtı (23:00–05:30)' : 'Night Curfew (23:00–05:30)'}
+                  {' · '}
+                  {[fromCode, toCode].filter((c) => Boolean(CURFEW_AIRPORTS[c])).join('/')}
+                </span>
+              )}
               {effectiveHsr && (
                 <span className="tag amber mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                   <TrainFront size={11} />
@@ -1893,6 +1903,32 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
                               const next1h = findDirectedValidSlot(occupied, rtH, depH, 1, 1);
                               const autoFitSlot = findNextNonOverlappingStart(occupied, rtH, depH, 0.25);
 
+                              const depCurfew = evaluateNightCurfew(fromCode, depH, tp);
+                              const arrHourNorm = normalizeHour24(depH + estFlightH, 0.25);
+                              const arrCurfew = evaluateNightCurfew(toCode, arrHourNorm, tp);
+                              const slotCurfew = depCurfew.inCurfewWindow
+                                ? { code: fromCode, ...depCurfew }
+                                : arrCurfew.inCurfewWindow
+                                  ? { code: toCode, ...arrCurfew }
+                                  : null;
+
+                              const depHrInt = Math.floor(normalizeHour24(depH, 0.25)) % 24;
+                              const fromSlotInfo =
+                                fromAp && fromSlot === 3
+                                  ? getHourlySlotAvailability(fromAp, depHrInt)
+                                  : null;
+                              const arrHrInt = Math.floor(arrHourNorm) % 24;
+                              const toSlotInfo =
+                                toAp && toSlot === 3
+                                  ? getHourlySlotAvailability(toAp, arrHrInt)
+                                  : null;
+                              const peakSlotWarn =
+                                fromSlotInfo && (fromSlotInfo.isPeakHour || fromSlotInfo.congested)
+                                  ? { code: fromCode, hour: depHrInt, ...fromSlotInfo }
+                                  : toSlotInfo && (toSlotInfo.isPeakHour || toSlotInfo.congested)
+                                    ? { code: toCode, hour: arrHrInt, ...toSlotInfo }
+                                    : null;
+
                               return (
                                 <div
                                   key={`slot-${sIdx}`}
@@ -1922,6 +1958,33 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
                                           {isTr
                                             ? `${conflictWith} ile çakışıyor!`
                                             : `Overlaps with ${conflictWith}!`}
+                                        </span>
+                                      )}
+                                      {slotCurfew && (
+                                        <span
+                                          className={`tag mono ${slotCurfew.restricted ? 'low' : 'amber'}`}
+                                          style={{ fontSize: 9.2, display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                                        >
+                                          <Moon size={9} />
+                                          {slotCurfew.code}{' '}
+                                          {slotCurfew.restricted
+                                            ? isTr ? 'Gece Yasağı' : 'Curfew Ban'
+                                            : isTr ? `Gece +${fmtCompactMoney(slotCurfew.surchargeUsd)}` : `Curfew +${fmtCompactMoney(slotCurfew.surchargeUsd)}`}
+                                        </span>
+                                      )}
+                                      {peakSlotWarn && (
+                                        <span
+                                          className={`tag mono ${peakSlotWarn.freePoolRemaining === 0 ? 'low' : 'amber'}`}
+                                          style={{ fontSize: 9.2 }}
+                                        >
+                                          L3 {peakSlotWarn.code} {String(peakSlotWarn.hour).padStart(2, '0')}:00{' '}
+                                          {peakSlotWarn.freePoolRemaining === 0
+                                            ? isTr
+                                              ? `· İkincil ${fmtCompactMoney(peakSlotWarn.secondaryPriceUsd)}`
+                                              : `· Sec. ${fmtCompactMoney(peakSlotWarn.secondaryPriceUsd)}`
+                                            : isTr
+                                              ? `· ${peakSlotWarn.freePoolRemaining} boş slot`
+                                              : `· ${peakSlotWarn.freePoolRemaining} left`}
                                         </span>
                                       )}
                                     </div>
@@ -2147,6 +2210,30 @@ export function RouteCreationModal({ payload, onClose }: RouteCreationModalProps
                   </b>
                 </div>
               </div>
+              {(previewData?.curfewSurchargeUsd ?? 0) > 0 && (
+                <div
+                  className="ops-subrow mono"
+                  style={{
+                    fontSize: 10,
+                    padding: '4px 7px',
+                    borderRadius: 5,
+                    background: 'rgba(180, 105, 14, 0.12)',
+                    border: '1px solid rgba(180, 105, 14, 0.35)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 6,
+                  }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <Moon size={10} style={{ color: 'var(--amber)' }} />
+                    <span>{isTr ? 'Gece Gürültü Ücreti' : 'Night Curfew Fee'}</span>
+                  </span>
+                  <b className="neg">
+                    -{fmtCompactMoney(previewData!.curfewSurchargeUsd!)}/{isTr ? 'g' : 'd'}
+                  </b>
+                </div>
+              )}
             </div>
 
             {/* Displaced Route Impact */}

@@ -12,6 +12,7 @@
  * - 100% accurate native click picking via queryRenderedFeatures
  */
 
+import type * as GeoJSON from 'geojson';
 import type { GeoJSONSource, Map as MapLibreMap, StyleSpecification } from 'maplibre-gl';
 import { HSR_CORRIDORS, getAirportSlotLevel } from '../data/worldData';
 import {
@@ -28,10 +29,70 @@ import {
 } from '../sim/geo';
 import { FLIGHT_BUFFER_STRIDE } from '../sim/telemetry';
 import type { AirportRef, ClockState, Rival, Route } from '../sim/types';
-import { DEFAULT_AIRSPACE_ZONES, type AirspaceZone } from './layers/AirspaceLayer';
-import type { AirportFilterId } from './layers/AirportLayer';
 import { rgbaToCss, type MapBasemapStyle, type MapPalette, type MapProjection } from './mapStyles';
 import type { LodProfile } from './mobileLod';
+
+export type AirportFilterId = 'all' | 'hubs' | 'stol' | 'unserved' | 'stations' | 'slot1' | 'slot3';
+
+export interface AirspaceZone {
+  id: string;
+  label: string;
+  kind: 'geopolitical' | 'volcanic' | 'military';
+  polygon: [number, number][];
+  detourPath?: [number, number][];
+}
+
+/** Default representative global airspace restriction zones & detour arcs. */
+export const DEFAULT_AIRSPACE_ZONES: readonly AirspaceZone[] = [
+  {
+    id: 'airspace-ukr',
+    label: 'Eastern Europe Closed FIR',
+    kind: 'geopolitical',
+    polygon: [
+      [22.5, 44.5],
+      [40.0, 44.5],
+      [40.2, 52.3],
+      [23.5, 52.0],
+      [22.5, 44.5],
+    ],
+    detourPath: [
+      [18.0, 50.0],
+      [26.0, 42.5],
+      [39.0, 41.0],
+      [50.0, 40.5],
+    ],
+  },
+  {
+    id: 'airspace-redsea',
+    label: 'Red Sea Advisory FIR',
+    kind: 'geopolitical',
+    polygon: [
+      [36.5, 12.0],
+      [44.0, 12.0],
+      [44.0, 18.5],
+      [36.5, 18.5],
+      [36.5, 12.0],
+    ],
+    detourPath: [
+      [32.5, 29.9],
+      [39.2, 21.6],
+      [46.8, 24.9],
+      [55.3, 25.2],
+    ],
+  },
+  {
+    id: 'airspace-iceland-ash',
+    label: 'North Atlantic Volcanic Watch',
+    kind: 'volcanic',
+    polygon: [
+      [-24.5, 62.5],
+      [-13.0, 62.5],
+      [-13.0, 66.8],
+      [-24.5, 66.8],
+      [-24.5, 62.5],
+    ],
+  },
+];
 
 export const SRC = {
   terminator: 'skyline-src-terminator',
